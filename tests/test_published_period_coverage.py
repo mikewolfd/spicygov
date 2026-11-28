@@ -402,6 +402,43 @@ class PublishedOnlyRoute(unittest.TestCase):
             with self.assertRaises(ValueError):
                 builder.validate_plan({'courtlistener_bankruptcy_dockets': drifted}, {'courtlistener_bankruptcy_dockets': dict(policy)})
 
+    def test_pending_opinion_text_and_disclosure_transaction_policies_do_not_create_publications(self):
+        import json
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        definitions = builder.definitions()
+        review = json.loads((root / 'content/coverage-reviews/regulation.json').read_text())
+        self.assertEqual(review['tableCount'], len(review['tables']))
+        reviews = {value['tableId']: value for value in review['tables']}
+        published = json.loads((root / 'public/coverage-maps.v1.json').read_text())['tables']
+
+        court = definitions['court_opinion_texts']
+        self.assertEqual(court['family'], 'court-opinion-texts')
+        self.assertEqual({tuple(d['fields']) for d in court['dimensions']}, {('dump_date',), ('text_source',)})
+        self.assertEqual(len(court['schema']), 11)
+        self.assertNotIn('date_filed', {name for name, _ in court['schema']})
+
+        tx = definitions['executive_disclosure_transactions']
+        self.assertEqual(len(tx['schema']), 27)
+        self.assertEqual(dict(tx['schema'])['transaction_date'], 'DATE')
+        inherit = next(d for d in tx['dimensions'] if d['kind'] == 'inherited')
+        self.assertEqual(inherit['parent'], {
+            'table': 'executive_disclosure_filings',
+            'mode': 'same-generation',
+            'keys': [['filing_id', 'filing_id']],
+        })
+        for name in ('court_opinion_texts', 'executive_disclosure_transactions'):
+            self.assertEqual(reviews[name]['schema'], definitions[name]['schema'])
+            self.assertNotIn('publishedAt', reviews[name]['evidence'])
+            self.assertNotIn(name, published)
+        for name in ('executive_disclosure_filings', 'executive_disclosure_facts', 'executive_disclosure_pages'):
+            policy = definitions[name]
+            self.assertEqual(builder.published_policy(name, {'columns': policy['schema']}, policy)['schema'],
+                             policy['schema'])
+            self.assertEqual(builder.published_policy(name, {'columns': policy['publishedSchema']}, policy)['schema'],
+                             policy['publishedSchema'])
+
 
 if __name__ == '__main__':
     unittest.main()
