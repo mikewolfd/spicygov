@@ -3,7 +3,7 @@
   "version": 1,
   "scope": "Every non-FEC/non-Congress assigned public table including reconciled supplementary rulemaking/comments outputs",
   "reviewedAt": "2026-10-17T17:31:41.772905+00:00",
-  "tableCount": 133,
+  "tableCount": 135,
   "inventory": "/tmp/spicygov-coverage-audit-20261005/regulation/tables.json",
   "completeTableEnumeration": true,
   "tables": [
@@ -17081,6 +17081,80 @@
         ]
       ],
       "schemaChange": "2026-11-11 (ss-xuht): the receipt-based measurement route was retired; this table is measured from the columns it publishes. Dimensions and rules are unchanged; previousSchema is the schema they were reviewed against."
+    },
+    {
+      "tableId": "court_opinion_texts",
+      "family": "court-opinion-texts",
+      "schema": [
+        [
+          "opinion_id",
+          "VARCHAR"
+        ],
+        [
+          "cluster_id",
+          "VARCHAR"
+        ],
+        [
+          "opinion_block",
+          "VARCHAR"
+        ],
+        [
+          "date_modified",
+          "VARCHAR"
+        ],
+        [
+          "text_source",
+          "VARCHAR"
+        ],
+        [
+          "markdown",
+          "VARCHAR"
+        ],
+        [
+          "converter_version",
+          "VARCHAR"
+        ],
+        [
+          "source_column",
+          "VARCHAR"
+        ],
+        [
+          "source_text_sha256",
+          "VARCHAR"
+        ],
+        [
+          "dump_date",
+          "VARCHAR"
+        ],
+        [
+          "source_sha256",
+          "VARCHAR"
+        ]
+      ],
+      "recommendedDimensions": [
+        {
+          "id": "courtlistener-bulk-editions",
+          "kind": "category",
+          "label": "CourtListener bulk export editions",
+          "meaning": "Edition of the retained opinions export, not a decision or filing date.",
+          "fields": [
+            "dump_date"
+          ]
+        },
+        {
+          "id": "native-text-source",
+          "kind": "category",
+          "label": "Source text availability and format",
+          "meaning": "Native rendering used for Markdown conversion, or none when the export has no eligible rendering.",
+          "fields": [
+            "text_source"
+          ]
+        }
+      ],
+      "evidence": {
+        "qualification": "Receipts-free SpicyRegs contract; full population not published or measured."
+      },
+      "reviewNote": "2026-11-28: Offline schema and dimensions review, not a publication or a coverage measurement."
     },
     {
       "tableId": "court_opinions",
@@ -40874,7 +40948,7 @@
         "memberSha256": "sha256:8191524afd62254b0eed2c3e7ec706ee024e07e4ddf976bd648e0b95c4678835",
         "qualification": "Live R2 executive-disclosures generation Parquet verified against publication.v2.json (2 archived OGE Form 278e filings)."
       },
-      "reviewNote": "2026-11-27 (ss-wjvp / ss-7va3): Coverage definition and review added against live executive-disclosures generation Parquet."
+      "reviewNote": "2026-11-27 (ss-wjvp / ss-7va3): Coverage definition and review added against live executive-disclosures generation Parquet. 2026-11-28: Candidate v2 schema also reviewed offline; retained evidence still describes the live pilot."
     },
     {
       "tableId": "executive_disclosure_facts",
@@ -41050,7 +41124,7 @@
         "memberSha256": "sha256:78e5dd9d2efa52ea4628350a0d3023f4a095283451710cad57c1147da9f8a85f",
         "qualification": "Live R2 executive-disclosures generation Parquet verified against publication.v2.json (5 qualified Part 6 fact rows)."
       },
-      "reviewNote": "2026-11-27 (ss-wjvp / ss-7va3): Coverage definition and review added against live executive-disclosures generation Parquet."
+      "reviewNote": "2026-11-27 (ss-wjvp / ss-7va3): Coverage definition and review added against live executive-disclosures generation Parquet. 2026-11-28: Candidate v2 schema also reviewed offline; retained evidence still describes the live pilot."
     },
     {
       "tableId": "executive_disclosure_pages",
@@ -41165,7 +41239,183 @@
         "memberSha256": "sha256:5287ad61f852c15e5ab389d6b6bf5e5e41b290c718ab6e5bb26d4b214a87a2d1",
         "qualification": "Live R2 executive-disclosures generation Parquet verified against publication.v2.json (1 interpreted Part 6 PDF page)."
       },
-      "reviewNote": "2026-11-27 (ss-wjvp / ss-7va3): Coverage definition and review added against live executive-disclosures generation Parquet."
+      "reviewNote": "2026-11-27 (ss-wjvp / ss-7va3): Coverage definition and review added against live executive-disclosures generation Parquet. 2026-11-28: Candidate v2 schema also reviewed offline; retained evidence still describes the live pilot."
+    },
+    {
+      "tableId": "executive_disclosure_transactions",
+      "family": "executive-disclosures",
+      "schema": [
+        [
+          "cohort_id",
+          "VARCHAR"
+        ],
+        [
+          "filing_id",
+          "VARCHAR"
+        ],
+        [
+          "transaction_id",
+          "VARCHAR"
+        ],
+        [
+          "form_type",
+          "VARCHAR"
+        ],
+        [
+          "section",
+          "VARCHAR"
+        ],
+        [
+          "section_code",
+          "VARCHAR"
+        ],
+        [
+          "row_number_raw",
+          "VARCHAR"
+        ],
+        [
+          "description_raw",
+          "VARCHAR"
+        ],
+        [
+          "ownership_label",
+          "VARCHAR"
+        ],
+        [
+          "transaction_type_raw",
+          "VARCHAR"
+        ],
+        [
+          "transaction_date_raw",
+          "VARCHAR"
+        ],
+        [
+          "transaction_date_status",
+          "VARCHAR"
+        ],
+        [
+          "notification_over_30_days_raw",
+          "VARCHAR"
+        ],
+        [
+          "amount_raw",
+          "VARCHAR"
+        ],
+        [
+          "amount_status",
+          "VARCHAR"
+        ],
+        [
+          "currency",
+          "VARCHAR"
+        ],
+        [
+          "source_url",
+          "VARCHAR"
+        ],
+        [
+          "source_sha256",
+          "VARCHAR"
+        ],
+        [
+          "source_locator",
+          "VARCHAR"
+        ],
+        [
+          "parser_revision",
+          "VARCHAR"
+        ],
+        [
+          "backend_version",
+          "VARCHAR"
+        ],
+        [
+          "raw_cells_json",
+          "VARCHAR"
+        ],
+        [
+          "cell_boxes_json",
+          "VARCHAR"
+        ],
+        [
+          "page",
+          "BIGINT"
+        ],
+        [
+          "amount_lower",
+          "BIGINT"
+        ],
+        [
+          "amount_upper",
+          "BIGINT"
+        ],
+        [
+          "transaction_date",
+          "DATE"
+        ]
+      ],
+      "recommendedDimensions": [
+        {
+          "id": "parent-report-year",
+          "kind": "inherited",
+          "label": "Parent filing report year",
+          "meaning": "Native annual disclosure report year inherited from executive_disclosure_filings by filing_id.",
+          "fields": [],
+          "parent": {
+            "table": "executive_disclosure_filings",
+            "mode": "same-generation",
+            "keys": [
+              [
+                "filing_id",
+                "filing_id"
+              ]
+            ]
+          },
+          "dimension": {
+            "id": "parent-report-year",
+            "kind": "year",
+            "label": "Parent filing report year",
+            "meaning": "Native annual disclosure report year inherited from executive_disclosure_filings by filing_id.",
+            "fields": [
+              "report_year"
+            ],
+            "syntax": "year"
+          }
+        },
+        {
+          "id": "transaction-dates",
+          "kind": "date",
+          "label": "Reported transaction dates",
+          "meaning": "Months of parsed source-stated trade dates; missing or unparsed literals remain unplaced. These are not filing dates.",
+          "fields": [
+            "transaction_date"
+          ],
+          "syntax": "iso"
+        },
+        {
+          "id": "qualified-section",
+          "kind": "category",
+          "label": "Form and qualified section",
+          "meaning": "Source form and section of a qualified transaction page.",
+          "fields": [
+            "form_type",
+            "section_code"
+          ]
+        },
+        {
+          "id": "transaction-date-status",
+          "kind": "category",
+          "label": "Date parse status",
+          "meaning": "Whether the source date was parsed, blank or unrecognized.",
+          "fields": [
+            "transaction_date_status"
+          ]
+        }
+      ],
+      "evidence": {
+        "qualification": "Local Branch 1B Arrow/Parquet schema; no live transaction generation measured."
+      },
+      "reviewNote": "2026-11-28: Offline schema and dimensions review, not a publication or a coverage measurement."
     },
     {
       "tableId": "irs990_filings",

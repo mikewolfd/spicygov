@@ -2574,6 +2574,77 @@
         }
       ]
     },
+    "court_opinion_texts": {
+      "family": "court-opinion-texts",
+      "schema": [
+        [
+          "opinion_id",
+          "VARCHAR"
+        ],
+        [
+          "cluster_id",
+          "VARCHAR"
+        ],
+        [
+          "opinion_block",
+          "VARCHAR"
+        ],
+        [
+          "date_modified",
+          "VARCHAR"
+        ],
+        [
+          "text_source",
+          "VARCHAR"
+        ],
+        [
+          "markdown",
+          "VARCHAR"
+        ],
+        [
+          "converter_version",
+          "VARCHAR"
+        ],
+        [
+          "source_column",
+          "VARCHAR"
+        ],
+        [
+          "source_text_sha256",
+          "VARCHAR"
+        ],
+        [
+          "dump_date",
+          "VARCHAR"
+        ],
+        [
+          "source_sha256",
+          "VARCHAR"
+        ]
+      ],
+      "classification": "source-scope-and-observed-records",
+      "note": "Retained CourtListener opinions export. No-native-text outcomes remain rows; selected PDF fallback is separate. An export edition is not a decision or filing date.",
+      "dimensions": [
+        {
+          "id": "courtlistener-bulk-editions",
+          "kind": "category",
+          "label": "CourtListener bulk export editions",
+          "meaning": "Edition of the retained opinions export, not a decision or filing date.",
+          "fields": [
+            "dump_date"
+          ]
+        },
+        {
+          "id": "native-text-source",
+          "kind": "category",
+          "label": "Source text availability and format",
+          "meaning": "Native rendering used for Markdown conversion, or none when the export has no eligible rendering.",
+          "fields": [
+            "text_source"
+          ]
+        }
+      ]
+    },
     "court_opinions": {
       "family": "court-opinions",
       "schema": [
@@ -12848,13 +12919,13 @@
         ]
       ],
       "classification": "source-scope-and-observed-records",
-      "note": "Selected archived White House OGE Form 278e public financial disclosure packages for Kamala D. Harris released in 2021 and 2024 (native annual report years 2020 and 2023). Structured Part 6 extraction is qualified only for the 2024 package; the amended 2021 package remains lookup-only. Does not establish a complete executive or official census.",
+      "note": "Explicitly selected public disclosure packages and their recorded access and qualification outcomes; not a census.",
       "dimensions": [
         {
           "id": "report-year",
           "kind": "year",
           "label": "Disclosure report year",
-          "meaning": "Native annual reporting years (2020 and 2023) covered by the selected archived White House OGE Form 278e packages.",
+          "meaning": "Native annual reporting year on the retained cover, not the filing date.",
           "fields": [
             "report_year"
           ],
@@ -12886,7 +12957,7 @@
           "id": "facts-status",
           "kind": "category",
           "label": "Fact extraction qualification",
-          "meaning": "Whether structured fact rows were qualified from the PDF (qualified_part6 for 2024) or left lookup-only (unsupported for the amended 2021 package).",
+          "meaning": "Whether structured rows were qualified from selected sections or the package remains lookup-only.",
           "fields": [
             "facts_status"
           ]
@@ -12900,6 +12971,132 @@
             "amendment_status"
           ]
         }
+      ],
+      "publishedSchema": [
+        [
+          "cohort_id",
+          "VARCHAR"
+        ],
+        [
+          "coverage_note",
+          "VARCHAR"
+        ],
+        [
+          "filing_id",
+          "VARCHAR"
+        ],
+        [
+          "official_id",
+          "VARCHAR"
+        ],
+        [
+          "official_name",
+          "VARCHAR"
+        ],
+        [
+          "position_raw",
+          "VARCHAR"
+        ],
+        [
+          "agency_raw",
+          "VARCHAR"
+        ],
+        [
+          "report_type",
+          "VARCHAR"
+        ],
+        [
+          "report_period_raw",
+          "VARCHAR"
+        ],
+        [
+          "form_type",
+          "VARCHAR"
+        ],
+        [
+          "filing_date",
+          "VARCHAR"
+        ],
+        [
+          "filer_signed_date",
+          "VARCHAR"
+        ],
+        [
+          "agency_certification_date",
+          "VARCHAR"
+        ],
+        [
+          "oge_certification_date",
+          "VARCHAR"
+        ],
+        [
+          "metadata_review_ref",
+          "VARCHAR"
+        ],
+        [
+          "source_url",
+          "VARCHAR"
+        ],
+        [
+          "source_sha256",
+          "VARCHAR"
+        ],
+        [
+          "acquired_at",
+          "VARCHAR"
+        ],
+        [
+          "access_status",
+          "VARCHAR"
+        ],
+        [
+          "access_basis",
+          "VARCHAR"
+        ],
+        [
+          "access_reason",
+          "VARCHAR"
+        ],
+        [
+          "access_evidence_ref",
+          "VARCHAR"
+        ],
+        [
+          "amendment_status",
+          "VARCHAR"
+        ],
+        [
+          "amendment_details_json",
+          "VARCHAR"
+        ],
+        [
+          "facts_status",
+          "VARCHAR"
+        ],
+        [
+          "facts_reason",
+          "VARCHAR"
+        ],
+        [
+          "metadata_json",
+          "VARCHAR"
+        ],
+        [
+          "report_year",
+          "BIGINT"
+        ],
+        [
+          "byte_size",
+          "BIGINT"
+        ],
+        [
+          "cover_page",
+          "BIGINT"
+        ],
+        [
+          "qualified_sections_json",
+          "VARCHAR"
+        ]
       ]
     },
     "executive_disclosure_facts": {
@@ -13011,7 +13208,7 @@
         ]
       ],
       "classification": "source-scope-and-observed-records",
-      "note": "Qualified structured OGE Form 278e Part 6 asset and income rows extracted from the archived 2024 Kamala D. Harris annual package (native report year 2023; 5 rows). Other form sections and the amended 2021 package remain unqualified; statutory ranges are preserved without midpoint estimation.",
+      "note": "Populated asset and income observations from qualified Form 278e sections of selected public filings. Not net wealth or every filing part.",
       "dimensions": [
         {
           "id": "parent-report-year",
@@ -13053,7 +13250,7 @@
           "id": "value-status",
           "kind": "category",
           "label": "Asset value parse status",
-          "meaning": "Whether each fact row reported a statutory asset value range (range) or was blank (blank).",
+          "meaning": "Classification of the literal reported source cell. Blank cells are distinct from printed amounts.",
           "fields": [
             "value_status"
           ]
@@ -13062,11 +13259,129 @@
           "id": "income-status",
           "kind": "category",
           "label": "Income parse status",
-          "meaning": "Whether each fact row reported a statutory income range (range) or was blank (blank).",
+          "meaning": "Classification of the literal reported source cell. Blank cells are distinct from printed amounts.",
           "fields": [
             "income_status"
           ]
         }
+      ],
+      "publishedSchema": [
+        [
+          "cohort_id",
+          "VARCHAR"
+        ],
+        [
+          "filing_id",
+          "VARCHAR"
+        ],
+        [
+          "fact_id",
+          "VARCHAR"
+        ],
+        [
+          "section",
+          "VARCHAR"
+        ],
+        [
+          "row_number_raw",
+          "VARCHAR"
+        ],
+        [
+          "description_raw",
+          "VARCHAR"
+        ],
+        [
+          "eif_raw",
+          "VARCHAR"
+        ],
+        [
+          "value_raw",
+          "VARCHAR"
+        ],
+        [
+          "income_type_raw",
+          "VARCHAR"
+        ],
+        [
+          "income_amount_raw",
+          "VARCHAR"
+        ],
+        [
+          "ownership_label",
+          "VARCHAR"
+        ],
+        [
+          "value_status",
+          "VARCHAR"
+        ],
+        [
+          "income_status",
+          "VARCHAR"
+        ],
+        [
+          "currency",
+          "VARCHAR"
+        ],
+        [
+          "source_url",
+          "VARCHAR"
+        ],
+        [
+          "source_sha256",
+          "VARCHAR"
+        ],
+        [
+          "source_locator",
+          "VARCHAR"
+        ],
+        [
+          "parser_revision",
+          "VARCHAR"
+        ],
+        [
+          "backend_version",
+          "VARCHAR"
+        ],
+        [
+          "raw_cells_json",
+          "VARCHAR"
+        ],
+        [
+          "cell_boxes_json",
+          "VARCHAR"
+        ],
+        [
+          "page",
+          "BIGINT"
+        ],
+        [
+          "value_lower",
+          "BIGINT"
+        ],
+        [
+          "value_upper",
+          "BIGINT"
+        ],
+        [
+          "income_lower",
+          "BIGINT"
+        ],
+        [
+          "income_upper",
+          "BIGINT"
+        ],
+        [
+          "section_code",
+          "VARCHAR"
+        ],
+        [
+          "value_exact_usd",
+          "VARCHAR"
+        ],
+        [
+          "income_exact_usd",
+          "VARCHAR"
+        ]
       ]
     },
     "executive_disclosure_pages": {
@@ -13126,7 +13441,7 @@
         ]
       ],
       "classification": "source-scope-and-observed-records",
-      "note": "Interpreted PDF page geometry and slot counts for qualified executive financial disclosure extractions (1 page from the 2024 Kamala D. Harris annual package, Part 6). Does not cover unqualified sections or amended lookup-only packages.",
+      "note": "Interpreted PDF page geometry and slot counts for qualified pages only. No lookup-only section coverage is claimed.",
       "dimensions": [
         {
           "id": "parent-report-year",
@@ -13171,6 +13486,245 @@
           "meaning": "Qualified layout parser revision used to interpret each executive disclosure PDF page.",
           "fields": [
             "parser_revision"
+          ]
+        }
+      ],
+      "publishedSchema": [
+        [
+          "cohort_id",
+          "VARCHAR"
+        ],
+        [
+          "filing_id",
+          "VARCHAR"
+        ],
+        [
+          "source_url",
+          "VARCHAR"
+        ],
+        [
+          "source_sha256",
+          "VARCHAR"
+        ],
+        [
+          "source_locator",
+          "VARCHAR"
+        ],
+        [
+          "page_text",
+          "VARCHAR"
+        ],
+        [
+          "filer_identity_json",
+          "VARCHAR"
+        ],
+        [
+          "table_bbox_json",
+          "VARCHAR"
+        ],
+        [
+          "parser_revision",
+          "VARCHAR"
+        ],
+        [
+          "backend_version",
+          "VARCHAR"
+        ],
+        [
+          "page",
+          "BIGINT"
+        ],
+        [
+          "source_slot_count",
+          "BIGINT"
+        ],
+        [
+          "blank_slot_count",
+          "BIGINT"
+        ],
+        [
+          "section",
+          "VARCHAR"
+        ],
+        [
+          "layout_profile",
+          "VARCHAR"
+        ],
+        [
+          "endnotes_json",
+          "VARCHAR"
+        ]
+      ]
+    },
+    "executive_disclosure_transactions": {
+      "family": "executive-disclosures",
+      "schema": [
+        [
+          "cohort_id",
+          "VARCHAR"
+        ],
+        [
+          "filing_id",
+          "VARCHAR"
+        ],
+        [
+          "transaction_id",
+          "VARCHAR"
+        ],
+        [
+          "form_type",
+          "VARCHAR"
+        ],
+        [
+          "section",
+          "VARCHAR"
+        ],
+        [
+          "section_code",
+          "VARCHAR"
+        ],
+        [
+          "row_number_raw",
+          "VARCHAR"
+        ],
+        [
+          "description_raw",
+          "VARCHAR"
+        ],
+        [
+          "ownership_label",
+          "VARCHAR"
+        ],
+        [
+          "transaction_type_raw",
+          "VARCHAR"
+        ],
+        [
+          "transaction_date_raw",
+          "VARCHAR"
+        ],
+        [
+          "transaction_date_status",
+          "VARCHAR"
+        ],
+        [
+          "notification_over_30_days_raw",
+          "VARCHAR"
+        ],
+        [
+          "amount_raw",
+          "VARCHAR"
+        ],
+        [
+          "amount_status",
+          "VARCHAR"
+        ],
+        [
+          "currency",
+          "VARCHAR"
+        ],
+        [
+          "source_url",
+          "VARCHAR"
+        ],
+        [
+          "source_sha256",
+          "VARCHAR"
+        ],
+        [
+          "source_locator",
+          "VARCHAR"
+        ],
+        [
+          "parser_revision",
+          "VARCHAR"
+        ],
+        [
+          "backend_version",
+          "VARCHAR"
+        ],
+        [
+          "raw_cells_json",
+          "VARCHAR"
+        ],
+        [
+          "cell_boxes_json",
+          "VARCHAR"
+        ],
+        [
+          "page",
+          "BIGINT"
+        ],
+        [
+          "amount_lower",
+          "BIGINT"
+        ],
+        [
+          "amount_upper",
+          "BIGINT"
+        ],
+        [
+          "transaction_date",
+          "DATE"
+        ]
+      ],
+      "classification": "source-scope-and-observed-records",
+      "note": "Transactions from qualified OGE Form 278e Part 7 of selected public filings only. No periodic Form 278-T extraction is claimed.",
+      "dimensions": [
+        {
+          "id": "parent-report-year",
+          "kind": "inherited",
+          "label": "Parent filing report year",
+          "meaning": "Native annual disclosure report year inherited from executive_disclosure_filings by filing_id.",
+          "fields": [],
+          "parent": {
+            "table": "executive_disclosure_filings",
+            "mode": "same-generation",
+            "keys": [
+              [
+                "filing_id",
+                "filing_id"
+              ]
+            ]
+          },
+          "dimension": {
+            "id": "parent-report-year",
+            "kind": "year",
+            "label": "Parent filing report year",
+            "meaning": "Native annual disclosure report year inherited from executive_disclosure_filings by filing_id.",
+            "fields": [
+              "report_year"
+            ],
+            "syntax": "year"
+          }
+        },
+        {
+          "id": "transaction-dates",
+          "kind": "date",
+          "label": "Reported transaction dates",
+          "meaning": "Months of parsed source-stated trade dates; missing or unparsed literals remain unplaced. These are not filing dates.",
+          "fields": [
+            "transaction_date"
+          ],
+          "syntax": "iso"
+        },
+        {
+          "id": "qualified-section",
+          "kind": "category",
+          "label": "Form and qualified section",
+          "meaning": "Source form and section of a qualified transaction page.",
+          "fields": [
+            "form_type",
+            "section_code"
+          ]
+        },
+        {
+          "id": "transaction-date-status",
+          "kind": "category",
+          "label": "Date parse status",
+          "meaning": "Whether the source date was parsed, blank or unrecognized.",
+          "fields": [
+            "transaction_date_status"
           ]
         }
       ]
