@@ -2,6 +2,8 @@
 @import "tw-animate-css";
 @import "../vendor/shadcn-tailwind-4.13.0.css";
 @source not "../tests";
+@source not "../public/atlas";
+@source not "../deploy/atlas-data";
 :root {
   --background: #fbfcf8;
   --foreground: #17221c;

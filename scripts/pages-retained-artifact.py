@@ -24,7 +24,10 @@ HTML_FRAGMENT_SHA = 'f639ffee489b6bf2685ce5675ec83fd22e071ed2de5915bd84e437481c9
 HTML_FRAGMENT_SHAS = {HTML_FRAGMENT_SHA, 'cc727afab9ddfc1578fef5fb49c8eea005cf717c6337ca3b9c0a2927c8e8164d',
     # Reviewed 2026-10-29 Cloudflare analytics addition (same exact 367-byte bound).
     '3fdbd197dbce1df03da5f425a59f230541842d9d5455ff001fe52643072ec849'}
-HTML_MEMBERS = {'index.html', 'sources/index.html', 'mcp/index.html'}
+HTML_MEMBERS = {
+    'index.html', 'sources/index.html', 'mcp/index.html',
+    'atlas/index.html', 'atlas/agencies.html', 'atlas/release.html',
+}
 
 class OperationDeadline(TimeoutError):
     """The whole-operation deadline must never become a retryable socket error."""
