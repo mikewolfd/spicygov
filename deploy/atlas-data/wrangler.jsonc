@@ -1,0 +1,13 @@
+{
+  "name": "spicygov-atlas-data",
+  "account_id": "174055408ff1560e60601c4d12c561c4",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-30",
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {
+    "enabled": true,
+    "traces": { "enabled": true, "head_sampling_rate": 0.05 }
+  }
+}

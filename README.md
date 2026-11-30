@@ -54,6 +54,8 @@ Dataset/filter state is stored in the URL. The mobile drawer, coverage notes, re
 
 The dedicated MCP connection guide is at `/mcp/`. Vite builds a separate HTML entry so direct links work on GitHub Pages. The public connection endpoint remains `https://mcp.spicygov.ai/mcp`.
 
+The RefSpec Atlas explorer at `/atlas/` searches controlled vocabularies and opens term relationships and publisher evidence. `public/atlas/` carries the explorer from RefSpec `99167ca1`, with the detail query correction from `429037f7` and links adapted for SpicyGov. The browser reads the pinned Atlas graph through the data service defined in `deploy/atlas-data/`.
+
 Composite connection filters preserve every declared key in both directions, including edition, cycle, snapshot, dump date, or term when required. NULL or missing identifiers cannot be followed. Connections browse current published records; source fields such as `input_pins_json` retain historical input identity. Declared links are not inferred from matching column names.
 
 Forward links with a complete declared main identity offer **Open record**. The worker checks the current files for exactly one match before loading its details. Missing, duplicate and incomplete lookups remain explicit; broad keys and reverse links offer **Show related records**. Back restores the source filters and sort. Operational keys come from main columns and arrays; receipts remain separately inspectable evidence. Source-occurrence details preserve repeated references.

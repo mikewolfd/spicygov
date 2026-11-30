@@ -1,0 +1,1471 @@
+{
+  "pin": "3d01b7a57d3562aed846ba0740b5313df7104ff8938790daa7b4fc6a885fc906",
+  "upstream": "https://refspec-atlas-explorer.hotgap.workers.dev/data/",
+  "basisSha256": {
+    "facets.json": "a7ae671fb281b6052afb35abf9de41ee39530dc1bac7931ef269e58b5092e015",
+    "release-index.json": "0a1e4c275e432ca109241f9cd07be89f4c0db35d94cad114b3eadcaf6ebe6e22",
+    "tables/resource-detail-index.parquet": "d8c5df785ec4961319fe5567e2b580dcc35e80a878aac0fa8ab775bfb6d6e08c"
+  },
+  "objects": {
+    "agencies.json": [
+      "\"925d71c1c16c28bd2c37d3e15fb8dc10\"",
+      136276,
+      "application/json"
+    ],
+    "browse-first-page.json": [
+      "\"8301f8275520f0ba9640c92344717cd0\"",
+      11925,
+      "application/json"
+    ],
+    "facets.json": [
+      "\"ff48787433cf6501436775615acb2f71\"",
+      23239,
+      "application/json"
+    ],
+    "overview-active.json": [
+      "\"c4c0469dcda4104880b55cd841b53970\"",
+      37871,
+      "application/json"
+    ],
+    "overview-all.json": [
+      "\"fbc4e1ff6f55e02b9e66f0fcd88c21bf\"",
+      37879,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-doe-osti-thesaurus-v1-2020-active.json": [
+      "\"061d15106e06ecfd3846afcf3d215e7f\"",
+      667501,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-doe-osti-thesaurus-v1-2020-all.json": [
+      "\"061d15106e06ecfd3846afcf3d215e7f\"",
+      667501,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-elsst-r6-active.json": [
+      "\"b4571a63bef1e257d252a5fdb6525071\"",
+      496364,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-elsst-r6-all.json": [
+      "\"80d33ee8a468dd88b35fa97c466be8d3\"",
+      499777,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-eurovoc-4-24-active.json": [
+      "\"818854076cba1dd38b82c48ec8723acb\"",
+      485754,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-eurovoc-4-24-all.json": [
+      "\"818854076cba1dd38b82c48ec8723acb\"",
+      485754,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-eurovoc-domains-4-24-active.json": [
+      "\"37102a8c180d4aaf6405c3074ffe36a7\"",
+      1441,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-eurovoc-domains-4-24-all.json": [
+      "\"37102a8c180d4aaf6405c3074ffe36a7\"",
+      1441,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-eurovoc-microthesauri-4-24-active.json": [
+      "\"1a355d0c4e0f27b7670a840fb6018eaa\"",
+      8351,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-eurovoc-microthesauri-4-24-all.json": [
+      "\"1a355d0c4e0f27b7670a840fb6018eaa\"",
+      8351,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-fast-topical-bulk-see-also-endpoints-2026-07-27-active.json": [
+      "\"eece5fecdcd381fd6d9efd49b0b74208\"",
+      434,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-fast-topical-bulk-see-also-endpoints-2026-07-27-all.json": [
+      "\"4fe734559fa0b0a908e177c345aabbf5\"",
+      294395,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-federal-register-thesaurus-2025-04-01-active.json": [
+      "\"7bb447f0c2105ee51e1226dc3fea7b28\"",
+      99999,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-federal-register-thesaurus-2025-04-01-all.json": [
+      "\"7bb447f0c2105ee51e1226dc3fea7b28\"",
+      99999,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-gcmd-science-keywords-24-4-active.json": [
+      "\"89c9fad53f1ad72d91d549154b8f0892\"",
+      411641,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-gcmd-science-keywords-24-4-all.json": [
+      "\"89c9fad53f1ad72d91d549154b8f0892\"",
+      411641,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-gemet-4-2-3-active.json": [
+      "\"f3906dbb73864fc5af3d90c808536f65\"",
+      651144,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-gemet-4-2-3-all.json": [
+      "\"f3906dbb73864fc5af3d90c808536f65\"",
+      651144,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-agrovoc-endpoints-2026-08-15-active.json": [
+      "\"a7b81301ff1a50ebee1e0123540d945c\"",
+      64990,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-agrovoc-endpoints-2026-08-15-all.json": [
+      "\"a7b81301ff1a50ebee1e0123540d945c\"",
+      64990,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-bncf-endpoints-2026-08-15-active.json": [
+      "\"85983d0310bec507577ba9cf2a20e062\"",
+      170749,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-bncf-endpoints-2026-08-15-all.json": [
+      "\"85983d0310bec507577ba9cf2a20e062\"",
+      170749,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-bne-endpoints-2026-08-15-active.json": [
+      "\"fcca561e15fd8774a937ae68c6b99ea7\"",
+      216487,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-bne-endpoints-2026-08-15-all.json": [
+      "\"fcca561e15fd8774a937ae68c6b99ea7\"",
+      216487,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-fast-endpoints-2026-08-15-active.json": [
+      "\"210ec5c8550b7d05829671c83acad4b6\"",
+      286382,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-fast-endpoints-2026-08-15-all.json": [
+      "\"210ec5c8550b7d05829671c83acad4b6\"",
+      286382,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-getty-aat-endpoints-2026-08-15-active.json": [
+      "\"85a7542fafb4369d31bb2fc903ae76a7\"",
+      57291,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-getty-aat-endpoints-2026-08-15-all.json": [
+      "\"85a7542fafb4369d31bb2fc903ae76a7\"",
+      57291,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-getty-ulan-endpoints-2026-08-15-active.json": [
+      "\"37983bf36441f65e0ef9fd123967c9ab\"",
+      7771,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-getty-ulan-endpoints-2026-08-15-all.json": [
+      "\"37983bf36441f65e0ef9fd123967c9ab\"",
+      7771,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-gnd-endpoints-2026-08-15-active.json": [
+      "\"dbcae01d7cf14b2e96de2226be1dacfa\"",
+      193353,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-gnd-endpoints-2026-08-15-all.json": [
+      "\"dbcae01d7cf14b2e96de2226be1dacfa\"",
+      193353,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-homosaurus-endpoints-2026-08-15-active.json": [
+      "\"eed5b91e5823641a2ebb1e3c906b0478\"",
+      37317,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-homosaurus-endpoints-2026-08-15-all.json": [
+      "\"eed5b91e5823641a2ebb1e3c906b0478\"",
+      37317,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-nalt-endpoints-2026-08-15-active.json": [
+      "\"5d7fdc368cf22f7ef48ece04d7339b82\"",
+      224221,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-nalt-endpoints-2026-08-15-all.json": [
+      "\"5d7fdc368cf22f7ef48ece04d7339b82\"",
+      224221,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-ndl-names-endpoints-2026-08-15-active.json": [
+      "\"3c90a4063d03a268469b27ea6cff29ca\"",
+      1457,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-ndl-names-endpoints-2026-08-15-all.json": [
+      "\"3c90a4063d03a268469b27ea6cff29ca\"",
+      1457,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-ndl-subjects-endpoints-2026-08-15-active.json": [
+      "\"cccdd9716904f624ab64c6d5699183e1\"",
+      221435,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-ndl-subjects-endpoints-2026-08-15-all.json": [
+      "\"cccdd9716904f624ab64c6d5699183e1\"",
+      221435,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-periodo-lcsh-periods-endpoints-2026-08-15-active.json": [
+      "\"83dbb3f0399a1acd685d5fd67335740b\"",
+      101987,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-periodo-lcsh-periods-endpoints-2026-08-15-all.json": [
+      "\"83dbb3f0399a1acd685d5fd67335740b\"",
+      101987,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-rameau-endpoints-2026-08-15-active.json": [
+      "\"73326e6fc9eba27d3ae8b4985e9846d8\"",
+      240331,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-rameau-endpoints-2026-08-15-all.json": [
+      "\"73326e6fc9eba27d3ae8b4985e9846d8\"",
+      240331,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-wikidata-endpoints-2026-08-15-active.json": [
+      "\"f8f15021a5b87be916ad6a0b2befe222\"",
+      248533,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-wikidata-endpoints-2026-08-15-all.json": [
+      "\"f8f15021a5b87be916ad6a0b2befe222\"",
+      248533,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-yso-endpoints-2026-08-15-active.json": [
+      "\"3fa56fd9ed626544107fcf58ed540c17\"",
+      187403,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lc-external-yso-endpoints-2026-08-15-all.json": [
+      "\"3fa56fd9ed626544107fcf58ed540c17\"",
+      187403,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lcsh-subjects-consolidated-2026-08-06-active.json": [
+      "\"894d7bd57764ebc6d4160e5cba91c874\"",
+      334905,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-lcsh-subjects-consolidated-2026-08-06-all.json": [
+      "\"14511799f452d937f94da5dd92ac1b6a\"",
+      334905,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-mesh-descriptors-2026-active.json": [
+      "\"193ab15c84e8b41d027b8afefe9d1d35\"",
+      246992,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-mesh-descriptors-2026-all.json": [
+      "\"193ab15c84e8b41d027b8afefe9d1d35\"",
+      246992,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-nasa-thesaurus-skos-active.json": [
+      "\"4cbef5c715445fcb3a187e5f802a5f9a\"",
+      944464,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-nasa-thesaurus-skos-all.json": [
+      "\"4cbef5c715445fcb3a187e5f802a5f9a\"",
+      944464,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-umthes-gemet-endpoints-2026-08-15-active.json": [
+      "\"ed8387c5684bbb8248ac8eae73c1d3ff\"",
+      210369,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-3-umthes-gemet-endpoints-2026-08-15-all.json": [
+      "\"300685446fb47c51d2ac0fe9b69fc765\"",
+      266012,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-courtlistener-jurisdictions-2026-08-03-a6c65bbba9911ec45cc7f4edae0b35b1686d69dbff345784e814e27aa1973410-active.json": [
+      "\"76abb31576e6ea04eb04ba9144cc861b\"",
+      405316,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-courtlistener-jurisdictions-2026-08-03-a6c65bbba9911ec45cc7f4edae0b35b1686d69dbff345784e814e27aa1973410-all.json": [
+      "\"76abb31576e6ea04eb04ba9144cc861b\"",
+      405316,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-fast-topical-current-9c9be6b83fe2364c089effc1c5ef452deca5b2f62fc2082b094860657684387d-active.json": [
+      "\"9f70cdef7fc49be312d1f88d1d04c8e2\"",
+      295468,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-fast-topical-current-9c9be6b83fe2364c089effc1c5ef452deca5b2f62fc2082b094860657684387d-all.json": [
+      "\"9f70cdef7fc49be312d1f88d1d04c8e2\"",
+      295468,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-federal-register-api-topics-2026-08-03-9dd93c1e75b710b4f8f0e4e02d70ea34f43a2790dcbbe6b0e734a76f013aaed0-active.json": [
+      "\"c34c55a359dcc72d174a58c64ae7ede7\"",
+      132740,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-federal-register-api-topics-2026-08-03-9dd93c1e75b710b4f8f0e4e02d70ea34f43a2790dcbbe6b0e734a76f013aaed0-all.json": [
+      "\"c34c55a359dcc72d174a58c64ae7ede7\"",
+      132740,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-naics-2022-c815df6a111d7da0948b6c3f72b6d2805652dfad367a759c6ffc30798a9a610f-active.json": [
+      "\"9fbf510f512e19889663bcde48688609\"",
+      252557,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-naics-2022-c815df6a111d7da0948b6c3f72b6d2805652dfad367a759c6ffc30798a9a610f-all.json": [
+      "\"9fbf510f512e19889663bcde48688609\"",
+      252557,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-opm-ehri-data-standards-2026-08-04-572bcab955f098e48b6d94d3dc17ad9aa35ffe6d3158f5b7990461791e4b1f9f-active.json": [
+      "\"0b251b4385e951324dc344e7367b7f71\"",
+      554327,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-opm-ehri-data-standards-2026-08-04-572bcab955f098e48b6d94d3dc17ad9aa35ffe6d3158f5b7990461791e4b1f9f-all.json": [
+      "\"0b251b4385e951324dc344e7367b7f71\"",
+      554327,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-psc-april-2025-5b04249c63bc95c73fa18a988dd278c64c1268f827699b74840491d0a06a3c55-active.json": [
+      "\"1aa1d22b57160fb384bf1efe2f63ba78\"",
+      302397,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-psc-april-2025-5b04249c63bc95c73fa18a988dd278c64c1268f827699b74840491d0a06a3c55-all.json": [
+      "\"1aa1d22b57160fb384bf1efe2f63ba78\"",
+      302397,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-billstatus-action-codes-a10909696b2ed2244d75c76e75fa32bc3e4eb926deab7e4e00592a6a01c3ad3a-active.json": [
+      "\"d16837590e3393be85950f3393834c32\"",
+      4666,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-billstatus-action-codes-a10909696b2ed2244d75c76e75fa32bc3e4eb926deab7e4e00592a6a01c3ad3a-all.json": [
+      "\"d16837590e3393be85950f3393834c32\"",
+      4666,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-billstatus-bill-types-a10909696b2ed2244d75c76e75fa32bc3e4eb926deab7e4e00592a6a01c3ad3a-active.json": [
+      "\"142f76aa4ba220a64c921b7ae5073ba6\"",
+      1062,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-billstatus-bill-types-a10909696b2ed2244d75c76e75fa32bc3e4eb926deab7e4e00592a6a01c3ad3a-all.json": [
+      "\"142f76aa4ba220a64c921b7ae5073ba6\"",
+      1062,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-billstatus-summary-version-codes-a10909696b2ed2244d75c76e75fa32bc3e4eb926deab7e4e00592a6a01c3ad3a-active.json": [
+      "\"c1aca4c5c4df7565c50ad004a8ecc7fd\"",
+      12947,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-billstatus-summary-version-codes-a10909696b2ed2244d75c76e75fa32bc3e4eb926deab7e4e00592a6a01c3ad3a-all.json": [
+      "\"c1aca4c5c4df7565c50ad004a8ecc7fd\"",
+      12947,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-census-aspep-data-flags-094d712eebf6a3bddef85b0c0f8dd29bd84e8f944ed292b9edb4beced2471c87-active.json": [
+      "\"b0ea71e894abbf197fff8054f9e929de\"",
+      5217,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-census-aspep-data-flags-094d712eebf6a3bddef85b0c0f8dd29bd84e8f944ed292b9edb4beced2471c87-all.json": [
+      "\"b0ea71e894abbf197fff8054f9e929de\"",
+      5217,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-census-aspep-function-items-549ba5ab6dde95e651a33222786d0dc4b3411934d474468e488c35aab97504ed-active.json": [
+      "\"9f3a6430c802a36ab647cb89890038e0\"",
+      4272,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-census-aspep-function-items-549ba5ab6dde95e651a33222786d0dc4b3411934d474468e488c35aab97504ed-all.json": [
+      "\"9f3a6430c802a36ab647cb89890038e0\"",
+      4272,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-census-tiger-geoid-0dd8f71bbd96b576882501d1502c2b5bac6f15f710aceb150323370d6e6778dd-active.json": [
+      "\"cd31c43d1371b5f68b35c7cc17aa4790\"",
+      1466,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-census-tiger-geoid-0dd8f71bbd96b576882501d1502c2b5bac6f15f710aceb150323370d6e6778dd-all.json": [
+      "\"cd31c43d1371b5f68b35c7cc17aa4790\"",
+      1466,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-ecfr-agencies-c7e3d18f2f61acdbcee1e3acdc45c3334146ffa26af8cb895600652026887709-active.json": [
+      "\"0c5518e33ef909f219c76eaf0ad3e84c\"",
+      39073,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-ecfr-agencies-c7e3d18f2f61acdbcee1e3acdc45c3334146ffa26af8cb895600652026887709-all.json": [
+      "\"0c5518e33ef909f219c76eaf0ad3e84c\"",
+      39073,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-ecfr-cfr-titles-a5985527fc0b07ac95d2cb5d7c867cfd0ddbc2712708e271edbe4ad742001781-active.json": [
+      "\"0a402dabe93abce5935c0f1f8cf2d13e\"",
+      5638,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-ecfr-cfr-titles-a5985527fc0b07ac95d2cb5d7c867cfd0ddbc2712708e271edbe4ad742001781-all.json": [
+      "\"0a402dabe93abce5935c0f1f8cf2d13e\"",
+      5638,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-fac-api-dictionary-450b98b035e2debfbdd5b92c0eded93ebf65716c05542ad483cdbfd0c1bb98f7-active.json": [
+      "\"cce29ea1a91af07e27920bcd487f163d\"",
+      12960,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-fac-api-dictionary-450b98b035e2debfbdd5b92c0eded93ebf65716c05542ad483cdbfd0c1bb98f7-all.json": [
+      "\"cce29ea1a91af07e27920bcd487f163d\"",
+      12960,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-fcc-ecfs-native-controls-3d8fc031858403082d97ce19b3f0bfaa3ab2864e676cbc72d9a5f55f6bc326c4-active.json": [
+      "\"07768fb9948e2a716e6efb31b444a864\"",
+      1817,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-fcc-ecfs-native-controls-3d8fc031858403082d97ce19b3f0bfaa3ab2864e676cbc72d9a5f55f6bc326c4-all.json": [
+      "\"07768fb9948e2a716e6efb31b444a864\"",
+      1817,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-fec-committee-designation-211e464d3f35de312ae0b517a348a52e18741d68a217617c8a9b9cd070ee75b7-active.json": [
+      "\"82ce0e059c5d40c97702c60b887750d3\"",
+      1009,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-fec-committee-designation-211e464d3f35de312ae0b517a348a52e18741d68a217617c8a9b9cd070ee75b7-all.json": [
+      "\"82ce0e059c5d40c97702c60b887750d3\"",
+      1009,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-fec-committee-type-b88f6945063484ba2943f6036a9e950bd9d67b85786b69d6370c24c8d61b3a18-active.json": [
+      "\"e179a92a36fb5cb4787c77f1debc8907\"",
+      2133,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-fec-committee-type-b88f6945063484ba2943f6036a9e950bd9d67b85786b69d6370c24c8d61b3a18-all.json": [
+      "\"e179a92a36fb5cb4787c77f1debc8907\"",
+      2133,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-fec-filing-frequency-6731b139380d8945ec9d4be504a3c02ea6c58e4611fabe1645e4bff08521004e-active.json": [
+      "\"a0006c79379ffe448587a68b7336f527\"",
+      911,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-fec-filing-frequency-6731b139380d8945ec9d4be504a3c02ea6c58e4611fabe1645e4bff08521004e-all.json": [
+      "\"a0006c79379ffe448587a68b7336f527\"",
+      911,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-fec-organization-type-67f9e0731b8bc5805ae5d3d01b70234a61e71b1124bf93431319514a16b00616-active.json": [
+      "\"34168ae3963d1baab256d827f9ed154f\"",
+      957,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-fec-organization-type-67f9e0731b8bc5805ae5d3d01b70234a61e71b1124bf93431319514a16b00616-all.json": [
+      "\"34168ae3963d1baab256d827f9ed154f\"",
+      957,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-fec-party-2c2040cb0d2800f166fc0a1060427fbd9afd10d7068225e132d499794b12067b-active.json": [
+      "\"340e3fce9d7796f7e6ea4195988c8525\"",
+      9583,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-fec-party-2c2040cb0d2800f166fc0a1060427fbd9afd10d7068225e132d499794b12067b-all.json": [
+      "\"340e3fce9d7796f7e6ea4195988c8525\"",
+      9583,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-federal-hierarchy-d55eedf7a4e37107481e318af3d1fc97f929b0b1e348210942a77cf061e51579-active.json": [
+      "\"d3ab01a5747e725042deef4e2f9d3b04\"",
+      87003,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-federal-hierarchy-d55eedf7a4e37107481e318af3d1fc97f929b0b1e348210942a77cf061e51579-all.json": [
+      "\"d3ab01a5747e725042deef4e2f9d3b04\"",
+      87003,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-federal-register-native-controls-0ab874f045462fa665b9a2ef48aa34f373570dc710bcc8fb1b63db0ad8c7b5e6-active.json": [
+      "\"5b5cb8d0d3b19e2cfb0d27792d73d735\"",
+      40465,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-federal-register-native-controls-0ab874f045462fa665b9a2ef48aa34f373570dc710bcc8fb1b63db0ad8c7b5e6-all.json": [
+      "\"5b5cb8d0d3b19e2cfb0d27792d73d735\"",
+      40465,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-federal-register-native-controls-55c2604ac2f57acb2a993602678eebe550959d801122914dfdec28ef6efa2556-active.json": [
+      "\"bd3c8f1d20489f7bea25b155138c04a3\"",
+      592,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-federal-register-native-controls-55c2604ac2f57acb2a993602678eebe550959d801122914dfdec28ef6efa2556-all.json": [
+      "\"bd3c8f1d20489f7bea25b155138c04a3\"",
+      592,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-federal-register-native-controls-c1f44484d91b1b2b99d2b30ddc33694a411d81985604d65e7b8c2688860d3797-active.json": [
+      "\"cce0928be857c145f7897a43343fc42c\"",
+      926,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-federal-register-native-controls-c1f44484d91b1b2b99d2b30ddc33694a411d81985604d65e7b8c2688860d3797-all.json": [
+      "\"cce0928be857c145f7897a43343fc42c\"",
+      926,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-ferc-docket-prefixes-c32efae9f51a70b6f955821d2fb3d3025995ef0e17e57bf2d32dfa16c2508dcb-active.json": [
+      "\"9280086db589bde855e554a71222dc30\"",
+      14191,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-ferc-docket-prefixes-c32efae9f51a70b6f955821d2fb3d3025995ef0e17e57bf2d32dfa16c2508dcb-all.json": [
+      "\"9280086db589bde855e554a71222dc30\"",
+      14191,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-ferc-document-class-types-af632c9c6adbf0e7919d17e018b3a65078d0746bd1ab69a8d9fa65043720d688-active.json": [
+      "\"064f0b95e07ad83585be1ff6fb762b45\"",
+      30424,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-ferc-document-class-types-af632c9c6adbf0e7919d17e018b3a65078d0746bd1ab69a8d9fa65043720d688-all.json": [
+      "\"064f0b95e07ad83585be1ff6fb762b45\"",
+      30424,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-ferc-sectors-cbeaaa0cb7223927aaff3e32e2662c0feeebf58bd52eece3e346e23c9d35378c-active.json": [
+      "\"522ecde72249f43270e9c07322da0272\"",
+      816,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-ferc-sectors-cbeaaa0cb7223927aaff3e32e2662c0feeebf58bd52eece3e346e23c9d35378c-all.json": [
+      "\"522ecde72249f43270e9c07322da0272\"",
+      816,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-ferc-security-levels-6010eab807b968f7825fa8903572bbb576213134f4fa88c0731a0b62d0ffd4b1-active.json": [
+      "\"154a6dbf8fd22a41f0f482c67c81c32b\"",
+      684,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-ferc-security-levels-6010eab807b968f7825fa8903572bbb576213134f4fa88c0731a0b62d0ffd4b1-all.json": [
+      "\"154a6dbf8fd22a41f0f482c67c81c32b\"",
+      684,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-gao-cra-priority-of-regulation-2b34d80209112c3a5f5b2ab2759262b3479f6d73baaf7ad7fcf4660a3654bae2-active.json": [
+      "\"dae978c80d9afb18010b16a0d4a81c73\"",
+      931,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-gao-cra-priority-of-regulation-2b34d80209112c3a5f5b2ab2759262b3479f6d73baaf7ad7fcf4660a3654bae2-all.json": [
+      "\"dae978c80d9afb18010b16a0d4a81c73\"",
+      931,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-gao-cra-rule-types-3216732ed51c1d260918d83f32bd2c3f8004611a60d278eb361a928735b0ab1f-active.json": [
+      "\"f39e616b09550b0ddb3bc01cd5a77ec3\"",
+      786,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-gao-cra-rule-types-3216732ed51c1d260918d83f32bd2c3f8004611a60d278eb361a928735b0ab1f-all.json": [
+      "\"f39e616b09550b0ddb3bc01cd5a77ec3\"",
+      786,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-gao-topics-d5bc4a8da9f61e9482819a5cd61da82072927090b06a6f9d33c2bb2958b1cae5-active.json": [
+      "\"8df04697916719c3e52491e8ee03e1dc\"",
+      2256,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-gao-topics-d5bc4a8da9f61e9482819a5cd61da82072927090b06a6f9d33c2bb2958b1cae5-all.json": [
+      "\"8df04697916719c3e52491e8ee03e1dc\"",
+      2256,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-governmentwide-spending-data-model-3fad685e11531a9d75cff75b7116cf3ccc4199fbfb8653f3e8cc20c737198646-active.json": [
+      "\"a2dca6fe740fc8bca008eac31c23bd9f\"",
+      99147,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-governmentwide-spending-data-model-3fad685e11531a9d75cff75b7116cf3ccc4199fbfb8653f3e8cc20c737198646-all.json": [
+      "\"a2dca6fe740fc8bca008eac31c23bd9f\"",
+      99147,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-governmentwide-spending-data-model-69114cef227fd0692642090c7a8f562b8ef554cb976425057a3c00842a3a10bf-active.json": [
+      "\"16d3dd6d3ba03eaf060eac07f3476b91\"",
+      43000,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-governmentwide-spending-data-model-69114cef227fd0692642090c7a8f562b8ef554cb976425057a3c00842a3a10bf-all.json": [
+      "\"16d3dd6d3ba03eaf060eac07f3476b91\"",
+      43000,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-govinfo-collections-08cad4cd61d541638cb925a639e58947cd384e04b9b8071b37435176452c434d-active.json": [
+      "\"94b5399f477a5967abe02a94a8e4b9c2\"",
+      5178,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-govinfo-collections-08cad4cd61d541638cb925a639e58947cd384e04b9b8071b37435176452c434d-all.json": [
+      "\"94b5399f477a5967abe02a94a8e4b9c2\"",
+      5178,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-grants-gov-eligibilities-ff5cd7e7f476b8b876d47c2d0b5a52c7de8e21d4097c17695d6c4ecb74665444-active.json": [
+      "\"047fe4072dd126bed2b908b16618e380\"",
+      2849,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-grants-gov-eligibilities-ff5cd7e7f476b8b876d47c2d0b5a52c7de8e21d4097c17695d6c4ecb74665444-all.json": [
+      "\"047fe4072dd126bed2b908b16618e380\"",
+      2849,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-grants-gov-funding-categories-4e717e3c71b4738918c6faeb7102862c33bc452cee57291dc57541b09fa5815b-active.json": [
+      "\"d3c8286f41dbc5bbf0ebcef8ac6263e4\"",
+      3418,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-grants-gov-funding-categories-4e717e3c71b4738918c6faeb7102862c33bc452cee57291dc57541b09fa5815b-all.json": [
+      "\"d3c8286f41dbc5bbf0ebcef8ac6263e4\"",
+      3418,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-lda-filing-types-49fbd39383b0be63fb474878aa229d4e397880a30c2e0dac1a0905bc660a3149-active.json": [
+      "\"0b008a928b2bf890689376a0f4bd27b7\"",
+      6161,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-lda-filing-types-49fbd39383b0be63fb474878aa229d4e397880a30c2e0dac1a0905bc660a3149-all.json": [
+      "\"0b008a928b2bf890689376a0f4bd27b7\"",
+      6161,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-lda-general-issues-e1820ef17f3e63048ae50e526c2f56e507b2cf60d720fc227c76ee7c3610d5bf-active.json": [
+      "\"0be02846682b63e125fe4a42992239d9\"",
+      8864,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-lda-general-issues-e1820ef17f3e63048ae50e526c2f56e507b2cf60d720fc227c76ee7c3610d5bf-all.json": [
+      "\"0be02846682b63e125fe4a42992239d9\"",
+      8864,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-nasa-techport-taxonomy-28d1e95113e6b90d5baae7dac2599dfa6ffa6fd90b25b67d3d0a229ed84ffcc5-active.json": [
+      "\"1ffbf29c3a93ed2c94a3735bd1e46b67\"",
+      2464,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-nasa-techport-taxonomy-28d1e95113e6b90d5baae7dac2599dfa6ffa6fd90b25b67d3d0a229ed84ffcc5-all.json": [
+      "\"1ffbf29c3a93ed2c94a3735bd1e46b67\"",
+      2464,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-nppes-data-dissemination-layout-ddf2b3afd2b9ad3b17d9fe3270047213d785bc6ae2440481131ea290dfc3024f-active.json": [
+      "\"2172d2560e692ccb4076a172c8cfa25b\"",
+      25135,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-nppes-data-dissemination-layout-ddf2b3afd2b9ad3b17d9fe3270047213d785bc6ae2440481131ea290dfc3024f-all.json": [
+      "\"2172d2560e692ccb4076a172c8cfa25b\"",
+      25135,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-nrc-adams-identifiers-8b14121bfda52d52e79857bf304488f544b82e9f60e62c690c76964c8a1cd212-active.json": [
+      "\"7ea103934b8bbf80254040ad51b1af63\"",
+      479,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-nrc-adams-identifiers-8b14121bfda52d52e79857bf304488f544b82e9f60e62c690c76964c8a1cd212-all.json": [
+      "\"7ea103934b8bbf80254040ad51b1af63\"",
+      479,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-nrc-adams-native-controls-0ea1a7ac708ce6f157f6dfef85f801682c2dbef8174eb2b8e9f76a448daa6433-active.json": [
+      "\"2136aa53f2eac2fc5c3640c53f8753ea\"",
+      2014,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-nrc-adams-native-controls-0ea1a7ac708ce6f157f6dfef85f801682c2dbef8174eb2b8e9f76a448daa6433-all.json": [
+      "\"2136aa53f2eac2fc5c3640c53f8753ea\"",
+      2014,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-oira-review-controls-17c89756ede1c4063c6bba5a0d88428bd7ea1022f62d9af3fbf46c235f33b487-active.json": [
+      "\"803e40714760ca0255663b34a4e83cff\"",
+      2444,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-oira-review-controls-17c89756ede1c4063c6bba5a0d88428bd7ea1022f62d9af3fbf46c235f33b487-all.json": [
+      "\"803e40714760ca0255663b34a4e83cff\"",
+      2444,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-omb-a11-apportionment-categories-7b0e6a3b018f6beea1c4b55ff377821fbd16def96354df5b319b2642ecd604c1-active.json": [
+      "\"044e85d1cf04f7c511a7e7a25f765ac3\"",
+      1819,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-omb-a11-apportionment-categories-7b0e6a3b018f6beea1c4b55ff377821fbd16def96354df5b319b2642ecd604c1-all.json": [
+      "\"044e85d1cf04f7c511a7e7a25f765ac3\"",
+      1819,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-omb-a11-functional-classification-7b0e6a3b018f6beea1c4b55ff377821fbd16def96354df5b319b2642ecd604c1-active.json": [
+      "\"a4c326104d0db7e041e505a52a5640ad\"",
+      13303,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-omb-a11-functional-classification-7b0e6a3b018f6beea1c4b55ff377821fbd16def96354df5b319b2642ecd604c1-all.json": [
+      "\"a4c326104d0db7e041e505a52a5640ad\"",
+      13303,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-omb-a11-object-classification-7b0e6a3b018f6beea1c4b55ff377821fbd16def96354df5b319b2642ecd604c1-active.json": [
+      "\"154bed3008a238964e19b957bd9bfd18\"",
+      5150,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-omb-a11-object-classification-7b0e6a3b018f6beea1c4b55ff377821fbd16def96354df5b319b2642ecd604c1-all.json": [
+      "\"154bed3008a238964e19b957bd9bfd18\"",
+      5150,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-opm-ehri-workforce-codes-dadb1b6a23b99e459daab9a3d123dfb4a98940b91eaf041e793905bfaf3d5a00-active.json": [
+      "\"eb7e76450fca75fa1b97443313575b7c\"",
+      72970,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-opm-ehri-workforce-codes-dadb1b6a23b99e459daab9a3d123dfb4a98940b91eaf041e793905bfaf3d5a00-all.json": [
+      "\"eb7e76450fca75fa1b97443313575b7c\"",
+      72970,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-oversight-report-types-983ee74baab7b573743ad83e3657f5d636a4cbb817c50e3d148dc03b5c057015-active.json": [
+      "\"aa389b563ccd7f5a18a09605b94e98a2\"",
+      1380,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-oversight-report-types-983ee74baab7b573743ad83e3657f5d636a4cbb817c50e3d148dc03b5c057015-all.json": [
+      "\"aa389b563ccd7f5a18a09605b94e98a2\"",
+      1380,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-pra-icr-controls-9dd95ca3dda5ce3add455f36d2e67c46ccd5e136920662039415608cfe8fd5aa-active.json": [
+      "\"077b8be9e96dd1f9f910dda1f0c5558c\"",
+      2165,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-pra-icr-controls-9dd95ca3dda5ce3add455f36d2e67c46ccd5e136920662039415608cfe8fd5aa-all.json": [
+      "\"077b8be9e96dd1f9f910dda1f0c5558c\"",
+      2165,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-regulations-gov-docket-type-1f910383432cfb57613858e8936136dd039e5d8cc433052158b652b90a026e56-active.json": [
+      "\"574b1a7174095e72b4b0887e3996d7b4\"",
+      523,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-regulations-gov-docket-type-1f910383432cfb57613858e8936136dd039e5d8cc433052158b652b90a026e56-all.json": [
+      "\"574b1a7174095e72b4b0887e3996d7b4\"",
+      523,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-regulations-gov-document-type-5d021d84d00382a1065d1569ee10b1f8fb42e24133129f3842771c6397c66051-active.json": [
+      "\"ed416bc5dd69c6c013f8b986b3df532f\"",
+      865,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-regulations-gov-document-type-5d021d84d00382a1065d1569ee10b1f8fb42e24133129f3842771c6397c66051-all.json": [
+      "\"ed416bc5dd69c6c013f8b986b3df532f\"",
+      865,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-regulations-gov-native-controls-ee37934d80f947f7d2d30b3e5bcd50eed753d6ed9b6144e7c26f163d78ae5b83-active.json": [
+      "\"ea2b3863b9230b6ba9e54b6c6b96c70c\"",
+      28413,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-regulations-gov-native-controls-ee37934d80f947f7d2d30b3e5bcd50eed753d6ed9b6144e7c26f163d78ae5b83-all.json": [
+      "\"ea2b3863b9230b6ba9e54b6c6b96c70c\"",
+      28413,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-regulations-gov-submitter-type-ef69e99807fef699cdd8b351d687cb5090c0698f3af0e8d8cd9ac5fed6a1e3dc-active.json": [
+      "\"cdbac3a821f813b789f6689a526eec67\"",
+      644,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-regulations-gov-submitter-type-ef69e99807fef699cdd8b351d687cb5090c0698f3af0e8d8cd9ac5fed6a1e3dc-all.json": [
+      "\"cdbac3a821f813b789f6689a526eec67\"",
+      644,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-sam-assistance-assistance-types-1207098deebf1a6c95a4d336cb4fe2bfce02cb0a30993e50ae7aedfed211acd3-active.json": [
+      "\"6ce79b1bb352ccd755d03e23f73e4d32\"",
+      2502,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-sam-assistance-assistance-types-1207098deebf1a6c95a4d336cb4fe2bfce02cb0a30993e50ae7aedfed211acd3-all.json": [
+      "\"6ce79b1bb352ccd755d03e23f73e4d32\"",
+      2502,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-sam-assistance-eligible-applicant-types-3788a8c1842943ddca5081da5118160dc7429ab1653718584fcf6bbeeb9b3f36-active.json": [
+      "\"7f2d8c5fe253f5fdd2004f7a5c40a0ef\"",
+      6503,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-sam-assistance-eligible-applicant-types-3788a8c1842943ddca5081da5118160dc7429ab1653718584fcf6bbeeb9b3f36-all.json": [
+      "\"7f2d8c5fe253f5fdd2004f7a5c40a0ef\"",
+      6503,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-sam-assistance-eligible-beneficiary-types-8025d641c1c6a49664971a9260e981580cac2096a1894e8e76cbefc7ede7f300-active.json": [
+      "\"19c5c663bc62dfe35e5995bb15709458\"",
+      10327,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-sam-assistance-eligible-beneficiary-types-8025d641c1c6a49664971a9260e981580cac2096a1894e8e76cbefc7ede7f300-all.json": [
+      "\"19c5c663bc62dfe35e5995bb15709458\"",
+      10327,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-sam-opportunities-notice-types-654f8ec790ea8a30ad188e603b2e3b82510be23fda20eaa99f26d65cdd71071a-active.json": [
+      "\"92ae3b196c17d9dd9748e523a96b44b5\"",
+      1666,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-sam-opportunities-notice-types-654f8ec790ea8a30ad188e603b2e3b82510be23fda20eaa99f26d65cdd71071a-all.json": [
+      "\"92ae3b196c17d9dd9748e523a96b44b5\"",
+      1666,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-sam-opportunities-opportunity-statuses-08aa3e622f82f5432619671def17d33c816455c89d3d2c33366aa4f8c1e1d563-active.json": [
+      "\"e99a54b883e8899d276f84a411e5b471\"",
+      909,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-sam-opportunities-opportunity-statuses-08aa3e622f82f5432619671def17d33c816455c89d3d2c33366aa4f8c1e1d563-all.json": [
+      "\"e99a54b883e8899d276f84a411e5b471\"",
+      909,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-sam-opportunities-set-aside-codes-c891b55cf4511297acd78e44ffb9ea0be9086ecc8856515c5eb9f2e15a61e895-active.json": [
+      "\"494e0402830de82849fcaf4de3121277\"",
+      3357,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-sam-opportunities-set-aside-codes-c891b55cf4511297acd78e44ffb9ea0be9086ecc8856515c5eb9f2e15a61e895-all.json": [
+      "\"494e0402830de82849fcaf4de3121277\"",
+      3357,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-treasury-account-symbol-structure-d1aba70aa8b226a5c9f65a603893966943ffe4af8209d732b2d3f5bc4e600839-active.json": [
+      "\"b644604699f0d4b30899077ef26da897\"",
+      536787,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-treasury-account-symbol-structure-d1aba70aa8b226a5c9f65a603893966943ffe4af8209d732b2d3f5bc4e600839-all.json": [
+      "\"b644604699f0d4b30899077ef26da897\"",
+      536787,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-treasury-fast-book-3b47851f550b8fdd695106e094f6bee2af34c4baab611cb421b931fb23094e45-active.json": [
+      "\"732683740dfc09b32adaed125c056a77\"",
+      1244,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-treasury-fast-book-3b47851f550b8fdd695106e094f6bee2af34c4baab611cb421b931fb23094e45-all.json": [
+      "\"732683740dfc09b32adaed125c056a77\"",
+      1244,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-agency-relation-73c48dd06ab90a502cc410d7e33a8739f91334f5ab875009a9a416142fabf2f8-active.json": [
+      "\"b2b249d7479e61845248ee027d01ed90\"",
+      523,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-agency-relation-73c48dd06ab90a502cc410d7e33a8739f91334f5ab875009a9a416142fabf2f8-all.json": [
+      "\"b2b249d7479e61845248ee027d01ed90\"",
+      523,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-dline-action-stage-5d7d58513fb482f478400ab426187c0e92b3d41d8528b2195a2dfe13a0e2c767-active.json": [
+      "\"b140266d51d3ba806f76366dd0cf5f63\"",
+      873,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-dline-action-stage-5d7d58513fb482f478400ab426187c0e92b3d41d8528b2195a2dfe13a0e2c767-all.json": [
+      "\"b140266d51d3ba806f76366dd0cf5f63\"",
+      873,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-dline-type-f5aa9d1aa253bcdfd8dacc1239eff1767da7be1de0bf69cb9f38e113154d5a89-active.json": [
+      "\"a8b94e561295a05e1f03f6652a59edf8\"",
+      724,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-dline-type-f5aa9d1aa253bcdfd8dacc1239eff1767da7be1de0bf69cb9f38e113154d5a89-all.json": [
+      "\"a8b94e561295a05e1f03f6652a59edf8\"",
+      724,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-energy-affected-f88c35c5b8e88a080fe611c37f0b1c4bdfa180152da805ae60584f7acfdc34d4-active.json": [
+      "\"85651eaa17bfaa429e095fadb99b3897\"",
+      630,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-energy-affected-f88c35c5b8e88a080fe611c37f0b1c4bdfa180152da805ae60584f7acfdc34d4-all.json": [
+      "\"85651eaa17bfaa429e095fadb99b3897\"",
+      630,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-eo13771-designation-9ecd33b6ab73f3500b822534e1339853a948277b470d6b4ff1a984f4fb849bd0-active.json": [
+      "\"128f481d184c5cd3a9af46e852305033\"",
+      1049,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-eo13771-designation-9ecd33b6ab73f3500b822534e1339853a948277b470d6b4ff1a984f4fb849bd0-all.json": [
+      "\"128f481d184c5cd3a9af46e852305033\"",
+      1049,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-federalism-ee46fcc98ce0a89279cb070c2ef5aa75eb93475304d2017a3db8aaf3d03fb13d-active.json": [
+      "\"621164288d241bfefc7b8e1be25f29de\"",
+      605,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-federalism-ee46fcc98ce0a89279cb070c2ef5aa75eb93475304d2017a3db8aaf3d03fb13d-all.json": [
+      "\"621164288d241bfefc7b8e1be25f29de\"",
+      605,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-govt-level-bfe5a532b501b5c3a6e6dd7f4e8ac322c24f2ca2e8228d35e67e94f4b38512c4-active.json": [
+      "\"5b67921250eba93ad2f58a16745fbb27\"",
+      915,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-govt-level-bfe5a532b501b5c3a6e6dd7f4e8ac322c24f2ca2e8228d35e67e94f4b38512c4-all.json": [
+      "\"5b67921250eba93ad2f58a16745fbb27\"",
+      915,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-international-interest-930878eeb981b081c8e4b9553297f3bc3c3c2a65bd91cb37bdbbd29cb54032ea-active.json": [
+      "\"ceb7259958d0dbbda92ee9eb64577334\"",
+      666,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-international-interest-930878eeb981b081c8e4b9553297f3bc3c3c2a65bd91cb37bdbbd29cb54032ea-all.json": [
+      "\"ceb7259958d0dbbda92ee9eb64577334\"",
+      666,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-legal-authority-b7372fec456cf0c346bd23528ae227913e37f546bb1c03689da19ee6a44cb2a5-active.json": [
+      "\"832ea11ab2a2ef34b8cb4e891d515671\"",
+      645,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-legal-authority-b7372fec456cf0c346bd23528ae227913e37f546bb1c03689da19ee6a44cb2a5-all.json": [
+      "\"832ea11ab2a2ef34b8cb4e891d515671\"",
+      645,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-major-24240c97b0f390e4f03e36dac22d81b45aef8911e39f5ece23b50f353de8347f-active.json": [
+      "\"3f7062973c2f70a8b44979612120e1e9\"",
+      580,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-major-24240c97b0f390e4f03e36dac22d81b45aef8911e39f5ece23b50f353de8347f-all.json": [
+      "\"3f7062973c2f70a8b44979612120e1e9\"",
+      580,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-print-paper-f19d51b2c1e1fe2e94f7a482759a35eb1ba1a627a53f215d3809fda6567bbf3d-active.json": [
+      "\"79722974929270f6dac45ee77b9301f9\"",
+      600,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-print-paper-f19d51b2c1e1fe2e94f7a482759a35eb1ba1a627a53f215d3809fda6567bbf3d-all.json": [
+      "\"79722974929270f6dac45ee77b9301f9\"",
+      600,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-priority-category-422f62286bddccf8d0ba6277e651b5d9d0b94a97a00ea2123ca863c4fbce7fb9-active.json": [
+      "\"f1fb830fe2f4746eb02b8b3322ab4a48\"",
+      1047,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-priority-category-422f62286bddccf8d0ba6277e651b5d9d0b94a97a00ea2123ca863c4fbce7fb9-all.json": [
+      "\"f1fb830fe2f4746eb02b8b3322ab4a48\"",
+      1047,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-rfa-required-87478c7b19517801b0347a3cab2f9e990cfee6631b8ed87d819033bd054244bd-active.json": [
+      "\"19d4824788035d5a69a6ca994b05c150\"",
+      615,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-rfa-required-87478c7b19517801b0347a3cab2f9e990cfee6631b8ed87d819033bd054244bd-all.json": [
+      "\"19d4824788035d5a69a6ca994b05c150\"",
+      615,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-rfa-section610-review-c2fa45ee50485dc9c45871505032f7a67c8bec9e4137b17d7498d10b1550319c-active.json": [
+      "\"710a6d2fca071ab65b4c1b0fc54f96f6\"",
+      850,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-rfa-section610-review-c2fa45ee50485dc9c45871505032f7a67c8bec9e4137b17d7498d10b1550319c-all.json": [
+      "\"710a6d2fca071ab65b4c1b0fc54f96f6\"",
+      850,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-rin-relation-95b74e8ce360effc801e4a8475c9238557158bad5e6d16a9caaf9edef21ba016-active.json": [
+      "\"35363a2fe4356f78e1e2a0bdf01192dd\"",
+      858,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-rin-relation-95b74e8ce360effc801e4a8475c9238557158bad5e6d16a9caaf9edef21ba016-all.json": [
+      "\"35363a2fe4356f78e1e2a0bdf01192dd\"",
+      858,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-rin-status-40aeb9567d3b39410081b34a247fa45af83acdc8c08b171f1cc503a1a645a0bf-active.json": [
+      "\"29945f397816fc0c633a7c8c57fb81ca\"",
+      576,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-rin-status-40aeb9567d3b39410081b34a247fa45af83acdc8c08b171f1cc503a1a645a0bf-all.json": [
+      "\"29945f397816fc0c633a7c8c57fb81ca\"",
+      576,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-rplan-entry-ba6a6fd929fd2b8e163b2f8da252d03105511d85e22957724c0e7d41e734104a-active.json": [
+      "\"6e6b5464b53bca337aa53b8ddc5e1acf\"",
+      501,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-rplan-entry-ba6a6fd929fd2b8e163b2f8da252d03105511d85e22957724c0e7d41e734104a-all.json": [
+      "\"6e6b5464b53bca337aa53b8ddc5e1acf\"",
+      501,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-rule-stage-6a07a05c317151cc9e83984b10472c1f0061092ea2e2b5418801facdfe8d650c-active.json": [
+      "\"4bda058b1250bfde224a05c53d1de5f5\"",
+      966,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-rule-stage-6a07a05c317151cc9e83984b10472c1f0061092ea2e2b5418801facdfe8d650c-all.json": [
+      "\"4bda058b1250bfde224a05c53d1de5f5\"",
+      966,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-small-entity-67113be43647bb7cf67ad53b4efff6b23806dda7f4dd81a1d52571fe48151638-active.json": [
+      "\"ae4609d0cb398c5029a2cabfb08c8d8a\"",
+      961,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-small-entity-67113be43647bb7cf67ad53b4efff6b23806dda7f4dd81a1d52571fe48151638-all.json": [
+      "\"ae4609d0cb398c5029a2cabfb08c8d8a\"",
+      961,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-timetable-action-95c4230ebc85444439a9f9b0ff1021f0f0b00f2b0b2eb26a7ecf52cdc225d4e9-active.json": [
+      "\"2fadea817916a5e9b914c8a1f689d808\"",
+      4359,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-timetable-action-95c4230ebc85444439a9f9b0ff1021f0f0b00f2b0b2eb26a7ecf52cdc225d4e9-all.json": [
+      "\"2fadea817916a5e9b914c8a1f689d808\"",
+      4359,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-unfunded-mandate-7a77865e64b8a267875ec04d41f4ae9f4a557f53a823d771bb900e601cb57463-active.json": [
+      "\"380ebc767a98bed60f57a68f8030bedf\"",
+      783,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-unified-agenda-unfunded-mandate-7a77865e64b8a267875ec04d41f4ae9f4a557f53a823d771bb900e601cb57463-all.json": [
+      "\"380ebc767a98bed60f57a68f8030bedf\"",
+      783,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-usaspending-award-types-682269b46e0cf200c7002ca7d55ba3da3de8dc345958d579ec98e579fc6782e7-active.json": [
+      "\"c45e2b49944aa02450a83ce83ca01f98\"",
+      4264,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-usaspending-award-types-682269b46e0cf200c7002ca7d55ba3da3de8dc345958d579ec98e579fc6782e7-all.json": [
+      "\"c45e2b49944aa02450a83ce83ca01f98\"",
+      4264,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-uscourts-nature-of-suit-aeaff2476c8cc926191466ff571e91b0f0896858f4f00deed1117c1aa33daa95-active.json": [
+      "\"8ef7d9483be9f81605a7006707049c9d\"",
+      11896,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-uscourts-nature-of-suit-aeaff2476c8cc926191466ff571e91b0f0896858f4f00deed1117c1aa33daa95-all.json": [
+      "\"8ef7d9483be9f81605a7006707049c9d\"",
+      11896,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-usgs-gnis-identifiers-24345a3a804a094fa5f22d9bf6fb2f92498ddf5640058e766f895f9bcd4a1918-active.json": [
+      "\"8040fb5892ab59fc5ef5877cfa315460\"",
+      2476,
+      "application/json"
+    ],
+    "release-graph/urn-ref-atlas-release-v3-usgs-gnis-identifiers-24345a3a804a094fa5f22d9bf6fb2f92498ddf5640058e766f895f9bcd4a1918-all.json": [
+      "\"8040fb5892ab59fc5ef5877cfa315460\"",
+      2476,
+      "application/json"
+    ],
+    "release-graph/urn-ref-icpsr-source-release-union-d315247f99134ec3acc0eac76610d2efa59df5383c623aad8f66ed683ce9f13a-atlas-3-active.json": [
+      "\"597cbe7fff0237cb50d1ed2ce9f24b0a\"",
+      626130,
+      "application/json"
+    ],
+    "release-graph/urn-ref-icpsr-source-release-union-d315247f99134ec3acc0eac76610d2efa59df5383c623aad8f66ed683ce9f13a-atlas-3-all.json": [
+      "\"597cbe7fff0237cb50d1ed2ce9f24b0a\"",
+      626130,
+      "application/json"
+    ],
+    "release-graph/urn-ref-source-concept-release-entity-79db00f21940827fdf62a0af51e1d0d9161fdc438f345700f50590439b0f5822-atlas-3-active.json": [
+      "\"405d910dfd990052e001f70efa6fc34d\"",
+      46466,
+      "application/json"
+    ],
+    "release-graph/urn-ref-source-concept-release-entity-79db00f21940827fdf62a0af51e1d0d9161fdc438f345700f50590439b0f5822-atlas-3-all.json": [
+      "\"405d910dfd990052e001f70efa6fc34d\"",
+      46466,
+      "application/json"
+    ],
+    "release-graph/urn-ref-source-concept-release-subject-3e2d1e3d598d818c4d53e9514c05ad8a5a804a3f138e1325f1605c7eed517d7e-atlas-3-active.json": [
+      "\"0916dba1aac84e706f6996678e8320b5\"",
+      3489,
+      "application/json"
+    ],
+    "release-graph/urn-ref-source-concept-release-subject-3e2d1e3d598d818c4d53e9514c05ad8a5a804a3f138e1325f1605c7eed517d7e-atlas-3-all.json": [
+      "\"0916dba1aac84e706f6996678e8320b5\"",
+      3489,
+      "application/json"
+    ],
+    "release-graph/urn-ref-source-concept-release-subject-d137bdbae553a0ca59fb879458703de0a0a9047b49c119cb79a0765de75f3567-atlas-3-active.json": [
+      "\"755ff694a136f240e3288cd41ea487bc\"",
+      58581,
+      "application/json"
+    ],
+    "release-graph/urn-ref-source-concept-release-subject-d137bdbae553a0ca59fb879458703de0a0a9047b49c119cb79a0765de75f3567-atlas-3-all.json": [
+      "\"755ff694a136f240e3288cd41ea487bc\"",
+      58581,
+      "application/json"
+    ],
+    "release-index.json": [
+      "\"2acbc9665de4fc8a23aabdfec85f1161\"",
+      24884,
+      "application/json"
+    ],
+    "search/fts-dict.parquet": [
+      "\"b118bd804a3e1ac011023fa638337a92\"",
+      6971124,
+      "application/vnd.apache.parquet"
+    ],
+    "search/fts-docs.parquet": [
+      "\"e5e088e110afe978168cdcba81c86731\"",
+      4376718,
+      "application/vnd.apache.parquet"
+    ],
+    "search/fts-meta.json": [
+      "\"2a577a235d07dd3f96b4846f852074e5\"",
+      94,
+      "application/json"
+    ],
+    "search/fts-terms.parquet": [
+      "\"4844ab819d449a83b908f5fb18fd33f1\"",
+      26278009,
+      "application/vnd.apache.parquet"
+    ],
+    "tables/browse-order.parquet": [
+      "\"a23152e04cd36848c6047519d4924b9b\"",
+      12737348,
+      "application/vnd.apache.parquet"
+    ],
+    "tables/resource-detail-index.parquet": [
+      "\"1a047e33d3f4702ed0148a84095858ed\"",
+      12055556,
+      "application/vnd.apache.parquet"
+    ],
+    "tables/resource-detail/000.ndjson": [
+      "\"7ac62144b5f58be953d1df3d468187ea\"",
+      249998680,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/001.ndjson": [
+      "\"3e52ef8d8e7ad0a7b5a32e470889bfe5\"",
+      249926377,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/002.ndjson": [
+      "\"63160e1d741d93b1f747573eda25ebe4\"",
+      241953937,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/003.ndjson": [
+      "\"caf489973a3a47918cd243ad44594f4e\"",
+      249999769,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/004.ndjson": [
+      "\"24726bead81108d2a1ef1d4891c8f941\"",
+      249996538,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/005.ndjson": [
+      "\"8cf123e0eec20ef1f1d409d583fd4fb0\"",
+      249999249,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/006.ndjson": [
+      "\"414af5cd1c1efcadd6d0204832f034be\"",
+      249988883,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/007.ndjson": [
+      "\"1801d174bc24a285a99a195d1d5afc45\"",
+      249888642,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/008.ndjson": [
+      "\"b82f7d20926a38967cf070d9064633ec\"",
+      249999835,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/009.ndjson": [
+      "\"29dcf8ffc7258fe95425508bc73e5ec0\"",
+      249996061,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/010.ndjson": [
+      "\"8e6117cf8514d7a00f3524f14747ae54\"",
+      249952203,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/011.ndjson": [
+      "\"f1d70ad11f686e8af43f95ab7f1f0925\"",
+      249972920,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/012.ndjson": [
+      "\"fe01554be2498fdf2e2219b072faf5fa\"",
+      249999427,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/013.ndjson": [
+      "\"ce9f5130469cc73bcf4894b2b040ab27\"",
+      249801484,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/014.ndjson": [
+      "\"fa3b53b98201037c978809f268910a62\"",
+      249974571,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/015.ndjson": [
+      "\"47b5b7a0164c0c45c2178f41c5d0bc8b\"",
+      249986361,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/016.ndjson": [
+      "\"4ba3b8f752a9699b1a58f3dbe75b7cb4\"",
+      249640348,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/017.ndjson": [
+      "\"285a319c4288249bf54728738aa0904a\"",
+      249999478,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/018.ndjson": [
+      "\"f4e79a4e78e500c81f783a43fa52a036\"",
+      249998810,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/019.ndjson": [
+      "\"bccd03585bcba9b317d0c7cd4ab1471b\"",
+      249997590,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/020.ndjson": [
+      "\"8f9fc4e399f8d6b47534d1072f571afd\"",
+      249999548,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/021.ndjson": [
+      "\"17ae29cd3fbd716e3f7a1c769d60f67f\"",
+      249998700,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/022.ndjson": [
+      "\"2132457b8f3502074cbd8f1bd46a8343\"",
+      249997499,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/023.ndjson": [
+      "\"7cb38d6640fa8a390548f97fcf7aa351\"",
+      249997556,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/024.ndjson": [
+      "\"86e1483c2e3474d66138e6c8601e699f\"",
+      249995875,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/025.ndjson": [
+      "\"545ceb0a89de53a7fee543f53255c7d6\"",
+      249997170,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/026.ndjson": [
+      "\"1fa11b77fa4c55a8c68398ae96f22a66\"",
+      249999739,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/027.ndjson": [
+      "\"a7e28bb143c8fc279c6866c5226ffd16\"",
+      249998263,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/028.ndjson": [
+      "\"ca0648238b607d3a62b33b76b32c9e87\"",
+      249999225,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/029.ndjson": [
+      "\"8772082ad0edabf740a74f1df2caa098\"",
+      249998115,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/030.ndjson": [
+      "\"2fa8ca83eaa1a82ada3ae14630670c86\"",
+      249997225,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/031.ndjson": [
+      "\"a9882c4cba236be70838e1dc56b7f72f\"",
+      249991185,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/032.ndjson": [
+      "\"3315770c52b592d355df9f19013d3911\"",
+      249999664,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/033.ndjson": [
+      "\"e592bee08919dc56856c4f50e4103917\"",
+      249981667,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/034.ndjson": [
+      "\"ed7b0f107d66a360ec95a8c3823bda23\"",
+      249943924,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/035.ndjson": [
+      "\"090815943ae97e669dbdab01eeb32133\"",
+      249989584,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/036.ndjson": [
+      "\"042d480d3c7c10c2152042540170f600\"",
+      249999287,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resource-detail/037.ndjson": [
+      "\"b8dd740404a238c453d12a9dc7254fe8\"",
+      205049359,
+      "application/x-ndjson; charset=utf-8"
+    ],
+    "tables/resources.parquet": [
+      "\"873f98f0713c0d88649cc063950ed39b\"",
+      63325406,
+      "application/vnd.apache.parquet"
+    ],
+    "vendor/duckdb-wasm/duckdb-browser-eh.worker.js": [
+      "\"94674fdb1b0cb84e95d87e3221732301\"",
+      772759,
+      "text/javascript"
+    ],
+    "vendor/duckdb-wasm/duckdb-browser-mvp.worker.js": [
+      "\"3c4325772fa3389730881504720cbfc1\"",
+      844644,
+      "text/javascript"
+    ],
+    "vendor/duckdb-wasm/duckdb-eh.wasm": [
+      "\"feb0bc9549da183e45444b4a1eeeb652\"",
+      34242586,
+      "application/wasm"
+    ],
+    "vendor/duckdb-wasm/duckdb-engine.mjs": [
+      "\"e12ba1cf84aabbee59bf1b7aef27f951\"",
+      435777,
+      "text/javascript"
+    ],
+    "vendor/duckdb-wasm/duckdb-mvp.wasm": [
+      "\"14b38978749cb555f458a783ec156d2f\"",
+      39362651,
+      "application/wasm"
+    ]
+  }
+}

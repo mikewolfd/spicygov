@@ -54,8 +54,8 @@ function RefSpecLinks() {
     <h2 id="refspec-heading">RefSpec tools and downloads</h2>
     <dl className="mcp-refspec-list">
       <div>
-        <dt><a className="mcp-text-link" href="https://refspec-atlas-explorer.hotgap.workers.dev/">Atlas explorer <ArrowUpRight size={14} aria-hidden="true" /></a></dt>
-        <dd>Browse terms by vocabulary or search across the Atlas graph.</dd>
+        <dt><a className="mcp-text-link" href="/atlas/">Atlas explorer</a></dt>
+        <dd>Search vocabulary terms, inspect their relationships, and open publisher evidence.</dd>
       </div>
       <div>
         <dt><a className="mcp-text-link" href={`${civicRelease}/vocabulary-pack.sqlite`}>Civic vocabulary pack <ArrowUpRight size={14} aria-hidden="true" /></a></dt>
