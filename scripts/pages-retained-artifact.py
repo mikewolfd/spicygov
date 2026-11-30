@@ -331,7 +331,7 @@ def live_members(members, fragment):
     connection = None
     try:
         for key, value in members.items():
-            route = key[:-10] if key in HTML_MEMBERS else key
+            route = key.removesuffix('index.html') if key in HTML_MEMBERS else key
             for attempt in range(3):
                 delay = attempt + 1
                 try:

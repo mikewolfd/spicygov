@@ -173,6 +173,19 @@ class Controls(unittest.TestCase):
                 pages.live_body(io.BytesIO(raw), 'index.html', self.members['index.html'], b'KNOWN')
         with self.assertRaises(ValueError):
             pages.live_body(io.BytesIO(b'okKNOWN'), 'other.json', self.members['index.html'], b'KNOWN')
+    def test_live_routes_include_named_atlas_html_files(self):
+        from unittest.mock import MagicMock
+        routes = {
+            'atlas/index.html': '/atlas/',
+            'atlas/agencies.html': '/atlas/agencies.html',
+            'atlas/release.html': '/atlas/release.html',
+        }
+        connection = MagicMock()
+        connection.getresponse.side_effect = [Response() for _ in routes]
+        members = dict.fromkeys(routes, self.members['index.html'])
+        with patch.object(pages.http.client, 'HTTPSConnection', return_value=connection):
+            self.assertEqual(pages.live_members(members, None), [])
+        self.assertEqual([call.args[1] for call in connection.request.call_args_list], list(routes.values()))
     def test_live_reads_reuse_connection_and_retry_transport_only(self):
         from unittest.mock import MagicMock
         first, second = MagicMock(), MagicMock()
