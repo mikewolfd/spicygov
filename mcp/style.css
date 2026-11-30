@@ -24,6 +24,29 @@
 .mcp-text-link { display: inline-flex; gap: 5px; align-items: center; font-size: 13px; color: var(--primary); }
 .mcp-try { padding: 30px 0; }
 .mcp-try blockquote { font: 24px/1.4 Georgia, serif; margin: 14px 0; max-width: 610px; }
+.mcp-jumps { display: flex; flex-wrap: wrap; gap: 10px 24px; margin: -16px 0 28px; }
+.mcp-jumps a, .mcp-setup p a, .mcp-refspec-list dd a {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#check-omb-number, #refspec, #server-heading { scroll-margin-top: 70px; }
+#check-omb-number h3 { font-size: 14px; font-weight: 600; margin: 24px 0 0; }
+.mcp-omb-form { display: grid; gap: 7px; margin-top: 20px; font-size: 14px; }
+.mcp-omb-form label { font-weight: 600; }
+.mcp-omb-form > div { display: flex; flex-wrap: wrap; gap: 10px; }
+.mcp-omb-form input { border: 1px solid #7b8b7b; border-radius: 4px; padding: 9px 12px; width: 12ch; }
+.mcp-omb-form button { display: inline-flex; align-items: center; gap: 6px; padding: 9px 12px; border-radius: 4px; background: #245c3a; color: white; }
+.mcp-omb-form button:hover { background: #17482b; }
+.mcp-omb-form small { color: #566258; }
+.mcp-refspec-list { margin: 0; }
+.mcp-refspec-list > div { padding: 14px 0; }
+.mcp-refspec-list > div + div { border-top: 1px solid var(--border); }
+.mcp-refspec-list dt a { font-weight: 600; }
+.mcp-refspec-list dd { color: #566258; font-size: 14px; line-height: 1.7; margin: 4px 0 0; }
+.mcp-refspec-list details { margin-top: 0; }
+.mcp-refspec-list details code { overflow-wrap: anywhere; }
+#refspec { border-bottom: 0; }
 .mcp-footer { display: flex; gap: 20px; justify-content: space-between; padding-top: 22px; border-top: 1px solid var(--border); font-size: 13px; color: var(--primary); }
 .mcp-footer a { display: inline-flex; gap: 8px; align-items: center; }
 .mcp-footer a:hover, .mcp-text-link:hover { text-decoration: underline; }
