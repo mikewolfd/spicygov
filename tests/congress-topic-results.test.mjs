@@ -63,3 +63,25 @@ test('a refused, truncated or changed file raises a source error before producin
   changed[10] ^= 1;
   await assert.rejects(readCongressTable('testimony', async () => new Response(changed)), /differs from the published edition/);
 });
+
+test('witness page matches preserve the whole printed bill number', () => {
+  assert.equal(findPassages(statements, 'H.R. 5').length, 0);
+  assert.equal(findPassages(statements, 'S. 28').length, 0);
+  const house = findPassages(statements, 'h.r. 5376');
+  assert.deepEqual(house.map(hit => [hit.statement.key, hit.page, hit.match]), [
+    ['d4791c7ddbc03087', 2, 'H.R. 5376'],
+    ['d4791c7ddbc03087', 5, 'H.R. 5376'],
+    ['d4791c7ddbc03087', 10, 'H.R. 5376'],
+  ]);
+  const senate = findPassages(statements, 'S. 2848');
+  assert.deepEqual(senate.map(hit => [hit.statement.key, hit.page, hit.match]), [
+    ['895a97d82ed9c196', 28, 'S. 2848'],
+    ['d4791c7ddbc03087', 30, 'S. 2848'],
+  ]);
+  const samePage = [{ ...house[0].statement, pages: ['H.R. 5376 preceded H.R. 5, the bill discussed here.'] }];
+  const [short] = findPassages(samePage, 'H.R. 5');
+  assert.equal(short.before, 'H.R. 5376 preceded ');
+  assert.equal(short.match, 'H.R. 5');
+  assert.equal(short.after, ', the bill discussed here.');
+  assert.equal(findPassages(samePage, '376').length, 0);
+});

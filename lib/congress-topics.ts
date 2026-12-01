@@ -109,7 +109,10 @@ export function findPassages(statements: Statement[], phrase: string): Passage[]
   const words = phrase.trim().replace(/\s+/g, ' ');
   if (!words) return [];
   const escaped = words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const pattern = new RegExp(escaped, 'iu');
+  // Preserve literal phrase matching while keeping a printed run of digits together.
+  const start = /^\p{Nd}/u.test(words) ? '(?<!\\p{Nd})' : '';
+  const end = /\p{Nd}$/u.test(words) ? '(?!\\p{Nd})' : '';
+  const pattern = new RegExp(start + escaped + end, 'iu');
   const hits: Passage[] = [];
   for (const statement of statements) {
     statement.pages.forEach((text, index) => {
