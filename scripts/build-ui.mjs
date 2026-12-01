@@ -19,7 +19,18 @@ if (remoteCatalogRaw !== undefined) {
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) {
     throw Error('Remote catalog URL must be an HTTPS manifest or base URL without credentials, query, or fragment');
   }
-  remoteCatalogUrl = parsed.href.endsWith('/') ? `${parsed.href}manifest.json` : parsed.href;
+  if (parsed.pathname.endsWith('/manifest.json/')) {
+    throw Error('Remote catalog URL must end with / or /manifest.json');
+  }
+  if (parsed.pathname.endsWith('/')) {
+    parsed.pathname += 'manifest.json';
+  } else if (!parsed.pathname.endsWith('/manifest.json')) {
+    if (parsed.pathname.endsWith('.json')) {
+      throw Error('Remote catalog URL must end with / or /manifest.json');
+    }
+    parsed.pathname += '/manifest.json';
+  }
+  remoteCatalogUrl = parsed.href;
 }
 let admitted;
 if (mode === 'completed') {

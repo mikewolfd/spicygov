@@ -217,6 +217,8 @@ def verify_tar(path, members, compressed=False):
 def package(root, members, output):
     if any(x.is_symlink() for x in (root, *root.parents)) or not root.is_dir():
         raise ValueError('Unsafe root')
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(str(output))
     actual = set()
     for parent, dirs, files in os.walk(root, followlinks=False):
         for child in dirs:
@@ -230,8 +232,11 @@ def package(root, members, output):
         raise ValueError('Dist member set differs')
     before = {key: identity(regular(root / key)) for key in members}
     # Emit standard GNU tar once with streaming O(1)-RAM SHA-256 on both inputs and output.
+    created = False
     try:
-        with output.open('xb') as raw:
+        raw = output.open('xb')
+        created = True
+        with raw:
             writer = _HashingWriter(raw, max_bytes=MAX_CONTAINER,
                                     cap_error='Compressed container exceeds maintained transfer bound')
             with tarfile.open(fileobj=writer, mode='w|gz', format=tarfile.GNU_FORMAT) as archive:
@@ -250,7 +255,7 @@ def package(root, members, output):
                             raise ValueError('Member drift')
             writer.flush()
     except BaseException:
-        if output.exists():
+        if created and output.exists():
             output.unlink()
         raise
     if regular(output).st_size != writer.total or writer.total > MAX_CONTAINER:
@@ -259,10 +264,17 @@ def package(root, members, output):
 
 def _stream_verify_to_gnu_tar(raw_tar_stream, members, target):
     """Verify every member once while emitting a standard GNU Pages tar and O(1)-RAM SHA-256."""
+    if target.exists() or target.is_symlink():
+        raise FileExistsError(str(target))
     partial = target.with_name(target.name + '.partial')
+    if partial.exists() or partial.is_symlink():
+        raise FileExistsError(str(partial))
     seen = set()
+    partial_created = False
     try:
-        with tarfile.open(fileobj=BoundedReader(raw_tar_stream), mode='r|') as source_archive, partial.open('xb') as out_raw:
+        out_raw = partial.open('xb')
+        partial_created = True
+        with tarfile.open(fileobj=BoundedReader(raw_tar_stream), mode='r|') as source_archive, out_raw:
             writer = _HashingWriter(out_raw, max_bytes=MAX_TAR, cap_error='Expansion cap')
             with tarfile.open(fileobj=writer, mode='w|', format=tarfile.GNU_FORMAT) as out_archive:
                 for entry in source_archive:
@@ -291,12 +303,12 @@ def _stream_verify_to_gnu_tar(raw_tar_stream, members, target):
             writer.flush()
         if seen != set(members):
             raise ValueError('Incomplete tar members')
-        if target.exists():
+        if target.exists() or target.is_symlink():
             raise FileExistsError(str(target))
         partial.rename(target)
         return {'bytes': writer.total, 'sha256': writer.hexdigest()}
     except BaseException:
-        if partial.exists():
+        if partial_created and partial.exists():
             partial.unlink()
         raise
 
@@ -492,6 +504,14 @@ def _live_chunk(items, fragment, *, full_body=False, cancel=None):
                         if response.status != 200 or response.headers.get('Content-Encoding') is not None:
                             response.read()
                             raise ValueError(f'Live response framing: HTTP {response.status}, encoding {response.headers.get("Content-Encoding")}')
+                        get_all = getattr(response.headers, 'get_all', None)
+                        if get_all is not None:
+                            if len(get_all('Content-Encoding') or []) > 1:
+                                response.read()
+                                raise ValueError('Repeated framing header')
+                            if method == 'HEAD' and len(get_all('Content-Length') or []) != 1:
+                                response.read()
+                                raise ValueError('Repeated or missing Content-Length header')
                         if method == 'HEAD':
                             response.read()
                             if response.headers.get('Content-Length') != str(value['bytes']):
@@ -505,9 +525,15 @@ def _live_chunk(items, fragment, *, full_body=False, cancel=None):
                     if connection is not None:
                         connection.close()
                     connection = None
+                    if cancel is not None and cancel.is_set():
+                        return normalized
                     if attempt == 2:
                         raise OSError(f'{key}: transport failed after 3 attempts') from error
-                    time.sleep(delay)
+                    if cancel is not None:
+                        if cancel.wait(delay):
+                            return normalized
+                    else:
+                        time.sleep(delay)
                 except ValueError as error:
                     raise ValueError(f'{key}: {error}') from error
     except BaseException:
@@ -524,16 +550,19 @@ def live_members(members, fragment, *, full_body=False, max_workers=8):
     items = list(members.items())
     if not items:
         return []
-    worker_count = 1 if (max_workers <= 1 or len(items) <= 4) else min(max_workers, len(items))
+    worker_count = 1 if (max_workers <= 1 or len(items) <= 4) else min(max_workers, 32, len(items))
     if worker_count == 1:
         return _live_chunk(items, fragment, full_body=full_body)
     chunks = [items[i::worker_count] for i in range(worker_count)]
     cancel = threading.Event()
     normalized = []
     with ThreadPoolExecutor(max_workers=worker_count) as pool:
-        futures = [pool.submit(_live_chunk, chunk, fragment, full_body=full_body, cancel=cancel) for chunk in chunks]
-        for future in futures:
-            normalized.extend(future.result())
+        try:
+            futures = [pool.submit(_live_chunk, chunk, fragment, full_body=full_body, cancel=cancel) for chunk in chunks]
+            for future in futures:
+                normalized.extend(future.result())
+        finally:
+            cancel.set()
     order = {key: index for index, key in enumerate(members)}
     normalized.sort(key=order.__getitem__)
     return normalized

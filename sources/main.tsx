@@ -141,9 +141,14 @@ function SourcesPage() {
     const controller = new AbortController();
     setRegisterPeriods(undefined);
     setRegisterPeriodsLoading(true);
-    const remotePeriodsUrl = /^https?:\/\//.test(reader.manifestUrl)
-      ? catalogPartitionUrl(reader.manifestUrl, 'register-source-periods.v1.json')
-      : undefined;
+    let remotePeriodsUrl: string | undefined;
+    if (/^https?:\/\//.test(reader.manifestUrl)) {
+      try {
+        remotePeriodsUrl = catalogPartitionUrl(reader.manifestUrl, 'register-source-periods.v1.json');
+      } catch {
+        remotePeriodsUrl = undefined;
+      }
+    }
     const loadPeriods = remotePeriodsUrl
       ? fetchJson(remotePeriodsUrl, controller.signal).catch(() =>
           controller.signal.aborted

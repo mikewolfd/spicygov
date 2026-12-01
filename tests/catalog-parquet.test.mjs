@@ -110,6 +110,25 @@ output['slim-unavailable']=encode_custom(
     [dict(base,receipt_kind=None,original_receipt_sha256=bytes.fromhex('4'*64),
           conflict_fields=['receipt-reference-unavailable','original-receipt-unavailable'])],
     drop=('receipt_key','original_receipt_key'))
+output['slim-unindexed-local']=encode_custom(
+    [dict(base,availability='local',content_key=None,stored_bytes=None)],
+    drop=('content_key',))
+output['slim-original-encoding-null']=encode_custom(
+    [dict(base,original_receipt_sha256=bytes.fromhex('4'*64),original_receipt_encoding=None)],
+    drop=('original_receipt_key',),
+    extra_fields=[('receipt_kind',pa.field('original_receipt_encoding',pa.string()))])
+output['slim-raw-and-identity']=encode_custom(
+    [dict(uncompressed,alias_id='file:'+'6'*64,content_encoding='raw',original_receipt_sha256=bytes.fromhex('4'*64),original_receipt_encoding='raw'),
+     dict(uncompressed,alias_id='file:'+'7'*64,content_encoding='identity',original_receipt_sha256=bytes.fromhex('4'*64),original_receipt_encoding='identity')],
+    drop=('content_key','original_receipt_key'),
+    extra_fields=[('original_bytes',pa.field('content_encoding',pa.string())),
+                  ('receipt_kind',pa.field('original_receipt_encoding',pa.string()))])
+output['slim-null-content-key-with-encoding']=encode_custom(
+    [dict(base,content_key=None,stored_bytes=None,content_encoding='gzip')],
+    extra_fields=[('content_key',pa.field('content_encoding',pa.string()))])
+output['slim-null-original-key-with-encoding']=encode_custom(
+    [dict(base,original_receipt_sha256=bytes.fromhex('4'*64),original_receipt_key=None,original_receipt_encoding='gzip')],
+    extra_fields=[('original_receipt_key',pa.field('original_receipt_encoding',pa.string()))])
 output['slim-missing-core']=encode_custom([base],drop=('content_sha256',))
 output['slim-bad-encoding']=encode_custom(
     [dict(base,content_encoding='brotli')],
@@ -163,7 +182,7 @@ test('optional native text preserves schema-valid blanks without rejecting a fil
  assert.equal(file.sourceId,'');assert.equal(file.sourceVersion,' ');
  assert.equal(file.periods[0].basis,'');
 });
-const validFixtures=new Set(['valid','unavailable','empty-native-text','register-date','register-context-date','slim-reference-legacy','slim-omitted-keys','slim-encoding-reference-legacy','slim-with-encodings','slim-unavailable']);
+const validFixtures=new Set(['valid','unavailable','empty-native-text','register-date','register-context-date','slim-reference-legacy','slim-omitted-keys','slim-encoding-reference-legacy','slim-with-encodings','slim-unavailable','slim-unindexed-local','slim-original-encoding-null','slim-raw-and-identity']);
 for(const name of Object.keys(fixtures).filter(name=>!validFixtures.has(name))) test(`native inventory refuses ${name}`,async()=>{
  await assert.rejects(decode(name));
 });
@@ -193,6 +212,19 @@ test('slimmed shards keep unavailable receipt keys null without inventing archiv
  assert.equal(file.provenance.receipt.key,null);
  assert.equal(file.provenance.originalReceiptSha256,'sha256:'+'4'.repeat(64));
  assert.equal(file.provenance.originalReceiptKey,null);
+});
+test('slimmed shards do not invent contentKey for unindexed local rows or originalReceiptKey when encoding is null',async()=>{
+ const unindexed=(await decode('slim-unindexed-local')).files[0];
+ assert.equal(unindexed.provenance.availability,'local');
+ assert.equal(unindexed.contentKey,undefined);
+ const origNull=(await decode('slim-original-encoding-null')).files[0];
+ assert.equal(origNull.provenance.originalReceiptSha256,'sha256:'+'4'.repeat(64));
+ assert.equal(origNull.provenance.originalReceiptKey,null);
+ const rawAndIdentity=(await decode('slim-raw-and-identity')).files;
+ assert.equal(rawAndIdentity[0].contentKey,'objects/sha256/22/'+'2'.repeat(64));
+ assert.equal(rawAndIdentity[0].provenance.originalReceiptKey,'objects/sha256/44/'+'4'.repeat(64));
+ assert.equal(rawAndIdentity[1].contentKey,'objects/sha256/22/'+'2'.repeat(64));
+ assert.equal(rawAndIdentity[1].provenance.originalReceiptKey,'objects/sha256/44/'+'4'.repeat(64));
 });
 test('native catalog dates feed the automatic source-period summary',async()=>{
  const page=await decode('register-date'),collector=registerSourcePeriods();

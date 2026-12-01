@@ -164,12 +164,14 @@ printf '%s' "$VITE_SOURCE_CATALOG_URL" > dist/compiled-catalog-url.txt
 printf '{"format":"spicygov-register-source-periods","version":1,"status":"unavailable"}\n' > dist/register-source-periods.v1.json
 ''')
         remote_compiler.chmod(0o755)
-        subprocess.run(['node',script,'--coverage','completed','--remote-catalog','https://data.spicygov.ai/source-catalog/'],
-            cwd=self.root,env=env,check=True,capture_output=True)
-        self.assertEqual((self.root/'dist/compiled-catalog-url.txt').read_text(),'https://data.spicygov.ai/source-catalog/manifest.json')
-        bad_remote=subprocess.run(['node',script,'--coverage','completed','--remote-catalog','http://data.spicygov.ai/source-catalog/'],
-            cwd=self.root,env=env,capture_output=True,text=True)
-        self.assertNotEqual(bad_remote.returncode,0)
+        for remote_arg in ('https://data.spicygov.ai/source-catalog/','https://data.spicygov.ai/source-catalog','https://data.spicygov.ai/source-catalog/manifest.json'):
+            subprocess.run(['node',script,'--coverage','completed','--remote-catalog',remote_arg],
+                cwd=self.root,env=env,check=True,capture_output=True)
+            self.assertEqual((self.root/'dist/compiled-catalog-url.txt').read_text(),'https://data.spicygov.ai/source-catalog/manifest.json')
+        for bad_url in ('http://data.spicygov.ai/source-catalog/','https://data.spicygov.ai/source-catalog/manifest.json/','https://data.spicygov.ai/source-catalog/other.json'):
+            bad_remote=subprocess.run(['node',script,'--coverage','completed','--remote-catalog',bad_url],
+                cwd=self.root,env=env,capture_output=True,text=True)
+            self.assertNotEqual(bad_remote.returncode,0,bad_url)
         remote_compiler.write_text(orig_compiler)
         remote_compiler.chmod(0o755)
         catalog=self.root/'public/source-catalog'

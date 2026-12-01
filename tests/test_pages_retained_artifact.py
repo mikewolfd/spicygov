@@ -470,5 +470,93 @@ class Controls(unittest.TestCase):
             self.assertEqual(pages.live_members({'assets/a.js': members['assets/a.js']}, None, full_body=True), [])
         self.assertEqual(full.request.call_args.args[0], 'GET')
 
+    def test_package_preserves_preexisting_output_on_file_exists_error(self):
+        root = self.path / 'site-exists'
+        root.mkdir()
+        (root / 'index.html').write_bytes(b'ok')
+        existing = self.path / 'existing.tar.gz'
+        existing.write_bytes(b'precious-existing-archive')
+        with self.assertRaises(FileExistsError):
+            pages.package(root, self.members, existing)
+        self.assertEqual(existing.read_bytes(), b'precious-existing-archive')
+
+    def test_unpack_and_verify_gnu_preserves_preexisting_target_and_partial_on_file_exists_error(self):
+        src = self.path / 'valid.tar.gz'
+        with tarfile.open(src, 'w:gz', format=tarfile.GNU_FORMAT) as archive:
+            item = tarfile.TarInfo('index.html')
+            item.size = 2
+            archive.addfile(item, io.BytesIO(b'ok'))
+        existing_target = self.path / 'existing-target.tar'
+        existing_target.write_bytes(b'precious-target')
+        with self.assertRaises(FileExistsError):
+            pages.unpack_and_verify_gnu(src, 'artifact.tar.gz', self.members, existing_target)
+        self.assertEqual(existing_target.read_bytes(), b'precious-target')
+        target_with_partial = self.path / 'target-with-partial.tar'
+        existing_partial = self.path / 'target-with-partial.tar.partial'
+        existing_partial.write_bytes(b'precious-partial')
+        with self.assertRaises(FileExistsError):
+            pages.unpack_and_verify_gnu(src, 'artifact.tar.gz', self.members, target_with_partial)
+        self.assertFalse(target_with_partial.exists())
+        self.assertEqual(existing_partial.read_bytes(), b'precious-partial')
+
+    def test_multi_worker_operation_deadline_cancels_remaining_work(self):
+        import threading
+        from unittest.mock import MagicMock
+        members = {f'assets/f{i}.js': {'bytes': 4, 'sha256': hashlib.sha256(b'abcd').hexdigest()} for i in range(12)}
+        seen = []
+        started = threading.Event()
+        def make_conn(*args, **kwargs):
+            conn = MagicMock()
+            def req(method, target, headers=None):
+                seen.append(target)
+                started.set()
+            def resp():
+                # Return transient 503 with long Retry-After so workers enter cancel.wait(delay).
+                return Response(status=503, headers={'Retry-After': '10'}, body=b'')
+            conn.request.side_effect = req
+            conn.getresponse.side_effect = resp
+            return conn
+        old_handler = pages.signal.getsignal(pages.signal.SIGALRM)
+        try:
+            pages.signal.signal(pages.signal.SIGALRM, lambda *unused: (_ for _ in ()).throw(pages.OperationDeadline('Whole operation deadline')))
+            def trigger_alarm():
+                started.wait(timeout=2.0)
+                pages.time.sleep(0.05)
+                pages.os.kill(pages.os.getpid(), pages.signal.SIGALRM)
+            alarm_thread = threading.Thread(target=trigger_alarm, daemon=True)
+            alarm_thread.start()
+            t0 = pages.time.monotonic()
+            with patch.object(pages.http.client, 'HTTPSConnection', side_effect=make_conn):
+                with self.assertRaises(pages.OperationDeadline):
+                    pages.live_members(members, None, max_workers=3)
+            elapsed = pages.time.monotonic() - t0
+            alarm_thread.join(timeout=2.0)
+        finally:
+            pages.signal.signal(pages.signal.SIGALRM, old_handler)
+        # Must cancel retry backoff promptly instead of waiting 10s+ or running all 12 items.
+        self.assertLess(elapsed, 2.0)
+        self.assertLess(len(seen), len(members))
+
+    def test_live_head_refuses_duplicate_content_length_and_caps_workers(self):
+        from email.message import Message
+        from unittest.mock import MagicMock
+        dup_headers = Message()
+        dup_headers['Content-Length'] = '12'
+        dup_headers['Content-Length'] = '12'
+        dup_conn = MagicMock()
+        dup_conn.getresponse.return_value = Response(status=200, headers=dup_headers, body=b'')
+        one = {'assets/a.js': {'bytes': 12, 'sha256': hashlib.sha256(b'0'*12).hexdigest()}}
+        with patch.object(pages.http.client, 'HTTPSConnection', return_value=dup_conn):
+            with self.assertRaisesRegex(ValueError, 'Content-Length'):
+                pages.live_members(one, None)
+        many = {f'assets/f{i}.js': {'bytes': 4, 'sha256': hashlib.sha256(b'abcd').hexdigest()} for i in range(40)}
+        def make_ok(*args, **kwargs):
+            conn = MagicMock()
+            conn.getresponse.side_effect = lambda: Response(status=200, headers={'Content-Length': '4'}, body=b'')
+            return conn
+        with patch.object(pages.http.client, 'HTTPSConnection', side_effect=make_ok) as connect:
+            self.assertEqual(pages.live_members(many, None, max_workers=100), [])
+        self.assertEqual(connect.call_count, 32)
+
 if __name__ == '__main__':
     unittest.main()

@@ -35,10 +35,10 @@ function deriveReceiptKey(hash: string, kind: string): string | undefined {
   if (kind === 'retained-manifest') return `objects/sha256/${digest.slice(0,2)}/${digest}`;
   return undefined;
 }
-function storageEncoding(value: unknown): 'identity' | 'gzip' | undefined {
+function storageEncoding(value: unknown): 'raw' | 'identity' | 'gzip' | undefined {
   const encoding = string(value);
   if (encoding === undefined) return undefined;
-  if (encoding !== 'identity' && encoding !== 'gzip') fail('storage encoding is invalid');
+  if (encoding !== 'raw' && encoding !== 'identity' && encoding !== 'gzip') fail('storage encoding is invalid');
   return encoding;
 }
 const hex = (bytes: Uint8Array) => [...bytes].map(byte => byte.toString(16).padStart(2,'0')).join('');
@@ -148,10 +148,13 @@ function validateRow(
   if (presentNames.has('content_key')) {
     contentKey = receiptKey(row.content_key);
     if (contentKey && clean.content_sha256 === undefined) fail('content archive key lacks its fingerprint');
-    if (contentEncoding !== undefined && contentKey && contentKey.endsWith('.gz') !== (contentEncoding === 'gzip')) fail('content encoding differs from key');
+    if (contentEncoding !== undefined) {
+      if (contentKey === undefined) fail('content encoding lacks its archive key');
+      if (contentKey.endsWith('.gz') !== (contentEncoding === 'gzip')) fail('content encoding differs from key');
+    }
   } else {
     if (contentEncoding !== undefined && clean.content_sha256 === undefined) fail('content encoding lacks its fingerprint');
-    if (clean.content_sha256 !== undefined && (clean.availability === 'local' || clean.stored_bytes !== undefined || contentEncoding !== undefined)) {
+    if (clean.content_sha256 !== undefined && (clean.stored_bytes !== undefined || contentEncoding !== undefined)) {
       const gzipped = contentEncoding !== undefined
         ? contentEncoding === 'gzip'
         : clean.stored_bytes !== undefined && clean.original_bytes !== undefined && clean.stored_bytes !== clean.original_bytes;
@@ -177,10 +180,16 @@ function validateRow(
   if (presentNames.has('original_receipt_key')) {
     originalKey = receiptKey(row.original_receipt_key);
     if (originalKey !== undefined && originalSha === undefined) fail('original receipt reference is incomplete');
-    if (originalReceiptEncoding !== undefined && originalKey && originalKey.endsWith('.gz') !== (originalReceiptEncoding === 'gzip')) fail('original receipt encoding differs from key');
+    if (originalReceiptEncoding !== undefined) {
+      if (originalKey === undefined) fail('original receipt encoding lacks its archive key');
+      if (originalKey.endsWith('.gz') !== (originalReceiptEncoding === 'gzip')) fail('original receipt encoding differs from key');
+    }
   } else {
     if (originalReceiptEncoding !== undefined && originalSha === undefined) fail('original receipt encoding lacks its fingerprint');
-    if (originalSha !== undefined && !conflicts?.includes('original-receipt-unavailable')) {
+    const originalAvailable = presentNames.has('original_receipt_encoding')
+      ? originalReceiptEncoding !== undefined
+      : !conflicts?.includes('original-receipt-unavailable');
+    if (originalSha !== undefined && originalAvailable && !conflicts?.includes('original-receipt-unavailable')) {
       originalKey = deriveObjectKey(originalSha, originalReceiptEncoding === 'gzip');
     }
   }
