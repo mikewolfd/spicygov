@@ -11,22 +11,24 @@ ROOT=Path(__file__).resolve().parents[1]
 class Conditions(unittest.TestCase):
     def test_deploy_condition_and_coverage_modes(self):
         workflow=(ROOT/'.github/workflows/deploy-pages.yml').read_text()
-        self.assertIn("if: ${{ github.event_name == 'workflow_dispatch' && !inputs.build_only && !inputs.source_catalog }}",workflow)
-        self.assertIn("if: ${{ github.event_name == 'workflow_dispatch' && inputs.source_catalog && !inputs.build_only }}",workflow)
+        self.assertIn("if: ${{ github.event_name == 'workflow_dispatch' && !inputs.build_only }}",workflow)
         self.assertIn("github.event_name == 'workflow_dispatch' && !inputs.build_only && 'completed' || 'unavailable'",workflow)
+        self.assertIn("--remote-catalog https://data.spicygov.ai/source-catalog/",workflow)
+        self.assertNotIn('fetch-source-catalog.py',workflow)
+        self.assertNotIn('public/source-catalog',workflow)
+        self.assertNotIn('VITE_SOURCE_CATALOG_URL=/source-catalog/manifest.json',workflow)
         self.assertNotIn('.coverage-backend',workflow)
         self.assertNotIn('build-coverage-maps.py',workflow)
         cases=[]
         for event in ('push','schedule','workflow_dispatch'):
-            for catalog in (False,True):
-                for build in (False,True):
-                    refused=event=='workflow_dispatch' and catalog and not build
-                    deploy=event=='workflow_dispatch' and not build and not catalog
-                    stage=event=='workflow_dispatch' and catalog and build
-                    self.assertFalse(refused and (deploy or stage))
-                    if event!='workflow_dispatch':self.assertFalse(deploy or stage or refused)
-                    cases.append((event,catalog,build,refused,deploy,stage))
-        self.assertEqual(len(cases),12)
+            for build in (False,True):
+                deploy=event=='workflow_dispatch' and not build
+                coverage='completed' if deploy else 'unavailable'
+                if event!='workflow_dispatch':
+                    self.assertFalse(deploy)
+                    self.assertEqual(coverage,'unavailable')
+                cases.append((event,build,deploy,coverage))
+        self.assertEqual(len(cases),6)
 
     def test_coverage_data_release_workflow_retired_and_retained_route_remains(self):
         self.assertFalse((ROOT/'.github/workflows/coverage-data-release.yml').exists())

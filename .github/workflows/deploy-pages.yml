@@ -13,12 +13,8 @@ on:
         options:
           - ubuntu-latest
           - ubuntu-24.04-arm
-      source_catalog:
-        description: Opt in to the exact reviewed catalog build (requires separate authority)
-        type: boolean
-        default: false
       build_only:
-        description: Catalog proposal supports build only; deployment needs reviewed artifact selection
+        description: Build and retain the Pages artifact without deploying; set false for an authorized deployment
         type: boolean
         default: true
 permissions:
@@ -31,11 +27,6 @@ jobs:
     timeout-minutes: 90
     runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     steps:
-      - name: Refuse an unqualified catalog deployment
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.source_catalog && !inputs.build_only }}
-        run: |
-          echo 'Catalog deployment requires separately reviewed exact artifact selection.' >&2
-          exit 1
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -50,26 +41,18 @@ jobs:
       - uses: ./.github/actions/catalog-producer
       - name: Check bounded source catalog transport
         run: python -B tests/test_source_catalog_archive.py
-      - name: Stage the exact reviewed source catalog
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.source_catalog && inputs.build_only }}
-        timeout-minutes: 10
-        run: |
-          python -I -B scripts/fetch-source-catalog.py \
-            --work-dir "${{ runner.temp }}/source-catalog-46443510" \
-            --output "${{ github.workspace }}/public/source-catalog"
       - run: npm test
-      - name: Build UI with explicit coverage status
+      - name: Build UI with remote source catalog and explicit coverage status
         run: |
-          if [[ "${{ inputs.source_catalog }}" == "true" ]]; then
-            export VITE_SOURCE_CATALOG_URL=/source-catalog/manifest.json
-          fi
-          npm run build:ui -- --coverage "${{ github.event_name == 'workflow_dispatch' && !inputs.build_only && 'completed' || 'unavailable' }}"
+          npm run build:ui -- \
+            --coverage "${{ github.event_name == 'workflow_dispatch' && !inputs.build_only && 'completed' || 'unavailable' }}" \
+            --remote-catalog https://data.spicygov.ai/source-catalog/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
   deploy:
-    # Automatic and catalog opt-in builds retain artifacts for separate review.
-    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.build_only && !inputs.source_catalog }}
+    # Automatic builds and build-only dispatches retain artifacts for separate review.
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.build_only }}
     needs: build
     runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     permissions:
