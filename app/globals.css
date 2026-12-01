@@ -115,6 +115,7 @@ svg {
   gap: 8px;
   color: #687069;
 }
+.topic-entry-link { display: block; margin: .6rem 0; color: var(--primary); text-decoration: underline; }
 .nav-active {
   height: 100%;
   display: flex;

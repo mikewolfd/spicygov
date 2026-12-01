@@ -375,6 +375,9 @@ export default function Explorer() {
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
+      {search.trim() && <a className="topic-entry-link" href={'/topics/?' + new URLSearchParams({q: search.trim()})}>
+        Search records for “{search.trim()}”
+      </a>}
       <nav className="section-shortcuts" aria-label="Jump to dataset section">
         <span className="section-shortcuts-label">JUMP TO SECTION</span>
         <div>
@@ -444,6 +447,7 @@ export default function Explorer() {
         </a>
         <nav aria-label="Main">
           <span className="nav-active" aria-current="page">Explore</span>
+          <a href="/topics/">Topics</a>
           <a href="/sources/">Sources</a>
           <a href="/mcp/">MCP</a>
           <a href="https://docs.spicygov.ai" target="_blank" rel="noreferrer">

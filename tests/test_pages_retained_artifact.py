@@ -179,6 +179,7 @@ class Controls(unittest.TestCase):
             'atlas/index.html': '/atlas/',
             'atlas/agencies.html': '/atlas/agencies.html',
             'atlas/release.html': '/atlas/release.html',
+            'topics/index.html': '/topics/',
         }
         connection = MagicMock()
         connection.getresponse.side_effect = [Response() for _ in routes]
