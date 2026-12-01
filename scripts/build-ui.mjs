@@ -12,6 +12,15 @@ const value = key => {
 };
 const mode = args.includes('--coverage') ? value('--coverage') : 'completed';
 if (!['completed', 'unavailable'].includes(mode)) throw Error('Choose --coverage completed or unavailable');
+const remoteCatalogRaw = args.includes('--remote-catalog') ? value('--remote-catalog') : undefined;
+let remoteCatalogUrl;
+if (remoteCatalogRaw !== undefined) {
+  const parsed = new URL(remoteCatalogRaw);
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw Error('Remote catalog URL must be an HTTPS manifest or base URL without credentials, query, or fragment');
+  }
+  remoteCatalogUrl = parsed.href.endsWith('/') ? `${parsed.href}manifest.json` : parsed.href;
+}
 let admitted;
 if (mode === 'completed') {
   const selection = await readSelection(value('--selection'));
@@ -21,7 +30,8 @@ const catalogExists = await lstat('public/source-catalog').then(() => true, erro
   if (error.code === 'ENOENT') return false;
   throw error;
 });
-if (!catalogExists && mode === 'completed') throw Error('Missing public/source-catalog for completed UI build');
+if (remoteCatalogUrl && catalogExists) throw Error('Remove public/source-catalog when building with --remote-catalog');
+if (!catalogExists && !remoteCatalogUrl && mode === 'completed') throw Error('Missing public/source-catalog for completed UI build');
 if (process.env.SOURCE_CATALOG_MIRROR_INVENTORY) {
   if (!catalogExists || !process.env.SOURCE_CATALOG_CACHE || !process.env.SPICYGOV_RAW_ROOT)
     throw Error('Mirror inventory requires the selected catalog cache and raw archive root');
@@ -32,8 +42,12 @@ if (process.env.SOURCE_CATALOG_MIRROR_INVENTORY) {
   if (prepared.status !== 0) process.exit(prepared.status ?? 1);
 }
 // A bundled catalog and its date summary must be the catalog the browser reads.
-const result = spawnSync('npm', ['run', 'build:assets'], {stdio: 'inherit',
-  env: {...process.env, ...(catalogExists ? {VITE_SOURCE_CATALOG_URL: '/source-catalog/manifest.json'} : {})}});
+const catalogEnv = remoteCatalogUrl
+  ? {VITE_SOURCE_CATALOG_URL: remoteCatalogUrl}
+  : catalogExists
+    ? {VITE_SOURCE_CATALOG_URL: '/source-catalog/manifest.json'}
+    : {};
+const result = spawnSync('npm', ['run', 'build:assets'], {stdio: 'inherit', env: {...process.env, ...catalogEnv}});
 if (result.status !== 0) process.exit(result.status ?? 1);
 // Vite derives dates during its required validation of the built catalog.
 // Reuse that result instead of scanning the entire input catalog a third time.

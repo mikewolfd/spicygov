@@ -2,9 +2,11 @@
 import hashlib
 import json
 from pathlib import Path
-import tarfile
-import zlib
 import re
+import shutil
+import tarfile
+from uuid import uuid4
+import zlib
 
 COMPRESSED_CAP = 201326592
 DECODED_CAP = 163584000
@@ -169,18 +171,22 @@ def no_links(path):
 
 
 def extract_checked(archive, members, output, *, compressed_cap, decoded_cap, check=None):
-    """Complete read-only preflight, then revalidate into a fresh owned tree.
+    """Single-pass verified extraction into a sibling stage, then atomic rename.
 
-    Failed fresh output is retained for diagnosis; never replace an older tree.
+    Failed stages are cleaned up so output is never created on refusal and any
+    existing output tree is never modified or replaced.
     """
     no_links(archive)
     no_links(output)
-    validate(archive, members, compressed_cap=compressed_cap, decoded_cap=decoded_cap, _check=check)
-    output.mkdir(exist_ok=False)
+    if output.exists():
+        raise FileExistsError(str(output))
+    staging = output.with_name(f'.{output.name}.extract-{uuid4().hex}')
+    no_links(staging)
+    staging.mkdir(exist_ok=False)
     opened = []
     def create(name):
         # validate compares the canonical safe header before this callback.
-        target = output / name
+        target = staging / name
         no_links(target)
         target.parent.mkdir(parents=True, exist_ok=True)
         handle = target.open('xb')
@@ -189,7 +195,18 @@ def extract_checked(archive, members, output, *, compressed_cap, decoded_cap, ch
     try:
         result = validate(archive, members, compressed_cap=compressed_cap,
                           decoded_cap=decoded_cap, _write=create, _check=check)
-    finally:
+    except BaseException:
         for handle in opened:
             handle.close()
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    for handle in opened:
+        handle.close()
+    try:
+        if output.exists():
+            raise FileExistsError(str(output))
+        staging.rename(output)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
     return {**result, 'extracted': True}

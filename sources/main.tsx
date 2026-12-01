@@ -11,6 +11,7 @@ import { useSourceDirectory } from "../lib/use-source-directory";
 import { sourceEntries, type SourceEntry } from "../lib/source-directory";
 import {
   SourceCatalogReader,
+  catalogPartitionUrl,
   type CatalogManifest,
   type CatalogCollection,
 } from "../lib/source-catalog";
@@ -140,12 +141,22 @@ function SourcesPage() {
     const controller = new AbortController();
     setRegisterPeriods(undefined);
     setRegisterPeriodsLoading(true);
-    void fetchJson('/register-source-periods.v1.json', controller.signal)
+    const remotePeriodsUrl = /^https?:\/\//.test(reader.manifestUrl)
+      ? catalogPartitionUrl(reader.manifestUrl, 'register-source-periods.v1.json')
+      : undefined;
+    const loadPeriods = remotePeriodsUrl
+      ? fetchJson(remotePeriodsUrl, controller.signal).catch(() =>
+          controller.signal.aborted
+            ? Promise.reject(controller.signal.reason)
+            : fetchJson('/register-source-periods.v1.json', controller.signal),
+        )
+      : fetchJson('/register-source-periods.v1.json', controller.signal);
+    void loadPeriods
       .then(raw => { if (!controller.signal.aborted) setRegisterPeriods(parseRegisterSourcePeriods(raw, manifest.generation)); })
       .catch(() => { if (!controller.signal.aborted) setRegisterPeriods(undefined); })
       .finally(() => { if (!controller.signal.aborted) setRegisterPeriodsLoading(false); });
     return () => controller.abort();
-  }, [manifest?.generation]);
+  }, [manifest?.generation, reader.manifestUrl]);
   const showingList = !location.table && !location.collection;
   const needsPeriods = showingList && (location.view !== "available" || !!(location.query.trim() || location.period.trim()));
   const needsCoverageMaps = showingList && location.view !== "catalog";

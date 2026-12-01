@@ -20,23 +20,20 @@ export async function stageCatalog({source,selection,selectionSha256,output}) {
     if (bytes > 1024 ** 3) throw Error('Catalog selection exceeds staging bound');
     const path = await catalogRegularFile(root,member.path);
     if ((await lstat(path)).size !== member.bytes) throw Error('Catalog member byte size differs');
-    if (digest(await readFile(path)) !== member.sha256) throw Error('Catalog member digest differs');
     members.set(member.path,{member,path});
   }
   await checkCatalogMembers(root,members);
   await mkdir(output,{recursive:false});
   try {
-    for (const [relative,{member,path}] of members) {
+    for (const [relative,{path}] of members) {
       if (relative === 'manifest.json') continue;
       const target = join(output,relative);
       await mkdir(dirname(target),{recursive:true});
       await copyFile(path,target,constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
-      if (digest(await readFile(target)) !== member.sha256) throw Error('Catalog changed during copy');
     }
     await writeFile(join(output,'manifest.json'),await readFile(members.get('manifest.json').path),{flag:'wx'});
-    if (digest(await readFile(join(output,'manifest.json'))) !== members.get('manifest.json').member.sha256) throw Error('Manifest changed during copy');
-    // Validate the actual copied bytes against both the native schema and the
-    // selected hashes. Source schema decoding would repeat this same work.
+    // Validate the actual copied bytes once against both the native schema and
+    // every pinned byte size and SHA-256 in the selection.
     const {selection:inspected} = await inspectCatalogCached(output);
     if (inspected.generation !== selected.generation) throw Error('Catalog manifest generation differs');
     if (inspected.files.length !== members.size || inspected.files.some(member => {

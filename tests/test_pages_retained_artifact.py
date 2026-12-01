@@ -348,5 +348,127 @@ class Controls(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'size'):
             pages.read_fragment(path)
 
+    def test_package_emits_gnu_tar_once_with_streaming_sha256(self):
+        import gzip
+        root = self.path / 'site-gnu'
+        root.mkdir()
+        (root / 'index.html').write_bytes(b'ok')
+        out = self.path / 'out-gnu.tar.gz'
+        result = pages.package(root, self.members, out)
+        self.assertEqual(result['bytes'], out.stat().st_size)
+        self.assertEqual(result['sha256'], pages.sha_file(out))
+        with gzip.open(out, 'rb') as stream:
+            header = stream.read(512)
+        self.assertEqual(header[257:265], b'ustar  \x00')
+        pages.verify_tar(out, self.members, compressed=True)
+
+    def test_unpack_and_verify_gnu_handles_pax_gzip_and_zip_single_pass(self):
+        import gzip
+        import zipfile
+        # Source PAX tar inside gzip container
+        pax_gz = self.path / 'pax.tar.gz'
+        with tarfile.open(pax_gz, 'w:gz', format=tarfile.PAX_FORMAT) as archive:
+            item = tarfile.TarInfo('index.html')
+            item.size = 2
+            archive.addfile(item, io.BytesIO(b'ok'))
+        gnu_from_gz = self.path / 'from-gz.tar'
+        info = pages.unpack_and_verify_gnu(pax_gz, 'artifact.tar.gz', self.members, gnu_from_gz)
+        self.assertEqual(info['sha256'], pages.sha_file(gnu_from_gz))
+        self.assertEqual(gnu_from_gz.read_bytes()[257:265], b'ustar  \x00')
+        pages.verify_tar(gnu_from_gz, self.members)
+        # Source PAX tar inside prior.zip container
+        pax_zip = self.path / 'prior.zip'
+        with gzip.open(pax_gz, 'rb') as stream:
+            pax_bytes = stream.read()
+        with zipfile.ZipFile(pax_zip, 'w') as zf:
+            zf.writestr('artifact.tar', pax_bytes)
+        gnu_from_zip = self.path / 'from-zip.tar'
+        zip_info = pages.unpack_and_verify_gnu(pax_zip, 'prior.zip', self.members, gnu_from_zip)
+        self.assertEqual(zip_info['sha256'], info['sha256'])
+        # Corrupt container fails without creating target or leaving partial file
+        bad_gz = self.path / 'bad.tar.gz'
+        with tarfile.open(bad_gz, 'w:gz') as archive:
+            item = tarfile.TarInfo('index.html')
+            item.size = 2
+            archive.addfile(item, io.BytesIO(b'no'))
+        bad_target = self.path / 'must-not-appear.tar'
+        with self.assertRaises(ValueError):
+            pages.unpack_and_verify_gnu(bad_gz, 'artifact.tar.gz', self.members, bad_target)
+        self.assertFalse(bad_target.exists())
+        self.assertFalse((self.path / 'must-not-appear.tar.partial').exists())
+
+    def test_preflight_verifies_artifact_digest_and_local_tar_without_download(self):
+        fixture = self.same_run_fixture()
+        path, directory, map_path, artifact = fixture
+        local_tar = directory / 'artifact.tar'
+        tar_sha = pages.sha_file(local_tar)
+        with patch.dict('os.environ', GITHUB_RUN_ID='99', GITHUB_SHA='this-control'):
+            with patch.object(pages, 'api', side_effect=[
+                artifact,
+                [{'id': 1, 'sha': 'failed-control'}],
+                [{'state': 'failure', 'log_url': 'https://github.com/mikewolfd/spicygov/actions/runs/98/job/2'}],
+                {'status': 'succeed'},
+            ]):
+                pages.preflight(path, 'forward', 7, 'a'*64, None, map_path, self.path / 'receipt-fast.json',
+                                tar_path=local_tar, tar_sha256='sha256:' + tar_sha)
+        receipt = json.loads((self.path / 'receipt-fast.json').read_text())
+        self.assertEqual(receipt['artifact']['id'], 7)
+        self.assertEqual(receipt['verified_members'], 1)
+        # Tampered local tar is refused before querying deployment writer
+        local_tar.write_bytes(local_tar.read_bytes().replace(b'ok', b'no'))
+        with patch.dict('os.environ', GITHUB_RUN_ID='99', GITHUB_SHA='this-control'):
+            with patch.object(pages, 'api', side_effect=[artifact]):
+                with self.assertRaisesRegex(ValueError, 'Local uploaded tar identity differs'):
+                    pages.preflight(path, 'forward', 7, 'a'*64, None, map_path, self.path / 'receipt-bad.json',
+                                    tar_path=local_tar, tar_sha256='sha256:' + tar_sha)
+        self.assertFalse((self.path / 'receipt-bad.json').exists())
+
+    def test_live_checks_use_parallel_head_for_static_assets_and_get_for_html(self):
+        from unittest.mock import MagicMock
+        members = {
+            'index.html': {'bytes': 2, 'sha256': hashlib.sha256(b'ok').hexdigest()},
+            'sources/index.html': {'bytes': 2, 'sha256': hashlib.sha256(b'ok').hexdigest()},
+            'assets/a.js': {'bytes': 12, 'sha256': hashlib.sha256(b'0'*12).hexdigest()},
+            'assets/b.css': {'bytes': 34, 'sha256': hashlib.sha256(b'1'*34).hexdigest()},
+            'data/c.json': {'bytes': 56, 'sha256': hashlib.sha256(b'2'*56).hexdigest()},
+            'data/d.json': {'bytes': 78, 'sha256': hashlib.sha256(b'3'*78).hexdigest()},
+        }
+        seen = []
+        lengths = {'/': '2', '/sources/': '2', '/assets/a.js': '12', '/assets/b.css': '34', '/data/c.json': '56', '/data/d.json': '78'}
+        def make_conn(*args, **kwargs):
+            conn = MagicMock()
+            last_req = []
+            def req(method, target, headers=None):
+                seen.append((method, target))
+                last_req.append((method, target))
+            def resp():
+                method, target = last_req.pop(0)
+                body = b'okKNOWN' if method == 'GET' else b''
+                return Response(status=200, headers={'Content-Length': lengths[target]}, body=body)
+            conn.request.side_effect = req
+            conn.getresponse.side_effect = resp
+            return conn
+        with patch.object(pages.http.client, 'HTTPSConnection', side_effect=make_conn) as connect:
+            normalized = pages.live_members(members, b'KNOWN', max_workers=3)
+        self.assertEqual(connect.call_count, 3)
+        self.assertEqual(normalized, ['index.html', 'sources/index.html'])
+        methods = {target: method for method, target in seen}
+        self.assertEqual(methods['/'], 'GET')
+        self.assertEqual(methods['/sources/'], 'GET')
+        for static_target in ('/assets/a.js', '/assets/b.css', '/data/c.json', '/data/d.json'):
+            self.assertEqual(methods[static_target], 'HEAD')
+        # Static HEAD Content-Length mismatch is refused
+        bad = MagicMock()
+        bad.getresponse.return_value = Response(status=200, headers={'Content-Length': '999'}, body=b'')
+        with patch.object(pages.http.client, 'HTTPSConnection', return_value=bad):
+            with self.assertRaisesRegex(ValueError, 'Content-Length differs'):
+                pages.live_members({'assets/a.js': members['assets/a.js']}, None)
+        # Explicit full_body=True uses GET and verifies full static asset hash
+        full = MagicMock()
+        full.getresponse.return_value = Response(status=200, headers={'Content-Length': '12'}, body=b'0'*12)
+        with patch.object(pages.http.client, 'HTTPSConnection', return_value=full):
+            self.assertEqual(pages.live_members({'assets/a.js': members['assets/a.js']}, None, full_body=True), [])
+        self.assertEqual(full.request.call_args.args[0], 'GET')
+
 if __name__ == '__main__':
     unittest.main()

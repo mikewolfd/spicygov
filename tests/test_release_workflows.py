@@ -34,6 +34,10 @@ class Conditions(unittest.TestCase):
         retained=(ROOT/'.github/workflows/pages-retained-artifact.yml').read_text()
         for operation in ('upload_only','deploy_forward','restore_prior'):self.assertIn(operation,retained)
         self.assertIn('preflight --binding',retained)
+        self.assertIn('--artifact-tar',retained)
+        self.assertIn('--artifact-tar-sha256-file',retained)
+        self.assertNotIn('actions/download-artifact',retained)
+        self.assertNotIn('tar --extract',retained)
 
     def test_active_workflows_read_no_backend_or_secret_env(self):
         for name in ('deploy-pages.yml','ci.yml'):

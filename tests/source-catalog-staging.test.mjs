@@ -23,6 +23,20 @@ test('accepted catalog admission survives a fresh process while changed bytes ar
   await assert.rejects(inspectCatalogCached(args.source,{cacheRoot}),/Unsupported source catalog version/);
 });
 
+test('cached admission detects a tampered non-manifest member without trusting stale cache', async t => {
+  const args = await fixture(t), cacheRoot = join(args.root,'accepted-member');
+  await addCollection(args);
+  const first = await inspectCatalogCached(args.source,{cacheRoot});
+  assert.equal(first.reused,false);
+  const second = await inspectCatalogCached(args.source,{cacheRoot});
+  assert.equal(second.reused,true);
+  const pagePath = join(args.source, `generations/${args.selected.generation.slice(7)}/page.json`);
+  const badPage = JSON.parse(await readFile(pagePath,'utf8'));
+  badPage.localPath = '/Users/private';
+  await writeFile(pagePath, JSON.stringify(badPage));
+  await assert.rejects(inspectCatalogCached(args.source,{cacheRoot}),/Internal|Local/i);
+});
+
 const hash = (body) => `sha256:${createHash('sha256').update(body).digest('hex')}`;
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'catalog-staging-'));

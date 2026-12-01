@@ -132,6 +132,14 @@ test('reader loads manifest, chosen detail and one chosen file page only', async
  const selectedDetail = await reader.detail(selected,selected.collections[0]); assert.equal(urls.length,2);
  const files=await reader.files(selected,selectedDetail,0); assert.equal(urls.length,3); assert.equal(files.files[0].id,'alias'); assert.equal(urls[2],'https://data.example/source-catalog/generations/a/files/0.json');
 });
+test('reader normalizes trailing-slash remote base URLs to manifest.json and resolves partitions beneath it', async () => {
+ const urls=[]; const fetcher = async url => { urls.push(url); return new Response(JSON.stringify(urls.length===1?manifest:detail)); };
+ const reader = new SourceCatalogReader('https://data.spicygov.ai/source-catalog/',false,fetcher);
+ assert.equal(reader.manifestUrl,'https://data.spicygov.ai/source-catalog/manifest.json');
+ const selected = await reader.manifest();
+ await reader.detail(selected,selected.collections[0]);
+ assert.deepEqual(urls,['https://data.spicygov.ai/source-catalog/manifest.json','https://data.spicygov.ai/source-catalog/generations/a/collections/unintegrated.json']);
+});
 test('generation drift, mismatched collection, malformed totals and duplicate IDs fail explicitly', () => {
  assert.throws(()=>parseCatalogDetail({...detail,generation:otherGeneration},generation,item.id),/generation changed/);
  assert.throws(()=>parseCatalogFilePage(page,generation,'other',1),/collection mismatch/);

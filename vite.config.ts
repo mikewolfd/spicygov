@@ -18,7 +18,7 @@ export default defineConfig({
   plugins: [react(), {
     name: 'public-catalog-boundary',
     apply: 'build',
-    async buildStart() { await validatePublicDirectory(resolve('public')); },
+    async buildStart() { await validatePublicDirectory(resolve('public'), {skipCatalogInspection: true}); },
     async closeBundle() {
       const sourcePeriods = await validatePublicDirectory(resolve('dist'), {collectSourcePeriods: true});
       await writeFile(resolve('dist/register-source-periods.v1.json'), JSON.stringify(sourcePeriods ?? {

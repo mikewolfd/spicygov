@@ -41,13 +41,24 @@ class Tests(unittest.TestCase):
         return archive.validate(self.path,self.members,compressed_cap=4096,decoded_cap=10240)
     def test_roundtrip_extraction_exact(self):
         target=self.root/'fresh'
-        archive.extract_checked(self.path,self.members,target,compressed_cap=4096,decoded_cap=10240)
+        calls=[]
+        original=archive.validate
+        def spy(*args,**kwargs):
+            calls.append(kwargs.get('_write') is not None)
+            return original(*args,**kwargs)
+        archive.validate=spy
+        try:
+            archive.extract_checked(self.path,self.members,target,compressed_cap=4096,decoded_cap=10240)
+        finally:
+            archive.validate=original
+        self.assertEqual(calls,[True])
         self.assertEqual((target/'item.json').read_bytes(),b'{}')
     def test_invalid_preflight_creates_no_output(self):
         self.members[0]['sha256']=sha(b'bad')
         target=self.root/'fresh'
         with self.assertRaises(ValueError):archive.extract_checked(self.path,self.members,target,compressed_cap=4096,decoded_cap=10240)
         self.assertFalse(target.exists())
+        self.assertEqual(list(self.root.glob('.fresh.extract-*')),[])
     def test_existing_output_preserved(self):
         target=self.root/'old';target.mkdir();(target/'keep').write_text('retained')
         with self.assertRaises(FileExistsError):archive.extract_checked(self.path,self.members,target,compressed_cap=4096,decoded_cap=10240)

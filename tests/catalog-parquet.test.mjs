@@ -69,6 +69,61 @@ for name,kind in [('wrong-type',pa.int64()),('wrong-nullability',None)]:
     with pq.ParquetWriter(stream,current,compression='zstd',store_schema=False) as writer:
         writer.add_key_value_metadata(current.metadata);writer.write_table(table)
     output[name]={'body':base64.b64encode(stream.getvalue()).decode(),'rows':1}
+
+def encode_custom(rows_in, drop=(), extra_fields=()):
+    base_schema=schema(generation,'fixture','active')
+    fields_out=[]
+    for field in base_schema:
+        if field.name in drop:
+            continue
+        fields_out.append(field)
+        for after,new_field in extra_fields:
+            if field.name==after:
+                fields_out.append(new_field)
+    for after,new_field in extra_fields:
+        if after is None:
+            fields_out.append(new_field)
+    custom=pa.schema(fields_out,metadata=base_schema.metadata)
+    projected=[{field.name:row.get(field.name) for field in custom} for row in rows_in]
+    table=pa.Table.from_pylist(projected,schema=custom)
+    stream=io.BytesIO()
+    with pq.ParquetWriter(stream,custom,compression='zstd',store_schema=False) as writer:
+        writer.add_key_value_metadata(custom.metadata);writer.write_table(table)
+    return {'body':base64.b64encode(stream.getvalue()).decode(),'rows':len(rows_in)}
+
+uncompressed=dict(base,alias_id='file:'+'2'*64,content_key='objects/sha256/22/'+'2'*64,stored_bytes=10)
+second_raw_orig=dict(second,original_receipt_key='objects/sha256/44/'+'4'*64)
+retained_row=dict(base,alias_id='file:'+'3'*64,receipt_key='objects/sha256/33/'+'3'*64,receipt_kind='retained-manifest')
+missing_row=dict(base,alias_id='file:'+'4'*64,availability='missing',content_key=None,stored_bytes=None)
+slim_legacy_rows=[base,uncompressed,second_raw_orig,retained_row,missing_row]
+put('slim-reference-legacy',slim_legacy_rows)
+output['slim-omitted-keys']=encode_custom(slim_legacy_rows,drop=('content_key','receipt_key','original_receipt_key'))
+equal_gz_row=dict(base,alias_id='file:'+'5'*64,stored_bytes=10,content_key='objects/sha256/22/'+'2'*64+'.gz')
+put('slim-encoding-reference-legacy',[equal_gz_row,second])
+output['slim-with-encodings']=encode_custom(
+    [dict(equal_gz_row,content_encoding='gzip',original_receipt_encoding=None),
+     dict(second,content_encoding='gzip',original_receipt_encoding='gzip')],
+    drop=('content_key','receipt_key','original_receipt_key'),
+    extra_fields=[('original_bytes',pa.field('content_encoding',pa.string())),
+                  ('receipt_kind',pa.field('original_receipt_encoding',pa.string()))])
+output['slim-unavailable']=encode_custom(
+    [dict(base,receipt_kind=None,original_receipt_sha256=bytes.fromhex('4'*64),
+          conflict_fields=['receipt-reference-unavailable','original-receipt-unavailable'])],
+    drop=('receipt_key','original_receipt_key'))
+output['slim-missing-core']=encode_custom([base],drop=('content_sha256',))
+output['slim-bad-encoding']=encode_custom(
+    [dict(base,content_encoding='brotli')],
+    drop=('content_key',),
+    extra_fields=[('original_bytes',pa.field('content_encoding',pa.string()))])
+output['slim-encoding-mismatch']=encode_custom(
+    [dict(uncompressed,content_encoding='gzip')],
+    extra_fields=[('content_key',pa.field('content_encoding',pa.string()))])
+output['slim-kind-without-sha']=encode_custom(
+    [dict(base,receipt_sha256=None,receipt_entry=None,receipt_kind='acquisition')],
+    drop=('receipt_key',))
+output['slim-unknown-column']=encode_custom(
+    [dict(base,extra_col='x')],
+    extra_fields=[(None,pa.field('extra_col',pa.string()))])
 print(json.dumps(output))
 `],{encoding:'utf8',timeout:30000,maxBuffer:8*1024*1024,env:{...process.env,PYTHONPATH:process.env.SOURCE_CATALOG_PYTHONPATH || '../spicy-regs/src',PYTHONNOUSERSITE:'1'}});
 assert.ifError(result.error);assert.equal(result.status,0,result.stderr);
@@ -108,8 +163,36 @@ test('optional native text preserves schema-valid blanks without rejecting a fil
  assert.equal(file.sourceId,'');assert.equal(file.sourceVersion,' ');
  assert.equal(file.periods[0].basis,'');
 });
-for(const name of Object.keys(fixtures).filter(name=>!['valid','unavailable','empty-native-text','register-date','register-context-date'].includes(name))) test(`native inventory refuses ${name}`,async()=>{
+const validFixtures=new Set(['valid','unavailable','empty-native-text','register-date','register-context-date','slim-reference-legacy','slim-omitted-keys','slim-encoding-reference-legacy','slim-with-encodings','slim-unavailable']);
+for(const name of Object.keys(fixtures).filter(name=>!validFixtures.has(name))) test(`native inventory refuses ${name}`,async()=>{
  await assert.rejects(decode(name));
+});
+test('slimmed shards omitting derivable *_key columns decode identically to legacy shards',async()=>{
+ const legacy=await decode('slim-reference-legacy');
+ const slim=await decode('slim-omitted-keys');
+ assert.deepEqual(slim.files,legacy.files);
+ assert.equal(slim.files[0].contentKey,'objects/sha256/22/'+'2'.repeat(64)+'.gz');
+ assert.equal(slim.files[0].provenance.receipt.key,'acquisitions/sha256/33/'+'3'.repeat(64));
+ assert.equal(slim.files[1].contentKey,'objects/sha256/22/'+'2'.repeat(64));
+ assert.equal(slim.files[2].provenance.receipt.key,'files.jsonl.gz');
+ assert.equal(slim.files[2].provenance.originalReceiptKey,'objects/sha256/44/'+'4'.repeat(64));
+ assert.equal(slim.files[2].provenance.originalReceiptPointer,'/receipt/files/0');
+ assert.equal(slim.files[3].provenance.receipt.key,'objects/sha256/33/'+'3'.repeat(64));
+ assert.equal(slim.files[4].contentKey,undefined);
+});
+test('slimmed shards with explicit storage encodings resolve equal-byte gzipped objects and gzipped original receipts identically',async()=>{
+ const legacy=await decode('slim-encoding-reference-legacy');
+ const slim=await decode('slim-with-encodings');
+ assert.deepEqual(slim.files,legacy.files);
+ assert.equal(slim.files[0].contentKey,'objects/sha256/22/'+'2'.repeat(64)+'.gz');
+ assert.equal(slim.files[1].provenance.originalReceiptKey,'objects/sha256/44/'+'4'.repeat(64)+'.gz');
+});
+test('slimmed shards keep unavailable receipt keys null without inventing archive locations',async()=>{
+ const file=(await decode('slim-unavailable')).files[0];
+ assert.equal(file.provenance.receipt.sha256,'sha256:'+'3'.repeat(64));
+ assert.equal(file.provenance.receipt.key,null);
+ assert.equal(file.provenance.originalReceiptSha256,'sha256:'+'4'.repeat(64));
+ assert.equal(file.provenance.originalReceiptKey,null);
 });
 test('native catalog dates feed the automatic source-period summary',async()=>{
  const page=await decode('register-date'),collector=registerSourcePeriods();
