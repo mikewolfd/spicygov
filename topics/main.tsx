@@ -1,6 +1,8 @@
 import { createRoot } from 'react-dom/client';
 import { CongressTopicResults } from '../components/congress-topic-results';
+import { FederalRegisterSources } from '../components/federal-register-sources';
 import { FederalRuleResults } from '../components/federal-rule-results';
+import { federalRegisterSources } from '../lib/source-links';
 import '../app/globals.css';
 import './style.css';
 
@@ -9,6 +11,7 @@ function TopicSearch() {
   const query = (params.get('q') || '').trim();
   const congress = params.get('source') === 'congress';
   const questions = new URLSearchParams({ q: query });
+  const register = congress ? undefined : federalRegisterSources(query);
   return <div className="topics-page">
     <a className="skip-link" href="#find-records">Skip to topic search</a>
     <header className="topbar">
@@ -31,7 +34,8 @@ function TopicSearch() {
           <a aria-current={!congress ? 'page' : undefined} href={'/topics/?' + questions}>Federal rules</a>
           <a aria-current={congress ? 'page' : undefined} href={'/topics/?' + questions + '&source=congress'}>Bills, hearings and testimony</a>
         </nav>
-        {congress ? <CongressTopicResults query={query} /> : <FederalRuleResults query={query} />}
+        {register && register.locators.length > 0 && <FederalRegisterSources locators={register.locators} />}
+        {congress ? <CongressTopicResults query={query} /> : !register?.exact && <FederalRuleResults query={query} />}
       </>}
     </main>
   </div>;

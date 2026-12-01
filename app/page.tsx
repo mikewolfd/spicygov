@@ -1,5 +1,6 @@
 "use client";
 import { SourceConnections } from '../components/source-connections';
+import { BillPrintingSource } from '../components/bill-printing-source';
 import { FinancialProfile } from '../components/financial-profile';
 import { FecResearchProfile } from '../components/fec-research-profile';
 import { LobbyingProfile } from '../components/lobbying-profile';
@@ -1003,6 +1004,7 @@ export default function Explorer() {
               {recordError&&<Button variant="outline" onClick={()=>findRecord()}>Retry lookup</Button>}
               <Button variant="outline" onClick={()=>navigate({...location,detail:undefined})}>Show related records</Button>
             </div>}
+            {table?.id === 'bill_versions' && record && !recordBusy && !recordError && <BillPrintingSource row={record} />}
             {record &&
               outgoingRecordConnections.some((j) =>
                 connectionFilters(j, location.id, record) !== null,
