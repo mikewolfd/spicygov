@@ -57,6 +57,8 @@ test('a start or interior printed page uses the same publisher resolver', () => 
       exact,
       locators: [{
         citation: '89 FR ' + page,
+        volume: 89,
+        page,
         url: 'https://www.govinfo.gov/link/fr/89/' + page + '?link-type=pdf',
         scannedIssue: false,
       }],

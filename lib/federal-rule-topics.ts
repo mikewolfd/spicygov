@@ -1,3 +1,5 @@
+import type { FederalRegisterLocator } from './source-links';
+
 const documentsUrl = 'https://www.federalregister.gov/api/v1/documents.json';
 export const subjectsUrl = 'https://www.federalregister.gov/api/v1/topics.json';
 const thesaurusRelease = 'urn:ref:atlas-release:3:federal-register-thesaurus:2025-04-01';
@@ -126,4 +128,50 @@ export function ruleSearchUrl(words: string, page: number, subject?: FilingSubje
 
 export async function loadRules(words: string, page: number, signal: AbortSignal, subject?: FilingSubject) {
   return ruleResults(await readJson(ruleSearchUrl(words, page, subject), signal), subject);
+}
+
+type CitationResult =
+  | { status: 'found'; documentNumber: string; title: string; startPage: number }
+  | { status: 'missing' | 'ambiguous' | 'scanned' | 'unavailable' };
+
+export async function loadFederalRegisterCitation(
+  locator: FederalRegisterLocator, signal: AbortSignal, getJson = readJson,
+): Promise<CitationResult> {
+  if (locator.scannedIssue) return { status: 'scanned' };
+
+  const lookup = new URL('documents/search-details.json', documentsUrl);
+  lookup.searchParams.set('conditions[term]', locator.citation);
+  lookup.searchParams.set('omit_spelling_suggestions', 'true');
+  const bounded = AbortSignal.any([signal, AbortSignal.timeout(10000)]);
+  try {
+    // FederalRegister.gov's citation page reads this dedicated suggestion, separately from ranked matches.
+    const result = await getJson(lookup, bounded);
+    const suggestion = record(result) && record(result.suggestions) ? result.suggestions.citation : undefined;
+    if (!record(suggestion) || suggestion.volume !== String(locator.volume) || suggestion.page !== String(locator.page)) {
+      return { status: 'unavailable' };
+    }
+    const ids = suggestion.document_numbers;
+    if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string' && /^[A-Za-z0-9]+-[0-9]+$/.test(id))) {
+      return { status: 'unavailable' };
+    }
+    if (ids.length === 0) return { status: 'missing' };
+    if (ids.length > 1) return { status: 'ambiguous' };
+
+    const detail = new URL('documents/' + ids[0] + '.json', documentsUrl);
+    for (const field of ['document_number', 'title', 'volume', 'start_page', 'end_page']) {
+      detail.searchParams.append('fields[]', field);
+    }
+    const row = await getJson(detail, bounded);
+    if (!record(row)) return { status: 'unavailable' };
+    const { document_number, title, volume, start_page, end_page } = row;
+    if (document_number !== ids[0] || typeof title !== 'string' || !title.trim() || volume !== locator.volume
+      || typeof start_page !== 'number' || !Number.isSafeInteger(start_page) || start_page < 1
+      || typeof end_page !== 'number' || !Number.isSafeInteger(end_page)
+      || locator.page < start_page || locator.page > end_page) {
+      return { status: 'unavailable' };
+    }
+    return { status: 'found', documentNumber: ids[0], title, startPage: start_page };
+  } catch {
+    return { status: 'unavailable' };
+  }
 }

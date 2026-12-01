@@ -5,6 +5,14 @@ const govInfo = 'https://www.govinfo.gov';
 const billIdentity = new RegExp('^(?:' + grammar.billIdentity + ')$');
 const billPackage = new RegExp('^(?:' + grammar.billPackage + ')$');
 
+export type FederalRegisterLocator = {
+  citation: string;
+  volume: number;
+  page: number;
+  url: string;
+  scannedIssue: boolean;
+};
+
 export function billPrintingSource(row: Row) {
   const { bill_id, version_code, package_id, body_version_id } = row;
   const versions: Record<string, string | null> = grammar.billVersions;
@@ -34,7 +42,7 @@ export function billPrintingSource(row: Row) {
 export function federalRegisterSources(query: string) {
   const trimmed = query.trim();
   const normalized = trimmed.replace(new RegExp('[' + grammar.dashSpellings + ']', 'g'), '-');
-  const locators = new Map<string, { citation: string; url: string; scannedIssue: boolean }>();
+  const locators = new Map<string, FederalRegisterLocator>();
   let exact = false;
   for (const match of normalized.matchAll(new RegExp(grammar.federalRegister, 'g'))) {
     const volume = Number(match.groups!.volume);
@@ -46,6 +54,8 @@ export function federalRegisterSources(query: string) {
     exact ||= match.index === 0 && end === normalized.length;
     locators.set(citation, {
       citation,
+      volume,
+      page,
       url: govInfo + '/link/fr/' + volume + '/' + page + '?link-type=pdf',
       scannedIssue: volume <= 59,
     });
