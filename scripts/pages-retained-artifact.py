@@ -25,7 +25,7 @@ HTML_FRAGMENT_SHAS = {HTML_FRAGMENT_SHA, 'cc727afab9ddfc1578fef5fb49c8eea005cf71
     # Reviewed 2026-10-29 Cloudflare analytics addition (same exact 367-byte bound).
     '3fdbd197dbce1df03da5f425a59f230541842d9d5455ff001fe52643072ec849'}
 HTML_MEMBERS = {
-    'index.html', 'sources/index.html', 'mcp/index.html',
+    'index.html', 'sources/index.html', 'mcp/index.html', 'topics/index.html',
     'atlas/index.html', 'atlas/agencies.html', 'atlas/release.html',
 }
 

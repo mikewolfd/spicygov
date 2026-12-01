@@ -1,0 +1,36 @@
+{
+  "release": "60e9781ee0b7b2df09a269e55311e2657696f82f129c57dd8d5edfa9e91aced7",
+  "manifest": "https://congressional-data.spicygov.ai/viewer-publications/releases/60e9781ee0b7b2df09a269e55311e2657696f82f129c57dd8d5edfa9e91aced7/manifest.json",
+  "text": "https://congressional-data.spicygov.ai/derived/body_text/a36e219e62cc54332e413b170cb5b43e3a6d95f34e88acd786412bf9de99bb61.parquet",
+  "term": "drinking water",
+  "hearingTypes": [
+    "Hearing",
+    "Open Hearing",
+    "Closed Hearing",
+    "Joint Open Hearing",
+    "HHRG"
+  ],
+  "testimonyKinds": [
+    "witness-statement",
+    "prepared-statement",
+    "witness-testimony",
+    "testimony"
+  ],
+  "assets": {
+    "legislative_subjects": {
+      "bytes": 1463773,
+      "rows": 41914,
+      "sha256": "2093c8e49a30f127150b89c129e192da315be871351ea4cf58ece5a05828ae4b"
+    },
+    "hearings": {
+      "bytes": 648230,
+      "rows": 10701,
+      "sha256": "8bb18c123767b5972edad15f28112794c4da529e642117de5cec0c5fe1f2597b"
+    },
+    "testimony": {
+      "bytes": 320602,
+      "rows": 35,
+      "sha256": "5b452f892df5e9053441cef4cbe1d0cfe4faee6ccb66d81dc97dddba88d4a59e"
+    }
+  }
+}
