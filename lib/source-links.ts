@@ -15,19 +15,19 @@ export function billPrintingSource(row: Row) {
   if (typeof package_id !== 'string' || !package_id) return { status: 'missing' } as const;
 
   const printing = billPackage.exec(package_id);
-  if (!identity || !printing || printing.slice(1, 4).join('-') !== bill_id || printing[4] !== suffix) {
+  // Some producers publish a newly observed suffix before the long-name vocabulary adds it.
+  if (!identity || !printing || printing.slice(1, 4).join('-') !== bill_id || printing[4] !== (suffix ?? version_code)) {
     return { status: 'mismatch' } as const;
   }
 
   const details = govInfo + '/app/details/' + package_id;
   if (typeof body_version_id !== 'string' || !body_version_id) return { status: 'listing', details } as const;
 
-  const base = govInfo + '/content/pkg/' + package_id;
+  // The row names a package and retained text. GovInfo states the formats for that package.
   return {
-    status: 'text',
+    status: 'printing',
     packageId: package_id,
-    html: base + '/html/' + package_id + '.htm',
-    pdf: base + '/pdf/' + package_id + '.pdf',
+    details,
   } as const;
 }
 

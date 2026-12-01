@@ -15,12 +15,15 @@ test('bill source links use the recorded package and exact version', () => {
     { ...enrolled, bill_id: '117-s-1260', version_code: 'engrossed-in-senate', package_id: 'BILLS-117s1260es' },
     { ...enrolled, bill_id: '103-hr-1', version_code: 'introduced-in-house', package_id: 'BILLS-103hr1ih' },
     { ...enrolled, bill_id: '119-hr-6644', version_code: 'eas2', package_id: 'BILLS-119hr6644eas2' },
+    { ...enrolled, version_code: 'xyz3', package_id: 'BILLS-117hr3076xyz3' },
   ];
   for (const row of cases) {
     const source = billPrintingSource(row);
-    assert.equal(source.status, 'text');
-    assert.equal(source.html, 'https://www.govinfo.gov/content/pkg/' + row.package_id + '/html/' + row.package_id + '.htm');
-    assert.equal(source.pdf, 'https://www.govinfo.gov/content/pkg/' + row.package_id + '/pdf/' + row.package_id + '.pdf');
+    assert.deepEqual(source, {
+      status: 'printing',
+      packageId: row.package_id,
+      details: 'https://www.govinfo.gov/app/details/' + row.package_id,
+    });
   }
 });
 
@@ -40,6 +43,7 @@ test('missing text and related bill or package records cannot masquerade as the 
   assert.deepEqual(billPrintingSource({ ...enrolled, bill_id: '119-hr-6644', version_code: 'eas2', package_id: 'BILLS-119hr6644eas' }), {
     status: 'mismatch',
   });
+  assert.deepEqual(billPrintingSource({ ...enrolled, version_code: 'unknown-stage' }), { status: 'mismatch' });
 });
 
 test('a start or interior printed page uses the same publisher resolver', () => {

@@ -4,12 +4,11 @@ import { billPrintingSource } from '../lib/source-links';
 export function BillPrintingSource({ row }: { row: Row }) {
   const source = billPrintingSource(row);
   switch (source.status) {
-    case 'text':
+    case 'printing':
       return <section className="source-reference" aria-label="Official printing">
         <strong>{typeof row.label === 'string' && row.label ? row.label : 'Official printing'}</strong>
         <p>{source.packageId}</p>
-        <p><a href={source.html} target="_blank" rel="noreferrer">Open printing on GovInfo</a></p>
-        <p><a href={source.pdf} target="_blank" rel="noreferrer">GovInfo PDF</a></p>
+        <p><a href={source.details} target="_blank" rel="noreferrer">Open printing on GovInfo</a></p>
       </section>;
     case 'listing':
       return <section className="source-reference" aria-label="Official printing">
