@@ -11,7 +11,13 @@ async function validators() {
   }).then(async ({ outputFiles }) => import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`));
   return schemaReader;
 }
-export async function validatePublicDirectory(directory, {collectSourcePeriods = false} = {}) {
+async function checkNoSymlinks(directory) {
+  for (const entry of await readdir(directory, {withFileTypes: true})) {
+    if (entry.isSymbolicLink()) throw Error('Public artifact symlink');
+    if (entry.isDirectory()) await checkNoSymlinks(join(directory, entry.name));
+  }
+}
+export async function validatePublicDirectory(directory, {collectSourcePeriods = false, skipCatalogInspection = false} = {}) {
   const schema = await validators();
   let sourcePeriods;
   async function walk(path) {
@@ -21,9 +27,13 @@ export async function validatePublicDirectory(directory, {collectSourcePeriods =
       const raw = JSON.parse(await readFile(candidate,'utf8'));
       if (basename(path) === 'source-catalog' || raw?.format === 'spicy-source-catalog') {
         try {
-          const canonical = resolve(path) === resolve(directory) || resolve(path) === resolve(directory, 'source-catalog');
-          const inspected = await inspectCatalogCached(path);
-          if (collectSourcePeriods && canonical) sourcePeriods = inspected.sourcePeriods;
+          if (skipCatalogInspection) {
+            await checkNoSymlinks(path);
+          } else {
+            const canonical = resolve(path) === resolve(directory) || resolve(path) === resolve(directory, 'source-catalog');
+            const inspected = await inspectCatalogCached(path);
+            if (collectSourcePeriods && canonical) sourcePeriods = inspected.sourcePeriods;
+          }
         } catch (error) { throw Error(`${relative(directory,candidate)}: ${error.message}`); }
         return;
       }

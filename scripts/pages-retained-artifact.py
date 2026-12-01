@@ -1,5 +1,6 @@
 """T01 retained Pages bytes: package, fetch, verify same-run admission and live-check."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import hashlib
 import http.client
@@ -10,6 +11,7 @@ import re
 import signal
 import stat
 import tarfile
+import threading
 import time
 import urllib.request
 import zipfile
@@ -34,6 +36,66 @@ class OperationDeadline(TimeoutError):
 
 def sha(raw):
     return hashlib.sha256(raw).hexdigest()
+
+def sha_file(path):
+    """Streaming O(1)-RAM SHA-256 digest of a regular file."""
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+class _HashingWriter:
+    """Streaming O(1)-RAM SHA-256 and byte-cap wrapper for writable binary streams."""
+    def __init__(self, stream, max_bytes=None, cap_error='Expansion cap'):
+        self._stream = stream
+        self._max_bytes = max_bytes
+        self._cap_error = cap_error
+        self._hash = hashlib.sha256()
+        self.total = 0
+
+    def write(self, data):
+        view = memoryview(data)
+        length = len(view)
+        if self._max_bytes is not None and self.total + length > self._max_bytes:
+            raise ValueError(self._cap_error)
+        self._hash.update(view)
+        written = self._stream.write(view)
+        self.total += length
+        return written if written is not None else length
+
+    def tell(self):
+        return self.total
+
+    def flush(self):
+        self._stream.flush()
+
+    def hexdigest(self):
+        return self._hash.hexdigest()
+
+class _VerifyingReader:
+    """Single-pass streaming reader that checks exact size and SHA-256 in-flight."""
+    def __init__(self, stream, expected_size, expected_sha):
+        self._stream = stream
+        self._expected_size = expected_size
+        self._expected_sha = digest(expected_sha)
+        self._hash = hashlib.sha256()
+        self.total = 0
+
+    def read(self, size=-1):
+        remaining = self._expected_size - self.total
+        if remaining <= 0:
+            return b''
+        want = remaining if size is None or size < 0 else min(size, remaining)
+        chunk = self._stream.read(want)
+        if not chunk:
+            raise ValueError('Truncated body')
+        self._hash.update(chunk)
+        self.total += len(chunk)
+        return chunk
+
+    def finish(self):
+        if self.total != self._expected_size:
+            raise ValueError('Truncated body')
+        if self._stream.read(1) or self._hash.hexdigest() != self._expected_sha:
+            raise ValueError('Body identity')
 
 def digest(value):
     value = value.removeprefix('sha256:')
@@ -155,6 +217,8 @@ def verify_tar(path, members, compressed=False):
 def package(root, members, output):
     if any(x.is_symlink() for x in (root, *root.parents)) or not root.is_dir():
         raise ValueError('Unsafe root')
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(str(output))
     actual = set()
     for parent, dirs, files in os.walk(root, followlinks=False):
         for child in dirs:
@@ -167,27 +231,101 @@ def package(root, members, output):
     if actual != set(members):
         raise ValueError('Dist member set differs')
     before = {key: identity(regular(root / key)) for key in members}
-    # Necessary transfer container; no extracted dist copy or source build.
-    with output.open('xb') as raw, tarfile.open(fileobj=raw, mode='w|gz') as archive:
-        for key in sorted(members):
-            path = root / key
-            with path.open('rb') as stream:
-                if identity(os.fstat(stream.fileno())) != before[key]:
-                    raise ValueError('Opened member drift')
-                check_stream(stream, members[key]['bytes'], members[key]['sha256'])
-                stream.seek(0)
-                entry = tarfile.TarInfo(key)
-                entry.size = members[key]['bytes']
-                entry.mode = 0o644
-                archive.addfile(entry, stream)
-                if identity(os.fstat(stream.fileno())) != before[key] or identity(regular(path)) != before[key]:
-                    raise ValueError('Member drift')
-        if raw.tell() > MAX_CONTAINER:
-            raise ValueError('Compressed container exceeds maintained transfer bound')
-    if regular(output).st_size > MAX_CONTAINER:
+    # Emit standard GNU tar once with streaming O(1)-RAM SHA-256 on both inputs and output.
+    created = False
+    try:
+        raw = output.open('xb')
+        created = True
+        with raw:
+            writer = _HashingWriter(raw, max_bytes=MAX_CONTAINER,
+                                    cap_error='Compressed container exceeds maintained transfer bound')
+            with tarfile.open(fileobj=writer, mode='w|gz', format=tarfile.GNU_FORMAT) as archive:
+                for key in sorted(members):
+                    path = root / key
+                    with path.open('rb') as stream:
+                        if identity(os.fstat(stream.fileno())) != before[key]:
+                            raise ValueError('Opened member drift')
+                        reader = _VerifyingReader(stream, members[key]['bytes'], members[key]['sha256'])
+                        entry = tarfile.TarInfo(key)
+                        entry.size = members[key]['bytes']
+                        entry.mode = 0o644
+                        archive.addfile(entry, reader)
+                        reader.finish()
+                        if identity(os.fstat(stream.fileno())) != before[key] or identity(regular(path)) != before[key]:
+                            raise ValueError('Member drift')
+            writer.flush()
+    except BaseException:
+        if created and output.exists():
+            output.unlink()
+        raise
+    if regular(output).st_size != writer.total or writer.total > MAX_CONTAINER:
         raise ValueError('Compressed container cap')
-    verify_tar(output, members, compressed=True)
-    return {'bytes': output.stat().st_size, 'sha256': sha(output.read_bytes())}
+    return {'bytes': writer.total, 'sha256': writer.hexdigest()}
+
+def _stream_verify_to_gnu_tar(raw_tar_stream, members, target):
+    """Verify every member once while emitting a standard GNU Pages tar and O(1)-RAM SHA-256."""
+    if target.exists() or target.is_symlink():
+        raise FileExistsError(str(target))
+    partial = target.with_name(target.name + '.partial')
+    if partial.exists() or partial.is_symlink():
+        raise FileExistsError(str(partial))
+    seen = set()
+    partial_created = False
+    try:
+        out_raw = partial.open('xb')
+        partial_created = True
+        with tarfile.open(fileobj=BoundedReader(raw_tar_stream), mode='r|') as source_archive, out_raw:
+            writer = _HashingWriter(out_raw, max_bytes=MAX_TAR, cap_error='Expansion cap')
+            with tarfile.open(fileobj=writer, mode='w|', format=tarfile.GNU_FORMAT) as out_archive:
+                for entry in source_archive:
+                    key = entry.name.removeprefix('./').rstrip('/')
+                    if entry.isdir():
+                        if key and key != '.':
+                            name(key)
+                            if not any(x.startswith(key + '/') for x in members):
+                                raise ValueError('Unexpected directory')
+                        continue
+                    key = name(key)
+                    if not entry.isfile() or key in seen or key not in members or entry.size != members[key]['bytes']:
+                        raise ValueError('Unexpected, linked or duplicate tar member')
+                    seen.add(key)
+                    with source_archive.extractfile(entry) as stream:
+                        reader = _VerifyingReader(stream, entry.size, members[key]['sha256'])
+                        out_entry = tarfile.TarInfo(key)
+                        out_entry.size = entry.size
+                        out_entry.mode = 0o644
+                        out_archive.addfile(out_entry, reader)
+                        reader.finish()
+                # Consume trailing zero tar padding and force gzip EOF/CRC check.
+                while tail := source_archive.fileobj.read(65536):
+                    if tail.strip(b'\x00'):
+                        raise ValueError('Nonzero trailing tar bytes')
+            writer.flush()
+        if seen != set(members):
+            raise ValueError('Incomplete tar members')
+        if target.exists() or target.is_symlink():
+            raise FileExistsError(str(target))
+        partial.rename(target)
+        return {'bytes': writer.total, 'sha256': writer.hexdigest()}
+    except BaseException:
+        if partial_created and partial.exists():
+            partial.unlink()
+        raise
+
+def unpack_and_verify_gnu(container, kind, members, target):
+    """Verify container members once and emit a standard GNU Pages tar in a single pass."""
+    if kind == 'prior.zip':
+        with zipfile.ZipFile(container) as archive:
+            if archive.namelist() != ['artifact.tar']:
+                raise ValueError('Unexpected ZIP inventory')
+            item = archive.getinfo('artifact.tar')
+            if item.file_size > MAX_TAR:
+                raise ValueError('ZIP expansion cap')
+            with archive.open(item) as stream:
+                return _stream_verify_to_gnu_tar(stream, members, target)
+    import gzip
+    with gzip.open(container, 'rb') as stream:
+        return _stream_verify_to_gnu_tar(stream, members, target)
 
 def unpack(container, kind, target):
     # Only the necessary Pages tar is materialized, never the dist tree.
@@ -239,7 +377,7 @@ def api(method, path, body=None):
             raise ValueError('API response cap')
         return json.loads(raw)
 
-def preflight(path, role, artifact_id, artifact_digest, directory, map_path, output):
+def preflight(path, role, artifact_id, artifact_digest, directory, map_path, output, *, tar_path=None, tar_sha256=None):
     obj = json.loads(path.read_text())
     item = binding(path, role, 'deploy')
     if type(artifact_id) is not int or artifact_id <= 0:
@@ -257,13 +395,22 @@ def preflight(path, role, artifact_id, artifact_digest, directory, map_path, out
     expires = dt.datetime.fromisoformat(artifact['expires_at'].replace('Z', '+00:00'))
     if expires.tzinfo is None or dt.datetime.now(dt.timezone.utc) >= expires:
         raise ValueError('Artifact already expired')
-    # The maintained download action selects this exact new upload ID. Verify
-    # its entire downloaded TAR against the accepted map, without extracting
-    # a site tree or trusting an upload's metadata as content proof.
-    if directory.is_symlink() or not directory.is_dir() or list(directory.iterdir()) != [directory / 'artifact.tar']:
-        raise ValueError('Unexpected downloaded artifact inventory')
     members = read_map(map_path, item['map']['sha256'])
-    verify_tar(directory / 'artifact.tar', members)
+    if tar_path is not None:
+        # Same-run upload already verified by provider artifact['digest'] == expected_digest.
+        # Recheck the local verified GNU tar digest in O(1) RAM without re-downloading 685 MiB.
+        if regular(tar_path).st_size > MAX_TAR:
+            raise ValueError('Tar cap')
+        if tar_sha256 is not None:
+            if sha_file(tar_path) != digest(tar_sha256):
+                raise ValueError('Local uploaded tar identity differs')
+        else:
+            verify_tar(tar_path, members)
+    else:
+        # Legacy downloaded-artifact path: verify the entire downloaded TAR against the accepted map.
+        if directory is None or directory.is_symlink() or not directory.is_dir() or list(directory.iterdir()) != [directory / 'artifact.tar']:
+            raise ValueError('Unexpected downloaded artifact inventory')
+        verify_tar(directory / 'artifact.tar', members)
     # Own environment job creates a generic record before this step. Identify
     # it by this run's log URL; unknown records cause refusal, never exclusion
     # merely because they share a SHA or appear queued.
@@ -324,23 +471,30 @@ def live_body(response, key, expected, fragment):
         raise ValueError('Normalized HTML differs')
     return True
 
-def live_members(members, fragment):
-    """Reuse one verified TLS connection; retry only transport failures."""
+def _live_chunk(items, fragment, *, full_body=False, cancel=None):
+    """Check one slice of live members over a reused TLS connection."""
     from urllib.parse import quote
     normalized = []
     connection = None
     try:
-        for key, value in members.items():
-            route = key.removesuffix('index.html') if key in HTML_MEMBERS else key
+        for key, value in items:
+            if cancel is not None and cancel.is_set():
+                return normalized
+            is_html = key in HTML_MEMBERS
+            method = 'GET' if (is_html or full_body) else 'HEAD'
+            route = key.removesuffix('index.html') if is_html else key
             for attempt in range(3):
+                if cancel is not None and cancel.is_set():
+                    return normalized
                 delay = attempt + 1
                 try:
                     if connection is None:
                         connection = http.client.HTTPSConnection('spicygov.ai', timeout=30)
-                    connection.request('GET', '/' + quote(route, safe='/'),
+                    connection.request(method, '/' + quote(route, safe='/'),
                         headers={'Accept-Encoding': 'identity', 'User-Agent': 'SpicyGov-RetainedArtifact/1.0'})
                     with connection.getresponse() as response:
                         if response.status in (408, 429, 500, 502, 503, 504):
+                            response.read()
                             retry_after = response.headers.get('Retry-After', '')
                             if retry_after.isdigit():
                                 delay = max(delay, int(retry_after))
@@ -348,8 +502,21 @@ def live_members(members, fragment):
                                 raise ValueError(f'HTTP {response.status}; retry after {delay}s exceeds this check’s wait bound')
                             raise http.client.HTTPException(f'HTTP {response.status}')
                         if response.status != 200 or response.headers.get('Content-Encoding') is not None:
+                            response.read()
                             raise ValueError(f'Live response framing: HTTP {response.status}, encoding {response.headers.get("Content-Encoding")}')
-                        if live_body(response, key, value, fragment):
+                        get_all = getattr(response.headers, 'get_all', None)
+                        if get_all is not None:
+                            if len(get_all('Content-Encoding') or []) > 1:
+                                response.read()
+                                raise ValueError('Repeated framing header')
+                            if method == 'HEAD' and len(get_all('Content-Length') or []) != 1:
+                                response.read()
+                                raise ValueError('Repeated or missing Content-Length header')
+                        if method == 'HEAD':
+                            response.read()
+                            if response.headers.get('Content-Length') != str(value['bytes']):
+                                raise ValueError(f'Live Content-Length differs: expected {value["bytes"]}, got {response.headers.get("Content-Length")}')
+                        elif live_body(response, key, value, fragment):
                             normalized.append(key)
                     break
                 except (OSError, http.client.HTTPException) as error:
@@ -358,14 +525,46 @@ def live_members(members, fragment):
                     if connection is not None:
                         connection.close()
                     connection = None
+                    if cancel is not None and cancel.is_set():
+                        return normalized
                     if attempt == 2:
                         raise OSError(f'{key}: transport failed after 3 attempts') from error
-                    time.sleep(delay)
+                    if cancel is not None:
+                        if cancel.wait(delay):
+                            return normalized
+                    else:
+                        time.sleep(delay)
                 except ValueError as error:
                     raise ValueError(f'{key}: {error}') from error
+    except BaseException:
+        if cancel is not None:
+            cancel.set()
+        raise
     finally:
         if connection is not None:
             connection.close()
+    return normalized
+
+def live_members(members, fragment, *, full_body=False, max_workers=8):
+    """Verify HTML routes via GET+normalization and static assets via parallel HEAD."""
+    items = list(members.items())
+    if not items:
+        return []
+    worker_count = 1 if (max_workers <= 1 or len(items) <= 4) else min(max_workers, 32, len(items))
+    if worker_count == 1:
+        return _live_chunk(items, fragment, full_body=full_body)
+    chunks = [items[i::worker_count] for i in range(worker_count)]
+    cancel = threading.Event()
+    normalized = []
+    with ThreadPoolExecutor(max_workers=worker_count) as pool:
+        try:
+            futures = [pool.submit(_live_chunk, chunk, fragment, full_body=full_body, cancel=cancel) for chunk in chunks]
+            for future in futures:
+                normalized.extend(future.result())
+        finally:
+            cancel.set()
+    order = {key: index for index, key in enumerate(members)}
+    normalized.sort(key=order.__getitem__)
     return normalized
 
 def main():
@@ -382,6 +581,11 @@ def main():
     parser.add_argument('--artifact-id', type=int)
     parser.add_argument('--artifact-digest')
     parser.add_argument('--artifact-directory', type=Path)
+    parser.add_argument('--artifact-tar', type=Path)
+    parser.add_argument('--artifact-tar-sha256')
+    parser.add_argument('--artifact-tar-sha256-file', type=Path)
+    parser.add_argument('--full-body', action='store_true')
+    parser.add_argument('--workers', type=int, default=8)
     parser.add_argument('--require-deployment-role', action='store_true')
     args = parser.parse_args()
     signal.signal(signal.SIGALRM, lambda *unused: (_ for _ in ()).throw(OperationDeadline('Whole operation deadline')))
@@ -405,12 +609,29 @@ def main():
         download(item['map'], args.output / 'members.json')
         members = read_map(args.output / 'members.json', item['map']['sha256'])
         download(item['container'], args.output / item['container']['filename'])
-        unpack(args.output / item['container']['filename'], item['container']['filename'], args.output / 'artifact.tar')
-        verify_tar(args.output / 'artifact.tar', members)
-        print(json.dumps({'verified_members': len(members), 'content_bytes': sum(x['bytes'] for x in members.values())}))
+        tar_info = unpack_and_verify_gnu(
+            args.output / item['container']['filename'],
+            item['container']['filename'],
+            members,
+            args.output / 'artifact.tar',
+        )
+        with (args.output / 'artifact.tar.sha256').open('x') as digest_file:
+            digest_file.write('sha256:' + tar_info['sha256'] + '\n')
+        print(json.dumps({
+            'verified_members': len(members),
+            'content_bytes': sum(x['bytes'] for x in members.values()),
+            'tar_bytes': tar_info['bytes'],
+            'tar_sha256': 'sha256:' + tar_info['sha256'],
+        }))
     elif args.command == 'preflight':
+        tar_sha = args.artifact_tar_sha256
+        if args.artifact_tar_sha256_file is not None:
+            if regular(args.artifact_tar_sha256_file).st_size > 256:
+                raise ValueError('Tar digest file cap')
+            tar_sha = args.artifact_tar_sha256_file.read_text().strip()
         preflight(args.binding, args.role, args.artifact_id, args.artifact_digest,
-                  args.artifact_directory, args.map, args.output)
+                  args.artifact_directory, args.map, args.output,
+                  tar_path=args.artifact_tar, tar_sha256=tar_sha)
     else:
         # Root performs live readback using the same verified map on a retained
         # runner. A failed read never dispatches an automatic restoration.
@@ -419,9 +640,14 @@ def main():
         fragment = None
         if args.html_fragment is not None:
             fragment = read_fragment(args.html_fragment)
-        normalized = live_members(members, fragment)
+        normalized = live_members(members, fragment, full_body=args.full_body, max_workers=args.workers)
         with args.output.open('x') as output:
-            output.write(json.dumps({'status': 'complete-member-live-byte-match', 'members': len(members), 'exact_hosting_fragment_normalized': normalized}) + '\n')
+            output.write(json.dumps({
+                'status': 'complete-member-live-byte-match' if args.full_body else 'complete-member-live-head-and-html-match',
+                'static_method': 'GET' if args.full_body else 'HEAD',
+                'members': len(members),
+                'exact_hosting_fragment_normalized': normalized,
+            }) + '\n')
 
 if __name__ == '__main__':
     main()

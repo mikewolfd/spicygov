@@ -276,10 +276,28 @@ export async function parseCatalogParquet(buffer: ArrayBuffer, context: CatalogS
 }
 export const catalogResponseByteLimit = 16 * 1024 * 1024;
 export const catalogReadTimeoutMs = 30_000;
+export function normalizeCatalogManifestUrl(manifestUrl: string): string {
+  if (!manifestUrl) return manifestUrl;
+  const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(manifestUrl);
+  let parsed: URL;
+  try { parsed = new URL(manifestUrl, 'http://localhost'); } catch { return manifestUrl; }
+  if (parsed.pathname.endsWith('/manifest.json/')) throw Error('Invalid catalog manifest URL');
+  if (parsed.pathname.endsWith('/')) {
+    parsed.pathname += 'manifest.json';
+    return hasScheme ? parsed.href : `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  }
+  if (!parsed.pathname.endsWith('.json')) {
+    parsed.pathname += '/manifest.json';
+    return hasScheme ? parsed.href : `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  }
+  return manifestUrl;
+}
 export class SourceCatalogReader {
+  readonly manifestUrl: string;
   private readonly manifestBytes = new WeakMap<CatalogManifest, ArrayBuffer>();
-  constructor(readonly manifestUrl = '/source-catalog/manifest.json', readonly internal = false, readonly fetcher: typeof fetch = (input, init) => globalThis.fetch(input, init), readonly timeoutMs = catalogReadTimeoutMs) {
+  constructor(manifestUrl = '/source-catalog/manifest.json', readonly internal = false, readonly fetcher: typeof fetch = (input, init) => globalThis.fetch(input, init), readonly timeoutMs = catalogReadTimeoutMs) {
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw Error('Positive catalog read timeout required');
+    this.manifestUrl = normalizeCatalogManifestUrl(manifestUrl);
   }
   private async bounded<T>(read: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<T> {
     const controller = new AbortController();

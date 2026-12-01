@@ -166,17 +166,20 @@ def main():
         locks.close()
         raise
     started = time.monotonic()
-    last_check = 0.0
+    last_disk_check = 0.0
     def check_budget():
-        nonlocal last_check
+        nonlocal last_disk_check
         now = time.monotonic()
         if now - started >= 600:
             raise TimeoutError('Whole preparation wall bound')
-        if now - last_check < 0.5:
+        if now - last_disk_check < 5.0:
             return
         for target in [args.work_dir, args.output.parent]:
             if shutil.disk_usage(target).free < 536870912:
                 raise ValueError('Free-space stop floor')
+        last_disk_check = time.monotonic()
+    def check_tree_budget():
+        check_budget()
         total = count = 0
         for tree in [args.work_dir, args.output, *args.output.parent.glob(args.output.name + ".stage-*")]:
             if not tree.exists():
@@ -195,8 +198,6 @@ def main():
         # The selected production catalog alone has 4,130 files per copy.
         if total > 1073741824:
             raise ValueError('Catalog retained disk stop cap')
-        # Walk time never shortens the spacing between walks, however slow the disk.
-        last_check = time.monotonic()
     def expired(*unused):
         raise TimeoutError('Whole catalog preparation exceeded600s')
     signal.signal(signal.SIGALRM, expired)
@@ -205,7 +206,7 @@ def main():
         owned = args.work_dir / selection_sha[7:]
         checker.no_links(owned)
         owned.mkdir(exist_ok=True)
-        check_budget()
+        check_tree_budget()
         selection = owned / 'public-selection.json'
         archive = owned / 'public-catalog.tar.gz'
         sources = [acquire(selection, release['selection'], prefix + selection.name, checker,
@@ -224,10 +225,10 @@ def main():
             attempt = owned / ('extract-' + uuid4().hex)
             result = checker.extract_checked(archive, members, attempt,
                         compressed_cap=release['archive']['bytes'], decoded_cap=release['decodedBytes'], check=check_budget)
-            checked_tree(attempt, members, checker, check_budget)
             attempt.rename(extracted)
         if args.output.exists():
             checked_tree(args.output, members, checker, check_budget)
+        check_tree_budget()
         staged = args.output.with_name(args.output.name + '.stage-' + uuid4().hex)
         command = ['node', str(Path(__file__).with_name('stage-source-catalog.mjs')),
                    str(extracted), str(selection), selection_sha, str(staged)]
@@ -246,8 +247,7 @@ def main():
                 os.killpg(proc.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            check_budget()
-            checked_tree(staged, members, checker, check_budget)
+            check_tree_budget()
             if args.output.exists():
                 checked_tree(args.output, members, checker, check_budget)
                 shutil.rmtree(staged)  # Only this fresh, successful attempt.

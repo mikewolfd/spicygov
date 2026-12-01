@@ -1,5 +1,5 @@
 /** Shared inspection of the complete, selected public catalog, including native file inventories. */
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {lstat,readdir,readFile,mkdir,writeFile,rename} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -80,51 +80,54 @@ export async function inspectCatalog(source, {onFilePage} = {}) {
   return {format:'spicy-public-source-catalog-selection',version:1,generation:manifest.generation,files:[...members.values()].sort((a,b)=>a.path.localeCompare(b.path))};
 }
 
-/** Reuse semantic admission of identical bytes; retain whole-member transfer checks. */
+/** Reuse semantic admission of identical bytes; retain whole-member transfer checks without double hashing on miss. */
 export async function inspectCatalogCached(source, {cacheRoot=resolve('.cache/catalog-inspections')} = {}) {
   const root = resolve(source);
   await schema();
-  const observed = new Map();
-  let bytes = 0;
-  async function hashMembers(path, relative='') {
-    for (const child of (await readdir(path,{withFileTypes:true})).sort((a,b)=>a.name.localeCompare(b.name))) {
-      const name = relative ? relative+'/'+child.name : child.name;
-      if (child.isSymbolicLink()) throw Error('Catalog symlink refused');
-      if (child.isDirectory()) await hashMembers(join(path,child.name),name);
-      else {
-        const file = await catalogRegularFile(root,name), size = (await lstat(file)).size;
-        bytes += size;
-        if (size > 4*1024**2 || bytes > 1024**3) throw Error('Catalog inspection exceeds byte bound');
-        observed.set(name,{path:name,bytes:size,sha256:catalogDigest(await readFile(file))});
-      }
-    }
-  }
-  await hashMembers(root);
-  const key = catalogDigest(JSON.stringify([interpretation,[...observed.values()]]));
-  const path = join(cacheRoot,key.slice(7)+'.json');
+  const manifestPath = await catalogRegularFile(root, 'manifest.json');
+  const manifestSize = (await lstat(manifestPath)).size;
+  if (manifestSize > 4 * 1024 ** 2) throw Error('Catalog member exceeds inspection bound');
+  const manifestSha = catalogDigest(await readFile(manifestPath));
+  const key = catalogDigest(JSON.stringify([interpretation, manifestSha]));
+  const path = join(cacheRoot, key.slice(7) + '.json');
   let raw;
-  try {raw = await readFile(path,'utf8');} catch (error) {if (error.code !== 'ENOENT') throw error;}
+  try { raw = await readFile(path, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   if (raw !== undefined) {
     const saved = JSON.parse(raw), payload = saved.payload;
     if (saved.key !== key || catalogDigest(JSON.stringify(payload)) !== saved.sha256)
       throw Error('Completed catalog inspection changed');
-    const members = new Map();
+    const expected = new Map();
     for (const member of payload.selection.files) {
-      if (members.has(member.path)) throw Error('Repeated completed catalog member');
-      const actual = observed.get(member.path);
-      if (!actual || actual.bytes !== member.bytes || actual.sha256 !== member.sha256)
-        throw Error('Completed catalog member changed: '+member.path);
-      members.set(member.path,member);
+      if (expected.has(member.path)) throw Error('Repeated completed catalog member');
+      expected.set(member.path, member);
     }
-    if (members.size !== observed.size) throw Error('Completed catalog member set differs');
-    return {...payload,reused:true};
+    let bytes = 0, seen = 0, matched = true;
+    async function verifyTree(dir, relative = '') {
+      for (const child of await readdir(dir, {withFileTypes: true})) {
+        const name = relative ? relative + '/' + child.name : child.name;
+        if (child.isSymbolicLink()) throw Error('Catalog symlink refused');
+        if (child.isDirectory()) {
+          await verifyTree(join(dir, child.name), name);
+        } else {
+          const pin = expected.get(name);
+          if (!pin) { matched = false; continue; }
+          const file = await catalogRegularFile(root, name), size = (await lstat(file)).size;
+          bytes += size;
+          if (size > 4 * 1024 ** 2 || bytes > 1024 ** 3) throw Error('Catalog inspection exceeds byte bound');
+          if (size !== pin.bytes || catalogDigest(await readFile(file)) !== pin.sha256) { matched = false; continue; }
+          seen += 1;
+        }
+      }
+    }
+    await verifyTree(root);
+    if (matched && seen === expected.size) return {...payload, reused: true};
   }
   const register = registerSourcePeriods();
-  const selection = await inspectCatalog(root,{onFilePage:register.addPage});
-  const payload = {selection,sourcePeriods:register.result(selection.generation)};
-  await mkdir(cacheRoot,{recursive:true});
-  const temporary = path+'.'+process.pid+'.tmp';
-  await writeFile(temporary,JSON.stringify({key,payload,sha256:catalogDigest(JSON.stringify(payload))})+'\n',{flag:'wx',mode:0o600});
-  await rename(temporary,path);
-  return {...payload,reused:false};
+  const selection = await inspectCatalog(root, {onFilePage: register.addPage});
+  const payload = {selection, sourcePeriods: register.result(selection.generation)};
+  await mkdir(cacheRoot, {recursive: true});
+  const temporary = path + '.' + process.pid + '.' + randomUUID() + '.tmp';
+  await writeFile(temporary, JSON.stringify({key, payload, sha256: catalogDigest(JSON.stringify(payload))}) + '\n', {flag: 'wx', mode: 0o600});
+  await rename(temporary, path);
+  return {...payload, reused: false};
 }

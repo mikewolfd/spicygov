@@ -153,10 +153,35 @@ node --input-type=module -e 'import {readFile,writeFile} from "node:fs/promises"
         missing_catalog=subprocess.run(['node',script,'--coverage','completed'],cwd=self.root,env=env,capture_output=True,text=True)
         self.assertNotEqual(missing_catalog.returncode,0)
         self.assertIn('source-catalog',missing_catalog.stderr)
+        # Explicit --remote-catalog permits a lean completed build without bundling public/source-catalog
+        (self.root/'public').mkdir(exist_ok=True)
+        remote_compiler=self.root/'npm'
+        orig_compiler=remote_compiler.read_text()
+        remote_compiler.write_text('''#!/bin/sh
+test "$1 $2" = "run build:assets" || exit 7
+mkdir -p dist
+printf '%s' "$VITE_SOURCE_CATALOG_URL" > dist/compiled-catalog-url.txt
+printf '{"format":"spicygov-register-source-periods","version":1,"status":"unavailable"}\n' > dist/register-source-periods.v1.json
+''')
+        remote_compiler.chmod(0o755)
+        for remote_arg in ('https://data.spicygov.ai/source-catalog/','https://data.spicygov.ai/source-catalog','https://data.spicygov.ai/source-catalog/manifest.json'):
+            subprocess.run(['node',script,'--coverage','completed','--remote-catalog',remote_arg],
+                cwd=self.root,env=env,check=True,capture_output=True)
+            self.assertEqual((self.root/'dist/compiled-catalog-url.txt').read_text(),'https://data.spicygov.ai/source-catalog/manifest.json')
+        for bad_url in ('http://data.spicygov.ai/source-catalog/','https://data.spicygov.ai/source-catalog/manifest.json/','https://data.spicygov.ai/source-catalog/other.json'):
+            bad_remote=subprocess.run(['node',script,'--coverage','completed','--remote-catalog',bad_url],
+                cwd=self.root,env=env,capture_output=True,text=True)
+            self.assertNotEqual(bad_remote.returncode,0,bad_url)
+        remote_compiler.write_text(orig_compiler)
+        remote_compiler.chmod(0o755)
         catalog=self.root/'public/source-catalog'
         catalog.mkdir(parents=True)
         (catalog/'manifest.json').write_text(json.dumps({'format':'spicy-source-catalog','version':1,
             'generation':'sha256:'+'a'*64,'generatedAt':'2026-10-10T00:00:00Z','collections':[],'totals':{}}))
+        ambiguous=subprocess.run(['node',script,'--coverage','completed','--remote-catalog','https://data.spicygov.ai/source-catalog/'],
+            cwd=self.root,env=env,capture_output=True,text=True)
+        self.assertNotEqual(ambiguous.returncode,0)
+        self.assertIn('Remove public/source-catalog',ambiguous.stderr)
         for mode in ('completed','unavailable'):
             subprocess.run(['node',script,'--coverage',mode],cwd=self.root,env=env,check=True,capture_output=True)
             served=json.loads((self.root/'dist/coverage-maps.v1.json').read_text())

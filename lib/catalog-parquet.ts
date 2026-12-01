@@ -12,13 +12,35 @@ const fields: [string, FieldType, boolean][] = [
   ['alias_id','text',true], ['dataset_id','text',true], ['publisher','text',false], ['inventory_kind','text',true],
   ['name','text',true], ['status','text',true], ['provenance_basis','text',true], ['availability','text',true],
   ['source_id','text',false], ['source_version','text',false], ['route_id','text',false], ['content_sha256','hash',false], ['original_bytes','uint',false],
-  ['content_key','text',false], ['stored_bytes','uint',false], ['captured_at','time',false], ['source_url','text',false], ['source_urls','texts',false],
+  ['content_key','text',false], ['content_encoding','text',false], ['stored_bytes','uint',false], ['captured_at','time',false], ['source_url','text',false], ['source_urls','texts',false],
   ['period_kind','text',false], ['period_label','text',false], ['period_basis','text',false], ['period_start','text',false], ['period_end','text',false],
   ['periods','periods',false], ['conflict_fields','texts',false], ['receipt_key','text',false], ['receipt_sha256','hash',false],
-  ['receipt_entry','uint',false], ['receipt_kind','text',false], ['original_receipt_key','text',false],
+  ['receipt_entry','uint',false], ['receipt_kind','text',false], ['original_receipt_key','text',false], ['original_receipt_encoding','text',false],
   ['original_receipt_sha256','hash',false], ['original_receipt_pointer','text',false],
 ];
+const optionalSchemaFields = new Set([
+  'content_key', 'content_encoding', 'receipt_key', 'original_receipt_key', 'original_receipt_encoding',
+]);
+const fieldNames = new Set(fields.map(([name]) => name));
 const periodFields = ['kind','label','basis','start','end'];
+function deriveObjectKey(hash: string, gzipped: boolean): string {
+  const digest = hash.slice(7);
+  const base = `objects/sha256/${digest.slice(0,2)}/${digest}`;
+  return gzipped ? `${base}.gz` : base;
+}
+function deriveReceiptKey(hash: string, kind: string): string | undefined {
+  const digest = hash.slice(7);
+  if (kind === 'acquisition') return `acquisitions/sha256/${digest.slice(0,2)}/${digest}`;
+  if (kind === 'frozen-index') return 'files.jsonl.gz';
+  if (kind === 'retained-manifest') return `objects/sha256/${digest.slice(0,2)}/${digest}`;
+  return undefined;
+}
+function storageEncoding(value: unknown): 'raw' | 'identity' | 'gzip' | undefined {
+  const encoding = string(value);
+  if (encoding === undefined) return undefined;
+  if (encoding !== 'raw' && encoding !== 'identity' && encoding !== 'gzip') fail('storage encoding is invalid');
+  return encoding;
+}
 const hex = (bytes: Uint8Array) => [...bytes].map(byte => byte.toString(16).padStart(2,'0')).join('');
 function fail(message: string): never { throw Error(`Catalog Parquet ${message}`); }
 function checkField(node: SchemaTree, type: FieldType, required: boolean): void {
@@ -77,10 +99,25 @@ function publicText(value: unknown, key = ''): void {
   else if (value && typeof value === 'object') Object.entries(value).forEach(([name,item]) => publicText(item,name));
 }
 
-function validateRow(row: Record<string, unknown>, context: CatalogShardContext): CatalogFile {
-  if (Object.keys(row).join() !== fields.map(([name]) => name).join()) fail('decoded fields differ');
+function resolveActiveFields(schema: SchemaTree): { activeFields: [string, FieldType, boolean][]; presentNames: Set<string> } {
+  const presentNames = new Set(schema.children.map(node => node.element.name));
+  if (presentNames.size !== schema.children.length) fail('physical fields differ');
+  for (const name of presentNames) if (!fieldNames.has(name)) fail('physical fields differ');
+  for (const [name] of fields) if (!optionalSchemaFields.has(name) && !presentNames.has(name)) fail('physical fields differ');
+  const activeFields = fields.filter(([name]) => presentNames.has(name));
+  if (schema.children.map(node => node.element.name).join() !== activeFields.map(([name]) => name).join()) fail('physical fields differ');
+  return { activeFields, presentNames };
+}
+
+function validateRow(
+  row: Record<string, unknown>,
+  context: CatalogShardContext,
+  activeFields: [string, FieldType, boolean][],
+  presentNames: Set<string>,
+): CatalogFile {
+  if (Object.keys(row).join() !== activeFields.map(([name]) => name).join()) fail('decoded fields differ');
   const clean: Record<string, unknown> = {};
-  for (const [name,type,required] of fields) {
+  for (const [name,type,required] of activeFields) {
     const value = row[name];
     if (type === 'text' || type === 'time') clean[name] = string(value,required);
     else if (type === 'hash') clean[name] = fingerprint(value);
@@ -105,17 +142,57 @@ function validateRow(row: Record<string, unknown>, context: CatalogShardContext)
   const singlePeriod = ['period_kind','period_label','period_basis','period_start','period_end'].some(key => clean[key] !== undefined);
   if (clean.periods && singlePeriod) fail('period alternatives overlap');
   if ((clean.period_kind === undefined) !== (clean.period_label === undefined)) fail('single period is incomplete');
-  const contentKey = receiptKey(row.content_key);
-  if (contentKey && clean.content_sha256 === undefined) fail('content archive key lacks its fingerprint');
-  const key = receiptKey(row.receipt_key), originalKey = receiptKey(row.original_receipt_key);
+  const contentEncoding = presentNames.has('content_encoding') ? storageEncoding(row.content_encoding) : undefined;
+  const originalReceiptEncoding = presentNames.has('original_receipt_encoding') ? storageEncoding(row.original_receipt_encoding) : undefined;
+  let contentKey: string | undefined;
+  if (presentNames.has('content_key')) {
+    contentKey = receiptKey(row.content_key);
+    if (contentKey && clean.content_sha256 === undefined) fail('content archive key lacks its fingerprint');
+    if (contentEncoding !== undefined) {
+      if (contentKey === undefined) fail('content encoding lacks its archive key');
+      if (contentKey.endsWith('.gz') !== (contentEncoding === 'gzip')) fail('content encoding differs from key');
+    }
+  } else {
+    if (contentEncoding !== undefined && clean.content_sha256 === undefined) fail('content encoding lacks its fingerprint');
+    if (clean.content_sha256 !== undefined && (clean.stored_bytes !== undefined || contentEncoding !== undefined)) {
+      const gzipped = contentEncoding !== undefined
+        ? contentEncoding === 'gzip'
+        : clean.stored_bytes !== undefined && clean.original_bytes !== undefined && clean.stored_bytes !== clean.original_bytes;
+      contentKey = deriveObjectKey(clean.content_sha256 as string, gzipped);
+    }
+  }
   const receiptSha = clean.receipt_sha256 as string | undefined, entry = clean.receipt_entry as number | undefined;
   if (entry !== undefined && (!entry || !receiptSha)) fail('receipt entry lacks an exact receipt');
-  if (key !== undefined && receiptSha === undefined) fail('receipt key and fingerprint disagree');
   const kind = clean.receipt_kind as string | undefined;
   if (kind !== undefined && !['frozen-index','acquisition','retained-manifest'].includes(kind)) fail('receipt kind is invalid');
+  let key: string | undefined;
+  if (presentNames.has('receipt_key')) {
+    key = receiptKey(row.receipt_key);
+    if (key !== undefined && receiptSha === undefined) fail('receipt key and fingerprint disagree');
+  } else {
+    if (kind !== undefined && receiptSha === undefined) fail('receipt kind lacks its fingerprint');
+    if (receiptSha !== undefined && kind !== undefined) key = deriveReceiptKey(receiptSha, kind);
+  }
   // The normalized page's shared validator binds receipt keys, kinds and fingerprints below.
   const originalSha = clean.original_receipt_sha256 as string | undefined;
-  if (originalKey !== undefined && originalSha === undefined) fail('original receipt reference is incomplete');
+  const conflicts = clean.conflict_fields as string[] | undefined;
+  let originalKey: string | undefined;
+  if (presentNames.has('original_receipt_key')) {
+    originalKey = receiptKey(row.original_receipt_key);
+    if (originalKey !== undefined && originalSha === undefined) fail('original receipt reference is incomplete');
+    if (originalReceiptEncoding !== undefined) {
+      if (originalKey === undefined) fail('original receipt encoding lacks its archive key');
+      if (originalKey.endsWith('.gz') !== (originalReceiptEncoding === 'gzip')) fail('original receipt encoding differs from key');
+    }
+  } else {
+    if (originalReceiptEncoding !== undefined && originalSha === undefined) fail('original receipt encoding lacks its fingerprint');
+    const originalAvailable = presentNames.has('original_receipt_encoding')
+      ? originalReceiptEncoding !== undefined
+      : !conflicts?.includes('original-receipt-unavailable');
+    if (originalSha !== undefined && originalAvailable && !conflicts?.includes('original-receipt-unavailable')) {
+      originalKey = deriveObjectKey(originalSha, originalReceiptEncoding === 'gzip');
+    }
+  }
   for (const [objectKey,hash] of [[contentKey,clean.content_sha256],[originalKey,originalSha]]) {
     if (objectKey) {
       const digest = (hash as string).slice(7), base = `objects/sha256/${digest.slice(0,2)}/${digest}`;
@@ -162,15 +239,15 @@ export async function decodeCatalogFileShard(buffer: ArrayBuffer, context: Catal
   publicText(metadata.created_by);
   const schema = parquetSchema(metadata);
   if (schema.element.name !== 'schema') fail('root schema name differs');
-  if (schema.children.map(node => node.element.name).join() !== fields.map(([name]) => name).join()) fail('physical fields differ');
-  schema.children.forEach((node,index) => checkField(node,fields[index][1],fields[index][2]));
+  const { activeFields, presentNames } = resolveActiveFields(schema);
+  schema.children.forEach((node,index) => checkField(node,activeFields[index][1],activeFields[index][2]));
   let decodedBytes = 0n;
   for (const group of metadata.row_groups) {
     decodedBytes += group.total_byte_size;
     if (group.total_byte_size < 0n || decodedBytes > 64n * 1024n * 1024n || group.columns.some(column => column.file_path)) fail('row group exceeds public bounds');
   }
-  const rows = await parquetReadObjects({file:buffer,metadata,compressors,parsers:exactParsers,columns:fields.map(([name]) => name),rowStart:0,rowEnd:part.rows});
+  const rows = await parquetReadObjects({file:buffer,metadata,compressors,parsers:exactParsers,columns:activeFields.map(([name]) => name),rowStart:0,rowEnd:part.rows});
   if (rows.length !== part.rows) fail('decoded row count differs');
-  const files = rows.map(row => validateRow(row,context));
+  const files = rows.map(row => validateRow(row,context,activeFields,presentNames));
   return parseCatalogFilePage({format:'spicy-source-files',version:3,generation,collectionId,files},generation,collectionId,part.rows);
 }

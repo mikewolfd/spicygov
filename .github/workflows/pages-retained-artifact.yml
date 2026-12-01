@@ -85,23 +85,18 @@ jobs:
           sparse-checkout: |
             scripts/pages-retained-artifact.py
             .github/pages-retained-binding.json
-      - name: Fetch and verify the exact immutable role content
+      - name: Fetch, verify, and emit standard GNU Pages tar once
         env:
           ROLE: ${{ inputs.operation == 'restore_prior' && 'prior' || 'forward' }}
         run: |
-          test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge 4194304
+          test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge 2097152
           python3 -I -B scripts/pages-retained-artifact.py fetch --binding .github/pages-retained-binding.json --role "$ROLE" --require-deployment-role --output "$RUNNER_TEMP/pages-input"
-      - name: Package verified content with standard GNU Pages tar
-        run: |
-          mkdir "$RUNNER_TEMP/pages-site" "$RUNNER_TEMP/pages-standard"
-          tar --extract --file "$RUNNER_TEMP/pages-input/artifact.tar" --directory "$RUNNER_TEMP/pages-site" --no-same-owner --no-same-permissions --delay-directory-restore
-          tar --format=gnu --dereference --hard-dereference --directory "$RUNNER_TEMP/pages-site" --create --file "$RUNNER_TEMP/pages-standard/artifact.tar" .
-      - name: Upload the verified Pages tar in this run
+      - name: Upload the verified GNU Pages tar in this run
         id: same_run_upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: github-pages-${{ inputs.operation == 'restore_prior' && 'prior' || 'forward' }}
-          path: ${{ runner.temp }}/pages-standard/artifact.tar
+          path: ${{ runner.temp }}/pages-input/artifact.tar
           if-no-files-found: error
           overwrite: false
           retention-days: 14
@@ -123,21 +118,14 @@ jobs:
           done
           echo "Uploaded artifact $ARTIFACT_ID did not become downloadable in time" >&2
           exit 1
-      - name: Download the exact new upload for complete member verification
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          artifact-ids: ${{ steps.same_run_upload.outputs.artifact-id }}
-          path: ${{ runner.temp }}/pages-downloaded
-          merge-multiple: true
-          github-token: ${{ github.token }}
-      - name: Verify the downloaded tar and current writer before deployment
+      - name: Verify uploaded artifact digest, local GNU tar, and current writer before deployment
         env:
           GH_TOKEN: ${{ github.token }}
           ROLE: ${{ inputs.operation == 'restore_prior' && 'prior' || 'forward' }}
           ARTIFACT_ID: ${{ steps.same_run_upload.outputs.artifact-id }}
           ARTIFACT_DIGEST: ${{ steps.same_run_upload.outputs.artifact-digest }}
         run: |
-          python3 -I -B scripts/pages-retained-artifact.py preflight --binding .github/pages-retained-binding.json --role "$ROLE" --artifact-id "$ARTIFACT_ID" --artifact-digest "$ARTIFACT_DIGEST" --artifact-directory "$RUNNER_TEMP/pages-downloaded" --map "$RUNNER_TEMP/pages-input/members.json" --output "$RUNNER_TEMP/pages-admission.json"
+          python3 -I -B scripts/pages-retained-artifact.py preflight --binding .github/pages-retained-binding.json --role "$ROLE" --artifact-id "$ARTIFACT_ID" --artifact-digest "$ARTIFACT_DIGEST" --artifact-tar "$RUNNER_TEMP/pages-input/artifact.tar" --artifact-tar-sha256-file "$RUNNER_TEMP/pages-input/artifact.tar.sha256" --map "$RUNNER_TEMP/pages-input/members.json" --output "$RUNNER_TEMP/pages-admission.json"
       - name: Deploy the verified artifact from this run
         id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e
