@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { officialSubjects, publisherPdf, ruleResults, ruleSearchUrl } from '../lib/federal-rule-topics.ts';
+import { loadFederalRegisterCitation, officialSubjects, publisherPdf, ruleResults, ruleSearchUrl } from '../lib/federal-rule-topics.ts';
+import { federalRegisterSources } from '../lib/source-links.ts';
 
 const waterSupply = { name: 'Water supply', slug: 'water-supply' };
 const pfas = {
@@ -49,4 +50,53 @@ test('the thesaurus and ad hoc publisher names keep their own slugs', () => {
   assert.deepEqual(officialSubjects({ results: { thesaurus: [waterSupply], ad_hoc: [nativeWater] } }),
     [waterSupply, nativeWater]);
   assert.throws(() => officialSubjects({ results: {} }));
+});
+
+const citation = federalRegisterSources('89 FR 16203').locators[0];
+const signal = new AbortController().signal;
+const suggestion = ids => ({suggestions: {citation: {volume:'89', page:'16203', document_numbers:ids}}});
+const exactDocument = {
+  document_number:'2024-02637', title: 'Particulate matter standards', volume:89, start_page:16202, end_page:16406,
+};
+
+test('the publisher citation endpoint must identify a document whose page range contains the input', async () => {
+  const requests = [];
+  const result = await loadFederalRegisterCitation(citation, signal, async url => {
+    requests.push(url);
+    return requests.length === 1 ? suggestion(['2024-02637']) : exactDocument;
+  });
+  assert.equal(requests[0].pathname, '/api/v1/documents/search-details.json');
+  assert.equal(requests[0].searchParams.get('conditions[term]'), '89 FR 16203');
+  assert.equal(requests[1].pathname, '/api/v1/documents/2024-02637.json');
+  assert.deepEqual(result, {status:'found', documentNumber:'2024-02637', title:exactDocument.title, startPage:16202});
+});
+
+test('no match, overlapping documents, digitized editions and failed verification remain distinct', async () => {
+  for (const [reply, status] of [
+    [suggestion([]), 'missing'],
+    [suggestion(['2024-02637', '2024-12345']), 'ambiguous'],
+    [{suggestions: {search_refinement: {count: 12}}}, 'unavailable'],
+    [suggestion(['../2024-02637']), 'unavailable'],
+  ]) {
+    assert.deepEqual(await loadFederalRegisterCitation(citation, signal, async () => reply), {status});
+  }
+  const scanned = federalRegisterSources('1 FR 2').locators[0];
+  let fetched = false;
+  assert.deepEqual(await loadFederalRegisterCitation(scanned, signal, async () => { fetched = true; }), {status:'scanned'});
+  assert.equal(fetched, false);
+  assert.deepEqual(await loadFederalRegisterCitation(citation, signal, async () => {
+    throw new TypeError('Failed to fetch');
+  }), {status:'unavailable'});
+});
+
+test('a returned title or document number cannot override a conflicting publisher page range', async () => {
+  for (const wrong of [
+    {...exactDocument, start_page:16204},
+    {...exactDocument, end_page:16202},
+    {...exactDocument, volume:88},
+    {...exactDocument, document_number:'2024-02638'},
+  ]) {
+    assert.deepEqual(await loadFederalRegisterCitation(citation, signal, async url =>
+      url.pathname.endsWith('/search-details.json') ? suggestion(['2024-02637']) : wrong), {status:'unavailable'});
+  }
 });
