@@ -4,19 +4,16 @@ Pushes to `main` and scheduled runs build and retain a Pages artifact. They do
 not deploy. The default local `npm run build` remains usable offline and
 explicitly serves coverage as unavailable.
 
-A deployable build needs two reviewed inputs: a coverage selection
+A deployable build uses a reviewed coverage selection
 (`content/coverage-release-selection.v1.json`) whose release directory is in the
-checkout, and the source catalog at `public/source-catalog`. The ordinary
-**Deploy SpicyGov** run (`build_only=false`, `source_catalog=false`) stages
-neither. Run 42626631325 (2026-11-09) refused at the missing selection; with a
-selection it would refuse at the missing catalog (`scripts/build-ui.mjs`). The
-live site since 2026-11-05 is a locally built candidate, with a refresh coverage
-release and the bundled catalog, deployed through **Retained T01 Pages
-artifact**. That route needs a new reviewed binding for every release: new prior
-and forward containers and member maps uploaded to `data.spicygov.ai`, a fresh
-`expires_at` and an updated `expected_current` in
-`.github/pages-retained-binding.json` (the committed one expired 2026-11-06);
-see "Catalog proposal and exact retained releases" below.
+checkout, and reads the unpacked source catalog remotely from
+`https://data.spicygov.ai/source-catalog/` (`--remote-catalog https://data.spicygov.ai/source-catalog/`).
+**Deploy SpicyGov** builds with `--remote-catalog https://data.spicygov.ai/source-catalog/`
+rather than staging `public/source-catalog`, shrinking the Pages artifact to the
+static site bundle (~5.7 MiB with unavailable coverage) while keeping the
+**Retained T01 Pages artifact** route available for exact reviewed container
+deployments and rollbacks; see "Catalog proposal and exact retained releases"
+below.
 
 ## UI builds and coverage data
 
@@ -172,10 +169,12 @@ local route only.
 ## Ordinary Pages release
 
 Review the source revision, coverage selection, workflow inputs, tests and built
-artifact before authorizing deployment. A manual ordinary run with
-`build_only=true` retains a build with unavailable coverage. With
-`build_only=false` it requires completed coverage and deploys the same run's
-Pages artifact. `source_catalog=true, build_only=false` refuses immediately.
+artifact before authorizing deployment. **Deploy SpicyGov** builds the site
+against `--remote-catalog https://data.spicygov.ai/source-catalog/` so the
+unpacked source catalog is served from R2 instead of bundled into GitHub Pages.
+A manual ordinary run with `build_only=true` retains a build with unavailable
+coverage. With `build_only=false` it requires completed coverage and deploys
+the same run's Pages artifact.
 The `runner` input selects the runner for build and deployment; it does not
 change release selection or grant deployment authority.
 
@@ -187,8 +186,8 @@ publication documents and coverage bindings independently.
 
 ## Catalog proposal and exact retained releases
 
-For a catalog build proposal choose `source_catalog=true, build_only=true`.
-`content/source-catalog-release.v1.json` pins the immutable generation, selection,
+For local offline staging of a pinned catalog archive, `scripts/fetch-source-catalog.py`
+reads `content/source-catalog-release.v1.json`, which pins the immutable generation, selection,
 archive hashes and finite sizes. The fetcher accepts `--manifest` for a separately
 reviewed pin and `--local-inputs` for existing selection/archive files. It rehashes
 cache inputs, bounds canonical extraction, and reruns maintained semantic staging.
