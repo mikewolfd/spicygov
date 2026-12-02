@@ -130,6 +130,43 @@ function renderCitationChildren(
   );
 }
 
+export interface CitationClickEventLike {
+  defaultPrevented?: boolean;
+  button?: number;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  shiftKey?: boolean;
+  altKey?: boolean;
+  preventDefault: () => void;
+}
+
+/**
+ * Preserve normal browser modifier/middle-clicks (`metaKey`, `ctrlKey`,
+ * `shiftKey`, `altKey`, `button !== 0`) on inline citation anchors while
+ * letting SPA routing handle plain primary clicks.
+ */
+export function handleInlineCitationClick(
+  event: CitationClickEventLike,
+  citation: InlineCitationSpan,
+  onCiteClick: (citation: InlineCitationSpan) => boolean | void,
+): boolean {
+  if (
+    event.defaultPrevented ||
+    (event.button !== undefined && event.button !== 0) ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey
+  ) {
+    return false;
+  }
+  if (onCiteClick(citation) !== false) {
+    event.preventDefault();
+    return true;
+  }
+  return false;
+}
+
 function renderCitationNode(
   seg: SplicedSegment,
   firstMarkOffset: number | null,
@@ -138,6 +175,7 @@ function renderCitationNode(
 ): ReactNode {
   const citation = seg.citation!;
   const safeHref = safeCitationHref(citation.href);
+  const hasInternalRoute = Boolean(citation.targetTable && citation.filters);
   const roleInfo = normalizeSemanticRole(citation);
   const preview = citation.preview;
   const heading = preview?.heading ?? undefined;
@@ -156,17 +194,20 @@ function renderCitationNode(
 
   if (safeHref) {
     const external = isExternalHttpUrl(safeHref);
+    // Intercept plain primary clicks only for internal Explorer-routed links (or
+    // explicit same-origin handlers); keep external HTTP(S) anchors native.
+    const shouldIntercept = Boolean(onCiteClick && (hasInternalRoute || !external));
     return (
       <a
         className="inline-citation"
         href={safeHref}
         aria-label={citation.label}
-        target={external && !onCiteClick ? '_blank' : undefined}
-        rel={external && !onCiteClick ? 'noreferrer' : undefined}
+        target={external && !shouldIntercept ? '_blank' : undefined}
+        rel={external && !shouldIntercept ? 'noreferrer' : undefined}
         onClick={
-          onCiteClick
+          shouldIntercept && onCiteClick
             ? (event) => {
-                if (onCiteClick(citation) !== false) event.preventDefault();
+                handleInlineCitationClick(event, citation, onCiteClick);
               }
             : undefined
         }
@@ -177,7 +218,9 @@ function renderCitationNode(
     );
   }
 
-  if (onCiteClick) {
+  // Only render a button when this specific citation owns an actionable route;
+  // ambiguous or descriptive citations stay non-navigating focusable triggers.
+  if (onCiteClick && hasInternalRoute) {
     return (
       <button
         type="button"

@@ -27,7 +27,7 @@ async function loadCjs(path) {
 
 const inline = await loadCjs('lib/inline-citations.ts');
 const explorerLocation = await loadCjs('lib/explorer-location.ts');
-const { RecordText, recordText, scheduleMarkScroll, createCitationPreviewController, previewFromElementAttributes } = await loadCjs('components/record-text.tsx');
+const { RecordText, recordText, handleInlineCitationClick, scheduleMarkScroll, createCitationPreviewController, previewFromElementAttributes } = await loadCjs('components/record-text.tsx');
 const { SourceConnections, rankIncomingConnections } = await loadCjs('components/source-connections.tsx');
 const { readNavigationSource, sourceOccurrences } = await loadCjs('lib/navigation.ts');
 
@@ -243,13 +243,17 @@ test('F3: RecordText stays XSS-free and rejects backslash/dot-segment network-pa
   }
 });
 
-test('F1 & F2: retained SpicyEngine (array + prepared JSON string) and SpicyRegs native_legal_references enforce digest binding, decode safety, ambiguity, and completeKey parity', () => {
-  // 1. Retained SpicyEngine occurrence shape (decoded array AND prepared JSON string) with real SHA-256 verification.
+test('F1, F3, F4 & F7: producer shapes enforce verified digest/slice bounds, Engine origin resolution, single-destination click parity, and single-hash-per-field indexing', () => {
+  // 1. Retained SpicyEngine occurrence shape (decoded array AND prepared JSON string) with real SHA-256 verification
+  //    and real producer `/passage?...` & `/page?...#match` URLs.
   const passage = 'See § 152(c) 😀 and 26 U.S.C. 32(a).';
   const passageSha = inline.sha256Hex(passage);
   const wrongSha = 'b'.repeat(64);
   // Verify pure synchronous sha256Hex against FIPS 180-4 test vector for 'abc'.
   assert.equal(inline.sha256Hex('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+
+  const enginePassageUrl = `/passage?id=crec%3A1&field=record_entry_text&start=4&end=12&configVersion=rev1&edition=2026&sha256=${passageSha}`;
+  const enginePageUrl = `/page?id=crec%3A1&field=record_entry_text&page=3&configVersion=rev1&edition=2026&sha256=${passageSha}&at=19&match=26+U.S.C.+32%28a%29#match`;
 
   const engineOccurrences = [
     {
@@ -259,7 +263,7 @@ test('F1 & F2: retained SpicyEngine (array + prepared JSON string) and SpicyRegs
       matched_text: '§ 152(c)',
       span_start: 4,
       span_end: 12,
-      url: '/usc/26/152/c',
+      url: enginePassageUrl,
       citation_rank: 0,
       citation_tier: 'defining',
       citation_role: 'defining',
@@ -273,7 +277,7 @@ test('F1 & F2: retained SpicyEngine (array + prepared JSON string) and SpicyRegs
       matched_text: '26 U.S.C. 32(a)',
       span_start: 19,
       span_end: 34,
-      url: '/usc/wrong',
+      url: '/passage?id=crec%3A1&field=summary&start=19&end=34',
     },
     {
       // Mismatched text_sha256 -> MUST fail closed!
@@ -283,7 +287,7 @@ test('F1 & F2: retained SpicyEngine (array + prepared JSON string) and SpicyRegs
       matched_text: '26 U.S.C. 32(a)',
       span_start: 19,
       span_end: 34,
-      url: '/usc/stale',
+      url: enginePageUrl,
     },
     {
       // Malformed text_sha256 -> MUST fail closed!
@@ -293,7 +297,7 @@ test('F1 & F2: retained SpicyEngine (array + prepared JSON string) and SpicyRegs
       matched_text: '26 U.S.C. 32(a)',
       span_start: 19,
       span_end: 34,
-      url: '/usc/malformed',
+      url: enginePageUrl,
     },
     {
       // Missing text_sha256 -> MUST fail closed!
@@ -302,24 +306,25 @@ test('F1 & F2: retained SpicyEngine (array + prepared JSON string) and SpicyRegs
       matched_text: '26 U.S.C. 32(a)',
       span_start: 19,
       span_end: 34,
-      url: '/usc/missing',
+      url: enginePageUrl,
     },
     {
-      // Valid code-point span AFTER supplementary character '😀'!
+      // Valid code-point span AFTER supplementary character '😀' with Engine `/page` URL!
       cited_reference: 'us:usc:26:32(a)',
       source_field: 'record_entry_text',
       text_sha256: passageSha,
       matched_text: '26 U.S.C. 32(a)',
       span_start: 19,
       span_end: 34,
-      url: '/usc/26/32/a',
+      url: enginePageUrl,
       citation_role: 'guard',
       atom_kinds: ['parameter'],
     },
   ];
   const srcTable = table('record_passages', 'Congressional Record passages');
 
-  // 1a. Decoded array path without a row-level sha256 column still verifies item.text_sha256 against sha256Hex(passage)!
+  // 1a. F3: Without a configured Engine origin, Engine-relative `/passage` and `/page` links stay descriptive
+  //     (never emitted as broken same-origin routes on SpicyGov's static Pages site!).
   const arrayHtml = renderToStaticMarkup(
     createElement(SourceConnections, {
       table: srcTable,
@@ -334,11 +339,35 @@ test('F1 & F2: retained SpicyEngine (array + prepared JSON string) and SpicyRegs
       onOpen: () => {},
     }),
   );
-  assert.match(arrayHtml, /data-cite="us:usc:26:152\(c\)"[^>]*data-cite-tier="defining"/);
-  assert.match(arrayHtml, /data-cite="us:usc:26:32\(a\)"[^>]*data-cite-tier="value"/);
+  assert.match(arrayHtml, /<span class="inline-citation" tabindex="0" data-cite="us:usc:26:152\(c\)"[^>]*data-cite-tier="defining"/);
+  assert.match(arrayHtml, /<span class="inline-citation" tabindex="0" data-cite="us:usc:26:32\(a\)"[^>]*data-cite-tier="value"/);
+  assert.doesNotMatch(arrayHtml, /href="\/(?:passage|page)/, 'Engine-relative routes must not emit on SpicyGov static origin');
   assert.doesNotMatch(arrayHtml, /wrong-field|stale-digest|malformed-digest|missing-digest/);
 
-  // 1b. Prepared JSON-string `citation_occurrences` (DuckDB/Parquet format) parses strictly via parseExact.
+  // 1b. F3: With a configured Engine origin, `/passage` and `/page` resolve cleanly onto that origin
+  //     and reject traversal/credentialed origin abuse.
+  const engineResolved = inline.indexRecordInlineCitations(
+    {
+      record_entry_text: passage,
+      citation_occurrences: JSON.stringify(engineOccurrences),
+    },
+    [{ name: 'record_entry_text' }],
+    [],
+    recordText,
+    { engineOrigin: 'https://search.spicygov.example/' },
+  ).get('record_entry_text') ?? [];
+  assert.deepEqual(
+    engineResolved.map((s) => [s.cite, s.href]),
+    [
+      ['us:usc:26:152(c)', `https://search.spicygov.example${enginePassageUrl}`],
+      ['us:usc:26:32(a)', `https://search.spicygov.example${enginePageUrl}`],
+    ],
+  );
+  assert.equal(inline.resolveOccurrenceHref('/passage/..//evil.com', { engineOrigin: 'https://search.spicygov.example' }), undefined);
+  assert.equal(inline.resolveOccurrenceHref(enginePassageUrl, { engineOrigin: 'https://user:pass@search.spicygov.example' }), undefined);
+  assert.equal(inline.resolveOccurrenceHref(enginePageUrl), undefined);
+
+  // 1c. Prepared JSON-string `citation_occurrences` (DuckDB/Parquet format) parses strictly via parseExact.
   const jsonIndexed = inline.indexRecordInlineCitations(
     {
       record_entry_text: passage,
@@ -389,7 +418,7 @@ test('F1 & F2: retained SpicyEngine (array + prepared JSON string) and SpicyRegs
   );
   assert.doesNotMatch(decodedTitleHtml, /inline-citation|record-text-mark/);
 
-  // 2. Retained SpicyRegs `native_legal_references` rows (text note + native_reference span_text + ambiguity + completeKey parity).
+  // 2. Retained SpicyRegs `native_legal_references` rows (text note + ambiguity + single-destination F4 click parity).
   const nlrSpec = {
     id: 'native_legal_targets',
     source: 'native_legal_references',
@@ -446,13 +475,15 @@ test('F1 & F2: retained SpicyEngine (array + prepared JSON string) and SpicyRegs
         rendition_span_start: 21n,
         rendition_span_end: 37n,
         text_sha256: noteSha,
+        // F4: Even if a supplied `url` is also present, the qualified Explorer route MUST own BOTH href and click!
+        url: 'https://conflicting.example/must-not-diverge',
         target_table_selected: 'usc_release_point_sections',
         target_status: 'found',
         candidate_keys: [{ usc_title: '26', usc_section_key: '152' }],
         reason: 'Matched exact OLRC release point section.',
       },
       {
-        // F2: Ambiguous target MUST NOT pick candidate 0!
+        // F2 & F4: Ambiguous target MUST NOT pick candidate 0 and MUST stay a descriptive <span> (never a dead button!).
         candidate_ordinal: 1n,
         cite_kind: 'usc',
         normalized_key: '26 USC 32',
@@ -480,34 +511,66 @@ test('F1 & F2: retained SpicyEngine (array + prepared JSON string) and SpicyRegs
   ).get('text') ?? [];
   assert.equal(textSpans.length, 2);
 
-  // Exact single complete-key target carries completeKey: true and matches makeHref(detail: true).
+  // F4: Single destination owns BOTH href and click behavior (conflicting `url` never overrides Explorer href).
   const singleSpan = textSpans[0];
   assert.equal(singleSpan.start_offset, 11);
   assert.equal(singleSpan.end_offset, 27);
   assert.equal(singleSpan.cite, '26 USC 152(c)');
   assert.equal(singleSpan.completeKey, true);
-  assert.equal(
-    singleSpan.href,
-    explorerLocation.makeHref({
-      id: singleSpan.targetTable,
-      filters: singleSpan.filters,
-      cursor: 0,
-      view: 'records',
-      detail: singleSpan.completeKey,
-    }),
-    'inline anchor href must match normal click destination with detail=1',
-  );
-  // Verify normal click path in app/page.tsx and components/source-connections.tsx forwards completeKey as 4th detail arg.
-  for (const file of ['app/page.tsx', 'components/source-connections.tsx']) {
-    const src = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
-    assert.match(
-      src,
-      /(?:browse|onOpen)\(citation\.targetTable,\s*citation\.filters,\s*undefined,\s*citation\.completeKey === true\)/,
-      `${file} inline citation click must forward completeKey as detail flag`,
-    );
-  }
+  assert.doesNotMatch(singleSpan.href ?? '', /conflicting\.example/);
+  const expectedHref = explorerLocation.makeHref({
+    id: singleSpan.targetTable,
+    filters: singleSpan.filters,
+    cursor: 0,
+    view: 'records',
+    detail: singleSpan.completeKey,
+  });
+  assert.equal(singleSpan.href, expectedHref, 'inline anchor href must match normal click destination with detail=1');
 
-  // Ambiguous target has NO href/targetTable and renders non-navigating span with candidate guidance.
+  // F4: Exercise actual click handler parity + modifier-click preservation!
+  const browseCalls = [];
+  const citeClickHandler = (citation) => {
+    if (citation.targetTable && citation.filters) {
+      browseCalls.push({
+        id: citation.targetTable,
+        filters: citation.filters,
+        detail: citation.completeKey === true,
+      });
+      return true;
+    }
+    return false;
+  };
+  let prevented = false;
+  assert.equal(
+    handleInlineCitationClick({ button: 0, preventDefault: () => { prevented = true; } }, singleSpan, citeClickHandler),
+    true,
+  );
+  assert.equal(prevented, true);
+  assert.equal(browseCalls.length, 1);
+  assert.equal(
+    explorerLocation.makeHref({ id: browseCalls[0].id, filters: browseCalls[0].filters, cursor: 0, view: 'records', detail: browseCalls[0].detail }),
+    singleSpan.href,
+    'plain left-click destination must equal anchor href',
+  );
+  for (const modEvent of [
+    { button: 0, metaKey: true },
+    { button: 0, ctrlKey: true },
+    { button: 0, shiftKey: true },
+    { button: 0, altKey: true },
+    { button: 1 },
+  ]) {
+    let modPrevented = false;
+    assert.equal(
+      handleInlineCitationClick({ ...modEvent, preventDefault: () => { modPrevented = true; } }, singleSpan, citeClickHandler),
+      false,
+      `modifier/non-primary click ${JSON.stringify(modEvent)} must preserve native anchor navigation`,
+    );
+    assert.equal(modPrevented, false);
+  }
+  assert.equal(browseCalls.length, 1, 'modifier clicks must not invoke SPA browse handler');
+
+  // F4: When RecordText receives onCiteClick for a field with BOTH a routed citation and an ambiguous sibling,
+  //     the routed citation renders <a> and the ambiguous sibling renders descriptive <span tabindex="0"> (NEVER <button>!).
   const ambiguousSpan = textSpans[1];
   assert.equal(ambiguousSpan.cite, '26 USC 32');
   assert.equal(ambiguousSpan.href, undefined);
@@ -515,15 +578,23 @@ test('F1 & F2: retained SpicyEngine (array + prepared JSON string) and SpicyRegs
   assert.match(ambiguousSpan.preview?.snippet ?? '', /Ambiguous target \(2 candidates\)/);
 
   const nlrHtml = renderToStaticMarkup(
-    createElement(RecordText, { column: 'text', value: nlrNoteRow.text, citations: textSpans }),
+    createElement(RecordText, {
+      column: 'text',
+      value: nlrNoteRow.text,
+      citations: textSpans,
+      onCiteClick: citeClickHandler,
+    }),
   );
   assert.match(nlrHtml, /<a class="inline-citation" href="\/\?table=usc_release_point_sections&amp;detail=1/);
   assert.match(nlrHtml, /<span class="inline-citation" tabindex="0" data-cite="26 USC 32"/);
+  assert.doesNotMatch(nlrHtml, /<button\b/, 'ambiguous sibling must never render as a dead button');
 
   // Native legal candidate spans MUST NOT attach to unrelated fields like `source_path`.
   assert.deepEqual(inline.extractFieldInlineCitations(nlrNoteRow, 'source_path', parsedOutgoing), []);
 
-  // 2b. `observation_kind: 'native_reference'` where `text` is NULL and row offsets index `text_rendition` -> rebased onto `span_text`!
+  // 2b. F1 (BLOCKER): `observation_kind: 'native_reference'` where `text` is NULL and Explorer only has `span_text`
+  //     + full-document `text_rendition_sha256` MUST NOT auto-link `span_text` on metadata+length alone
+  //     (including same-length substitution!), leaving verified candidates directly navigable in SourceConnections!
   const nativeRefRow = {
     observation_kind: 'native_reference',
     source_family: 'uscode',
@@ -550,21 +621,43 @@ test('F1 & F2: retained SpicyEngine (array + prepared JSON string) and SpicyRegs
       },
     ],
   };
-  const nativeRefOutgoing = [{ spec: nlrSpec, ...readNavigationSource(nlrSpec, nativeRefRow) }];
-  const spanTextCitations = inline.indexRecordInlineCitations(
-    nativeRefRow,
-    [{ name: 'text' }, { name: 'span_text' }],
-    nativeRefOutgoing,
-    recordText,
-  ).get('span_text') ?? [];
-  assert.equal(spanTextCitations.length, 1);
-  assert.equal(spanTextCitations[0].start_offset, 0);
-  assert.equal(spanTextCitations[0].end_offset, 16);
-  assert.equal(spanTextCitations[0].citation_text, '26 U.S.C. 152(c)');
-  assert.equal(spanTextCitations[0].completeKey, true);
-  assert.match(spanTextCitations[0].href ?? '', /table=usc_release_point_sections&detail=1/);
+  const substitutedNativeRefRow = {
+    ...nativeRefRow,
+    // Exact same 16-code-point length as '26 U.S.C. 152(c)'!
+    span_text: '99 U.S.C. 999(z)',
+  };
+  for (const rowVariant of [nativeRefRow, substitutedNativeRefRow]) {
+    const out = [{ spec: nlrSpec, ...readNavigationSource(nlrSpec, rowVariant) }];
+    const indexed = inline.indexRecordInlineCitations(
+      rowVariant,
+      [{ name: 'text' }, { name: 'span_text' }],
+      out,
+      recordText,
+    );
+    assert.equal(
+      indexed.has('span_text'),
+      false,
+      'unverified span_text without full rendition bytes must not attach inline citation spans',
+    );
+  }
+  // SourceConnections STILL exposes the verified target candidate list for native_reference rows.
+  const nlrTable = table('native_legal_references', 'Native legal references');
+  const uscTable = table('usc_release_point_sections', 'U.S. Code sections');
+  const nativeRefConnectionsHtml = renderToStaticMarkup(
+    createElement(SourceConnections, {
+      table: nlrTable,
+      catalog: [nlrTable, uscTable],
+      row: nativeRefRow,
+      joins: [],
+      navigation: [nlrSpec],
+      onOpen: () => {},
+    }),
+  );
+  assert.match(nativeRefConnectionsHtml, /U\.S\. Code sections/);
+  assert.match(nativeRefConnectionsHtml, /usc_title: 26 · usc_section_key: 152/);
 
-  // Rendition-scoped extraction binds strictly to matching rendition & SHA-256 digest of fullRendition.
+  // Rendition-scoped helpers require verified full `targetText` bytes matching `text_rendition_sha256`
+  // AND reject same-length `span_text` substitutions!
   const renditionSpans = inline.extractInlineCitationsFromOccurrences(nlrNoteRow.target_candidates, {
     targetRendition: 'uslm-block-boundaries/1',
     expectedTextSha256: renditionSha,
@@ -577,25 +670,33 @@ test('F1 & F2: retained SpicyEngine (array + prepared JSON string) and SpicyRegs
   assert.deepEqual(
     inline.extractInlineCitationsFromOccurrences(nlrNoteRow.target_candidates, {
       targetRendition: 'uslm-block-boundaries/1',
+      expectedTextSha256: renditionSha,
+      row: nlrNoteRow,
+    }),
+    [],
+    'rendition extraction without full targetText bytes must fail closed',
+  );
+  assert.deepEqual(
+    inline.extractInlineCitationsFromOccurrences(nlrNoteRow.target_candidates, {
+      targetRendition: 'uslm-block-boundaries/1',
       targetText: 'Tampered rendition text',
       row: nlrNoteRow,
     }),
     [],
   );
+  const verifiedRowSpan = inline.extractRowRenditionCitation(nativeRefRow, {
+    targetRendition: 'uslm-block-boundaries/1',
+    targetText: fullRendition,
+  });
+  assert.equal(verifiedRowSpan?.start_offset, 21);
+  assert.equal(verifiedRowSpan?.href, undefined, 'raw XML href stays in cite only');
   assert.equal(
-    inline.extractRowRenditionCitation(nativeRefRow, {
+    inline.extractRowRenditionCitation(substitutedNativeRefRow, {
       targetRendition: 'uslm-block-boundaries/1',
       targetText: fullRendition,
-    })?.start_offset,
-    21,
-  );
-  // Raw XML href `/us/usc/t26/s152` stays in `cite` and is NOT turned into a broken Explorer route href.
-  assert.equal(
-    inline.extractRowRenditionCitation(nativeRefRow, {
-      targetRendition: 'uslm-block-boundaries/1',
-      targetText: fullRendition,
-    })?.href,
-    undefined,
+    }),
+    null,
+    'same-length substituted span_text must be rejected even with valid fullRendition',
   );
   assert.equal(
     inline.extractRowRenditionCitation(nativeRefRow, {
@@ -604,6 +705,40 @@ test('F1 & F2: retained SpicyEngine (array + prepared JSON string) and SpicyRegs
     }),
     null,
   );
+
+  // 3. F7: indexRecordInlineCitations lazily hashes a displayed field at most ONCE even when
+  //    BOTH outgoing navigation occurrences AND direct citation_occurrences target the same field.
+  const multiGroupRow = {
+    ...nlrNoteRow,
+    citation_occurrences: [
+      {
+        cited_reference: 'us:usc:26:32',
+        source_field: 'text',
+        text_sha256: inline.sha256Hex(noteText),
+        matched_text: '26 U.S.C. 32',
+        span_start: 32,
+        span_end: 44,
+      },
+    ],
+  };
+  const origEncode = TextEncoder.prototype.encode;
+  let noteEncodeCount = 0;
+  try {
+    TextEncoder.prototype.encode = function (str) {
+      if (str === noteText) noteEncodeCount++;
+      return origEncode.call(this, str);
+    };
+    const multiIndexed = inline.indexRecordInlineCitations(
+      multiGroupRow,
+      [{ name: 'text' }],
+      parsedOutgoing,
+      recordText,
+    );
+    assert.ok((multiIndexed.get('text') ?? []).length >= 3);
+  } finally {
+    TextEncoder.prototype.encode = origEncode;
+  }
+  assert.equal(noteEncodeCount, 1, 'displayed body must be UTF-8 hashed at most once per indexed field');
 });
 
 test('F8: partial marks stay inside a single citation anchor, collapse expands on mark, and selectMarkedField chooses one field', () => {

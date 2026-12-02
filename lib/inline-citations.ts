@@ -1120,17 +1120,75 @@ function resolveCandidateRoute(
   return { status: 'none', candidateCount: 0 };
 }
 
+const ENGINE_RELATIVE_ROUTE = /^\/(?:passage|page)(?:$|[/?#])/;
+
+function normalizeEngineOrigin(rawOrigin: string | undefined): string | undefined {
+  if (!rawOrigin || typeof rawOrigin !== 'string') return undefined;
+  const trimmed = rawOrigin.trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.origin === 'null') {
+      return undefined;
+    }
+    if (parsed.username || parsed.password) return undefined;
+    return parsed.origin;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Resolve a producer occurrence URL safely:
+ * - SpicyEngine-relative routes (`/passage`, `/page`, or relative paths on
+ *   Engine occurrences) resolve against an explicitly configured `engineOrigin`
+ *   and stay descriptive (`undefined`) when no Engine origin is configured so
+ *   SpicyGov's static site never emits broken Engine-relative routes.
+ * - Other URLs pass through `safeCitationHref`.
+ */
+export function resolveOccurrenceHref(
+  rawUrl: string | null | undefined,
+  options: { engineOrigin?: string; isEngineShape?: boolean } = {},
+): string | undefined {
+  if (!rawUrl || typeof rawUrl !== 'string') return undefined;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return undefined;
+  const isEngineRelative =
+    ENGINE_RELATIVE_ROUTE.test(trimmed) ||
+    (options.isEngineShape === true && trimmed.startsWith('/') && !trimmed.startsWith('/?'));
+  if (isEngineRelative) {
+    const safeRelative = safeCitationHref(trimmed);
+    if (!safeRelative || !safeRelative.startsWith('/')) return undefined;
+    const origin = normalizeEngineOrigin(options.engineOrigin);
+    if (!origin) return undefined;
+    try {
+      const resolved = new URL(safeRelative, origin);
+      if (resolved.origin !== origin) return undefined;
+      return resolved.toString();
+    } catch {
+      return undefined;
+    }
+  }
+  return safeCitationHref(trimmed);
+}
+
 export interface OccurrenceExtractionOptions {
   /** Bind spans to this exact displayed column/field name. */
   targetField?: string;
-  /** Exact displayed body string for `targetField` (enables fail-closed UTF-8 SHA-256 verification). */
+  /** Exact displayed body string for `targetField` or `targetRendition` (enables fail-closed UTF-8 SHA-256 verification). */
   targetText?: string;
+  /** Precomputed lowercase 64-hex SHA-256 digest of `targetText` (avoids re-hashing the same field across groups). */
+  bodySha256?: string;
+  /** Lazy provider for the lowercase 64-hex SHA-256 digest of `targetText`. */
+  getBodySha256?: () => string | undefined;
   /** Bind rendition-scoped spans to this exact named rendition (`uslm-block-boundaries/1`, etc.). */
   targetRendition?: string;
   /** Verify producer `text_sha256` / `text_rendition_sha256` matches this digest when present. */
   expectedTextSha256?: string;
   /** Require every admitted occurrence to carry a valid `text_sha256` matching the target text. */
   requireTextSha256?: boolean;
+  /** Optional configured SpicyEngine origin (`https://...`) for resolving Engine-relative `/passage` and `/page` URLs. */
+  engineOrigin?: string;
   /** Optional parent row used to verify rendition bindings and construct candidate routes. */
   row?: Row;
   /** Optional owning Navigation spec for turning `target_candidates` into Explorer routes. */
@@ -1148,7 +1206,9 @@ export interface OccurrenceExtractionOptions {
  *   supplied, against synchronous `sha256Hex(targetText)`).
  * - Never silently picks candidate 0 for ambiguous legal targets (defers them
  *   to `SourceConnections`'s full candidate list).
- * - Preserves `completeKey` so inline clicks match anchor URLs (`detail=1`).
+ * - Chooses ONE destination per citation so `href` and click behavior match,
+ *   and leaves Engine-relative `/passage`/`/page` URLs descriptive when no
+ *   `engineOrigin` is configured.
  */
 export function extractInlineCitationsFromOccurrences(
   occurrences: readonly unknown[],
@@ -1167,9 +1227,18 @@ export function extractInlineCitationsFromOccurrences(
     return [];
   }
 
-  let computedBodySha: string | undefined;
+  let computedBodySha: string | undefined = options.bodySha256
+    ? normalizeSha256(options.bodySha256)
+    : undefined;
+  let bodyShaComputed = computedBodySha !== undefined;
   const getBodySha = (): string | undefined => {
-    if (computedBodySha !== undefined) return computedBodySha;
+    if (bodyShaComputed) return computedBodySha;
+    bodyShaComputed = true;
+    if (options.getBodySha256) {
+      const provided = options.getBodySha256();
+      computedBodySha = provided ? normalizeSha256(provided) : undefined;
+      return computedBodySha;
+    }
     const text =
       options.targetText ??
       (options.targetField && options.row && typeof options.row[options.targetField] === 'string'
@@ -1230,12 +1299,11 @@ export function extractInlineCitationsFromOccurrences(
         rec.text_rendition_sha256 !== undefined && rec.text_rendition_sha256 !== null
           ? normalizeSha256(rec.text_rendition_sha256)
           : rowRenditionSha;
-      // Fail closed on missing or malformed rendition digest.
+      // Fail closed unless full rendition text bytes are verified against `text_rendition_sha256`.
       if (!itemRenditionSha) continue;
       if (expectedSha && itemRenditionSha !== expectedSha) continue;
       const actualBodySha = getBodySha();
-      if (actualBodySha && itemRenditionSha !== actualBodySha) continue;
-      if (!expectedSha && !actualBodySha) continue;
+      if (!actualBodySha || itemRenditionSha !== actualBodySha) continue;
       start = toSafeOffset(rec.rendition_span_start ?? rec.text_span_start);
       end = toSafeOffset(rec.rendition_span_end ?? rec.text_span_end);
     } else {
@@ -1259,7 +1327,7 @@ export function extractInlineCitationsFromOccurrences(
     }
 
     // 3. Fail closed on missing, malformed, or mismatched `text_sha256` (for non-rendition targets;
-    //    rendition targets already strictly verified `text_rendition_sha256` above).
+    //    rendition targets already strictly verified `text_rendition_sha256` against full rendition bytes above).
     let itemSha: string | undefined;
     if (!isRenditionTarget) {
       const hasItemSha = rec.text_sha256 !== undefined && rec.text_sha256 !== null && rec.text_sha256 !== '';
@@ -1295,19 +1363,38 @@ export function extractInlineCitationsFromOccurrences(
     if (typeof rawCite !== 'string' || !rawCite.trim()) continue;
     const cite = rawCite.trim();
 
-    // 5. Resolve route/href safely; preserve ambiguity without selecting candidate 0.
+    // 5. Choose ONE navigation destination per citation so anchor href and click
+    //    behavior can never diverge; preserve ambiguity without selecting candidate 0.
     const route = resolveCandidateRoute(rec, options.row, options.navigationSpec);
-    const rawHref =
-      route.status === 'ambiguous'
-        ? undefined
-        : typeof rec.url === 'string'
+    let safeHref: string | undefined;
+    let internalRoute:
+      | { targetTable: string; filters: Filter[]; completeKey: boolean }
+      | undefined;
+
+    if (route.status === 'ambiguous') {
+      safeHref = undefined;
+    } else if (route.status === 'single' && route.targetTable && route.filters && route.href) {
+      const checked = safeCitationHref(route.href);
+      if (checked) {
+        safeHref = checked;
+        internalRoute = {
+          targetTable: route.targetTable,
+          filters: route.filters,
+          completeKey: route.completeKey === true,
+        };
+      }
+    } else {
+      const rawExternal =
+        typeof rec.url === 'string'
           ? rec.url
           : typeof rec.href === 'string'
             ? rec.href
-            : route.status === 'single'
-              ? route.href
-              : options.hrefFor?.(cite, rec);
-    const safeHref = safeCitationHref(rawHref);
+            : options.hrefFor?.(cite, rec);
+      safeHref = resolveOccurrenceHref(rawExternal, {
+        engineOrigin: options.engineOrigin,
+        isEngineShape,
+      });
+    }
 
     // 6. Extract matched quote & preview metadata.
     const citationText =
@@ -1371,13 +1458,7 @@ export function extractInlineCitationsFromOccurrences(
         : {}),
       ...(atomKinds?.length ? { atom_kinds: atomKinds } : {}),
       ...(rec.is_module_source === true ? { is_module_source: true } : {}),
-      ...(route.status === 'single' && route.targetTable && route.filters
-        ? {
-            targetTable: route.targetTable,
-            filters: route.filters,
-            completeKey: route.completeKey === true,
-          }
-        : {}),
+      ...(internalRoute ? internalRoute : {}),
       ...(heading || snippet || effective || roleInfo.explicit
         ? {
             preview: {
@@ -1397,16 +1478,17 @@ export function extractInlineCitationsFromOccurrences(
 
 /**
  * Extract a row-level rendition span from a SpicyRegs `native_legal_references`
- * observation (`text_span_start`/`text_span_end`/`span_text`) bound to a target
- * named rendition and SHA-256 digest (failing closed on missing, malformed, or
- * mismatched digests).
+ * observation (`text_span_start`/`text_span_end`/`span_text`) bound to the full
+ * verified `targetText` of a named rendition (verifying `sha256Hex(targetText)`
+ * against `text_rendition_sha256` and exact `span_text` slice equality).
  */
 export function extractRowRenditionCitation(
   row: Row,
-  options: { targetRendition: string; expectedTextSha256?: string; targetText?: string },
+  options: { targetRendition: string; targetText: string; expectedTextSha256?: string },
 ): InlineCitationSpan | null {
   if (row.text_rendition !== options.targetRendition) return null;
   if (row.text_offset_unit && row.text_offset_unit !== 'unicode_code_points') return null;
+  if (typeof options.targetText !== 'string') return null;
 
   const rowSha = normalizeSha256(row.text_rendition_sha256);
   if (!rowSha) return null;
@@ -1416,15 +1498,17 @@ export function extractRowRenditionCitation(
   const expectedSha = hasExpectedSha ? normalizeSha256(options.expectedTextSha256) : undefined;
   if (hasExpectedSha && !expectedSha) return null;
 
-  if (!expectedSha && options.targetText === undefined) return null;
   if (expectedSha && rowSha !== expectedSha) return null;
-  if (options.targetText !== undefined && sha256Hex(options.targetText) !== rowSha) {
-    return null;
-  }
+  if (sha256Hex(options.targetText) !== rowSha) return null;
 
   const start = toSafeOffset(row.text_span_start);
   const end = toSafeOffset(row.text_span_end);
   if (start === undefined || end === undefined || end <= start) return null;
+
+  const utf16Range = toUtf16Range(start, end, 'unicode_code_points', options.targetText);
+  if (!utf16Range) return null;
+  const actualSlice = options.targetText.slice(utf16Range.start, utf16Range.end);
+  if (typeof row.span_text === 'string' && row.span_text !== actualSlice) return null;
 
   const rawHref = typeof row.href === 'string' ? row.href.trim() : '';
   const cite =
@@ -1442,7 +1526,7 @@ export function extractRowRenditionCitation(
     offset_unit: 'unicode_code_points',
     cite,
     ...(navigableHref ? { href: navigableHref } : {}),
-    ...(typeof row.span_text === 'string' && row.span_text.length > 0 ? { citation_text: row.span_text } : {}),
+    citation_text: actualSlice,
     text_sha256: rowSha,
     text_rendition: options.targetRendition,
   };
@@ -1470,74 +1554,14 @@ function rowDigestForField(row: Row, field: string): string | undefined {
 }
 
 /**
- * Rebase a `native_legal_references` `native_reference` observation's rendition
- * coordinates (`[text_span_start, text_span_end]`) onto its `span_text` slice
- * when `row.text` is null and `span_text` matches the exact declared slice length.
- */
-function extractSpanTextRenditionCitations(
-  row: Row,
-  parsedOutgoing: readonly ParsedOutgoingOccurrences[],
-): InlineCitationSpan[] {
-  if (row.text !== undefined && row.text !== null && row.text !== '') return [];
-  if (typeof row.span_text !== 'string' || !row.span_text) return [];
-  if (typeof row.text_rendition !== 'string' || !row.text_rendition) return [];
-  if (row.text_offset_unit && row.text_offset_unit !== 'unicode_code_points') return [];
-  const rowSha = normalizeSha256(row.text_rendition_sha256);
-  if (!rowSha) return [];
-  const rowStart = toSafeOffset(row.text_span_start);
-  const rowEnd = toSafeOffset(row.text_span_end);
-  if (rowStart === undefined || rowEnd === undefined || rowEnd <= rowStart) return [];
-
-  const cpMap = buildCodePointIndexMap(row.span_text);
-  if (cpMap.length - 1 !== rowEnd - rowStart) return [];
-
-  const rebased: InlineCitationSpan[] = [];
-  for (const entry of parsedOutgoing) {
-    if (!entry.occurrences.length) continue;
-    const rawSpans = extractInlineCitationsFromOccurrences(entry.occurrences, {
-      targetRendition: row.text_rendition,
-      expectedTextSha256: row.text_rendition_sha256 as string,
-      row,
-      navigationSpec: entry.spec,
-    });
-    for (const span of rawSpans) {
-      if (span.start_offset < rowStart || span.end_offset > rowEnd) continue;
-      const localStart = span.start_offset - rowStart;
-      const localEnd = span.end_offset - rowStart;
-      if (localEnd <= localStart) continue;
-      rebased.push({
-        ...span,
-        start_offset: localStart,
-        end_offset: localEnd,
-        offset_unit: 'unicode_code_points',
-        citation_text: row.span_text.slice(cpMap[localStart], cpMap[localEnd]),
-        text_rendition: row.text_rendition,
-      });
-    }
-  }
-  if (rebased.length > 0) return rebased;
-
-  const rowSpan = extractRowRenditionCitation(row, {
-    targetRendition: row.text_rendition,
-    expectedTextSha256: row.text_rendition_sha256 as string,
-  });
-  if (!rowSpan) return [];
-  return [
-    {
-      ...rowSpan,
-      start_offset: 0,
-      end_offset: rowEnd - rowStart,
-      offset_unit: 'unicode_code_points',
-      citation_text: row.span_text,
-    },
-  ];
-}
-
-/**
  * Automatic Explorer adapter: extract field-bound inline citations for `field`
- * from pre-parsed outgoing navigation occurrences, row-level rendition spans on
- * `native_reference` `span_text`, and row-level `citation_occurrences` (both
- * decoded arrays and strict JSON strings).
+ * from pre-parsed outgoing navigation occurrences and row-level
+ * `citation_occurrences` (both decoded arrays and strict JSON strings).
+ *
+ * Rows that carry only a rendition-level `span_text` slice without full
+ * verified rendition bytes (such as `native_legal_references` `native_reference`
+ * rows where `text` is null) intentionally remain unlinked inline and stay
+ * navigable through `SourceConnections`'s verified candidate list.
  */
 export function extractFieldInlineCitations(
   row: Row,
@@ -1547,13 +1571,13 @@ export function extractFieldInlineCitations(
 ): InlineCitationSpan[] {
   const rawFieldVal = row[field];
   if (typeof rawFieldVal !== 'string' || !rawFieldVal) return [];
-  if (field === 'span_text' && (row.text === undefined || row.text === null || row.text === '')) {
-    const renditionSpans = extractSpanTextRenditionCitations(row, parsedOutgoing);
-    if (renditionSpans.length > 0) return renditionSpans;
-  }
 
   const expectedTextSha256 = options.expectedTextSha256 ?? rowDigestForField(row, field);
   const targetText = options.targetText ?? rawFieldVal;
+  let cachedSha: string | undefined;
+  const getBodySha256 =
+    options.getBodySha256 ??
+    (() => (cachedSha ??= options.bodySha256 ? normalizeSha256(options.bodySha256) : sha256Hex(targetText)));
 
   const spans: InlineCitationSpan[] = [];
   for (const entry of parsedOutgoing) {
@@ -1563,6 +1587,7 @@ export function extractFieldInlineCitations(
         ...options,
         targetField: field,
         targetText,
+        getBodySha256,
         expectedTextSha256,
         requireTextSha256: options.requireTextSha256 ?? true,
         row,
@@ -1578,6 +1603,7 @@ export function extractFieldInlineCitations(
         ...options,
         targetField: field,
         targetText,
+        getBodySha256,
         expectedTextSha256,
         requireTextSha256: options.requireTextSha256 ?? true,
         row,
@@ -1590,14 +1616,16 @@ export function extractFieldInlineCitations(
 
 /**
  * Group a record's inline citation occurrences by destination field ONCE per
- * render (parsing string-backed `citation_occurrences` once via `parseExact`)
- * instead of rescanning every occurrence across every column in the drawer.
+ * render (parsing string-backed `citation_occurrences` once via `parseExact`
+ * and lazily computing each indexed field's UTF-8 SHA-256 at most once across
+ * all outgoing and direct occurrence groups).
  */
 export function indexRecordInlineCitations(
   row: Row,
   columns: readonly { name: string }[],
   parsedOutgoing: readonly ParsedOutgoingOccurrences[],
   displayField?: (column: string, value: unknown) => string,
+  options: { engineOrigin?: string } = {},
 ): Map<string, InlineCitationSpan[]> {
   const byField = new Map<string, InlineCitationSpan[]>();
   const stringFields = new Set<string>();
@@ -1612,14 +1640,8 @@ export function indexRecordInlineCitations(
   if (stringFields.size === 0) return byField;
 
   const directOccurrences = parseRowCitationOccurrences(row.citation_occurrences);
-  const hasSpanTextRendition =
-    stringFields.has('span_text') &&
-    (row.text === undefined || row.text === null || row.text === '') &&
-    typeof row.text_rendition === 'string' &&
-    row.text_rendition.length > 0;
   const hasAny =
     directOccurrences.length > 0 ||
-    hasSpanTextRendition ||
     parsedOutgoing.some((entry) => entry.occurrences.length > 0);
   if (!hasAny) return byField;
 
@@ -1673,18 +1695,7 @@ export function indexRecordInlineCitations(
     }
   }
 
-  if (hasSpanTextRendition) {
-    const rawSpanText = row.span_text as string;
-    if (!displayField || displayField('span_text', rawSpanText) === rawSpanText) {
-      const spanTextCitations = extractSpanTextRenditionCitations(row, parsedOutgoing);
-      if (spanTextCitations.length > 0) {
-        byField.set('span_text', spanTextCitations);
-      }
-    }
-  }
-
   for (const field of stringFields) {
-    if (field === 'span_text' && byField.has('span_text')) continue;
     const outgoingGroups = outgoingByField.get(field);
     const fieldDirect = directByField.get(field);
     if (!outgoingGroups?.length && !fieldDirect?.length) continue;
@@ -1694,6 +1705,10 @@ export function indexRecordInlineCitations(
     if (displayField && displayField(field, rawText) !== rawText) continue;
 
     const expectedTextSha256 = rowDigestForField(row, field);
+    // Lazily hash this displayed field at most ONCE across all outgoing & direct occurrence groups.
+    let fieldBodySha: string | undefined;
+    const getBodySha256 = () => (fieldBodySha ??= sha256Hex(rawText));
+
     const spans: InlineCitationSpan[] = [];
     if (outgoingGroups) {
       for (const group of outgoingGroups) {
@@ -1701,8 +1716,10 @@ export function indexRecordInlineCitations(
           ...extractInlineCitationsFromOccurrences(group.items, {
             targetField: field,
             targetText: rawText,
+            getBodySha256,
             expectedTextSha256,
             requireTextSha256: true,
+            engineOrigin: options.engineOrigin,
             row,
             navigationSpec: group.spec,
           }),
@@ -1714,8 +1731,10 @@ export function indexRecordInlineCitations(
         ...extractInlineCitationsFromOccurrences(fieldDirect, {
           targetField: field,
           targetText: rawText,
+          getBodySha256,
           expectedTextSha256,
           requireTextSha256: true,
+          engineOrigin: options.engineOrigin,
           row,
         }),
       );
