@@ -1,11 +1,12 @@
 import type { Dataset, Filter, Row } from './catalog';
 import { parseExact } from './exact-json';
+import type { SemanticRoleMetadata } from './inline-citations';
 import type { RouteCapability } from './metadata';
 export type Part = { path: string[]; from: 'row' | 'element'; transform?: string; literal?: string };
 export type Key = { parts: Part[]; separator: string; pattern: string };
 export type Guard = Part & { values?: string[]; pattern?: string; sameAs?: Part };
-export type Target = { table: string; columns: string[]; keys: Key[]; guards: Guard[]; available?: boolean; unavailableReason?: string;sourceAvailable?:boolean;completeKey?:boolean;directions?:{forward:RouteCapability;reverse:RouteCapability};requiredMainFields?:{path:string;status:string}[];requiredElementFields?:{path:string;status:string}[] };
-export type Navigation = { id: string; source: string; fields: string[]; field?: string; targets: Target[]; mode: 'row' | 'array'; candidates?: boolean; meaning: string; receiptFields?: string[]; elementPath: string[]; ruleVersion: string; available?: boolean; unavailableReason?: string };
+export type Target = SemanticRoleMetadata & { table: string; columns: string[]; keys: Key[]; guards: Guard[]; available?: boolean; unavailableReason?: string;sourceAvailable?:boolean;completeKey?:boolean;directions?:{forward:RouteCapability;reverse:RouteCapability};requiredMainFields?:{path:string;status:string}[];requiredElementFields?:{path:string;status:string}[] };
+export type Navigation = SemanticRoleMetadata & { id: string; source: string; fields: string[]; field?: string; targets: Target[]; mode: 'row' | 'array'; candidates?: boolean; meaning: string; receiptFields?: string[]; elementPath: string[]; ruleVersion: string; available?: boolean; unavailableReason?: string };
 export type Connection = { id: string; target: number; values: string[] };
 const transforms = [undefined, 'lower', 'bill-type', 'nomination-citation', 'partition', 'partition-value', 'senate-amendment', 'hearing-congress', 'vote-congress', 'native-boolean', 'canonical-date', 'fr-document-number', 'fr-publication-date'];
 const object = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);

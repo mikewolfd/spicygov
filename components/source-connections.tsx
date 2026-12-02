@@ -1,7 +1,95 @@
+import { useRef } from 'react';
 import type { Dataset, Filter, Row, Join } from '../lib/catalog';
 import { pretty, display, related, isIncomingJoin, joinTarget, connectionFilters, connectionLabel } from '../lib/catalog';
-import { at, elements, sourceOccurrences, forwardLinks, fccDocumentOutcome, type Connection, type Navigation } from '../lib/navigation';
-type Props = {table: Dataset; catalog: Dataset[]; row: Row; joins: Join[]; navigation: Navigation[]; onOpen: (id:string,filters:Filter[],connection?:Connection,detail?:boolean)=>void};
+import {
+  extractInlineCitationsFromOccurrences,
+  normalizeSemanticRole,
+  rankBySemanticRole,
+  semanticRoleLabel,
+  type CitationSemanticRole,
+  type InlineCitationSpan,
+  type SemanticRankTier,
+  type TextRange,
+} from '../lib/inline-citations';
+import { at, elements, sourceOccurrences, forwardLinks, fccDocumentOutcome, type Connection, type Navigation, type Target } from '../lib/navigation';
+import { CitationPreviewLayer, RecordText, type CitationPreviewResolver } from './record-text';
+
+export type RankedIncomingConnection =
+  | {
+      kind: 'join';
+      key: string;
+      join: Join;
+      role: CitationSemanticRole;
+      rank: SemanticRankTier;
+      explicit: boolean;
+    }
+  | {
+      kind: 'navigation';
+      key: string;
+      spec: Navigation;
+      target: Target;
+      targetIndex: number;
+      role: CitationSemanticRole;
+      rank: SemanticRankTier;
+      explicit: boolean;
+    };
+
+/**
+ * Unify and stably rank incoming/reverse joins and navigation citations by
+ * semantic role (`defining`/`value` before `amending` before `guard`/`mention`),
+ * compatible with Lane 7A (`spicyengine`) and Axiom `source-citations.ts`.
+ * Untagged scalar joins default to `value` (rank 1) and untagged array
+ * references default to `mention` (rank 4), preserving stable existing order
+ * while allowing explicitly tagged `defining`/`value` citations to surface first.
+ */
+export function rankIncomingConnections(
+  incomingJoins: readonly Join[],
+  incomingNavigation: readonly { s: Navigation; t: Target; i: number }[],
+): RankedIncomingConnection[] {
+  const items: RankedIncomingConnection[] = [
+    ...incomingJoins.map((join, idx): RankedIncomingConnection => {
+      const info = normalizeSemanticRole(join, 'value');
+      return {
+        kind: 'join',
+        key: `join:${idx}`,
+        join,
+        role: info.role,
+        rank: info.rank,
+        explicit: info.explicit,
+      };
+    }),
+    ...incomingNavigation.map(({ s, t, i }): RankedIncomingConnection => {
+      const targetInfo = normalizeSemanticRole(t, 'mention');
+      const info = targetInfo.explicit ? targetInfo : normalizeSemanticRole(s, 'mention');
+      return {
+        kind: 'navigation',
+        key: `${s.id}:${i}`,
+        spec: s,
+        target: t,
+        targetIndex: i,
+        role: info.role,
+        rank: info.rank,
+        explicit: info.explicit,
+      };
+    }),
+  ];
+  return rankBySemanticRole(items, (item) => ({ rank: item.rank }));
+}
+
+type Props = {
+  table: Dataset;
+  catalog: Dataset[];
+  row: Row;
+  joins: Join[];
+  navigation: Navigation[];
+  onOpen: (id: string, filters: Filter[], connection?: Connection, detail?: boolean) => void;
+  mark?: string | TextRange | null;
+  markText?: string | null;
+  inlineCitations?: readonly InlineCitationSpan[];
+  resolveCitationPreview?: CitationPreviewResolver;
+  enablePreviewLayer?: boolean;
+};
+
 export function FccDocumentReference({link,row,fieldAvailable}:{link:ReturnType<typeof forwardLinks>[number];row:Row;fieldAvailable:boolean}) {
   const outcome=fccDocumentOutcome(link.values[0],row,fieldAvailable);
   const filename=at(link.sourceElement,['filename']),description=at(link.sourceElement,['description']);
@@ -18,12 +106,43 @@ export function FccDocumentReference({link,row,fieldAvailable}:{link:ReturnType<
     </details>}
   </>;
 }
-export function SourceConnections({table,catalog,row,joins,navigation,onOpen}: Props) {
+
+export function SourceConnections({
+  table,
+  catalog,
+  row,
+  joins,
+  navigation,
+  onOpen,
+  mark,
+  markText,
+  inlineCitations,
+  resolveCitationPreview,
+  enablePreviewLayer = true,
+}: Props) {
+  const containerRef = useRef<HTMLDetailsElement | null>(null);
   const outgoing=navigation.filter(s=>s.source===table.id), incoming=navigation.flatMap(s=>s.targets.map((t,i)=>({s,t,i}))).filter(({t})=>t.table===table.id);
   const incomingJoins=related(table.id,joins).filter(join=>isIncomingJoin(join,table.id));
-  if(!outgoing.length&&!incoming.length&&!incomingJoins.length)return null;
+  const rankedIncoming = rankIncomingConnections(incomingJoins, incoming);
+  const hasPassage = typeof row.record_entry_text === 'string' && row.record_entry_text.length > 0;
+  if(!outgoing.length&&!rankedIncoming.length&&!hasPassage)return null;
   const current=row;
-  return <details className="record-connections" open>
+
+  const passageCitations: InlineCitationSpan[] =
+    inlineCitations && inlineCitations.length > 0
+      ? [...inlineCitations]
+      : outgoing.flatMap((s) => extractInlineCitationsFromOccurrences(sourceOccurrences(s, current)));
+  const handleCiteClick = passageCitations.some((c) => c.targetTable && c.filters)
+    ? (citation: InlineCitationSpan) => {
+        if (citation.targetTable && citation.filters) {
+          onOpen(citation.targetTable, citation.filters);
+          return true;
+        }
+        return false;
+      }
+    : undefined;
+
+  return <details ref={containerRef} className="record-connections" open>
     <summary>Source references</summary>
     <div className="record-join-list">
       {outgoing.map(s=>{
@@ -42,19 +161,32 @@ export function SourceConnections({table,catalog,row,joins,navigation,onOpen}: P
           {!links.length&&<small>{!s.available?'Source fields are not published yet.':state==='stated'?'No complete, supported target key in this reference.':state==='empty'?'The source lists no references.':state==='unread'?'Not read yet.':state==='not stated'?'The read source states no reference.':state==='unknown read state'?'No reference is stored; the source read state is unknown.':state==='unresolved targets'?'No recorded target identity. See the interpretation and target statuses below.':state==='unsupported shape'?'The stored reference format is unsupported.':state}</small>}
         </div>;
       })}
-      {typeof current.record_entry_text==='string'&&current.record_entry_text&&<details><summary>Congressional Record source passage</summary><p>{String(current.record_granule_id??'')}</p><pre className="source-passage">{current.record_entry_text}</pre></details>}
-      {(incoming.length>0||incomingJoins.length>0)&&<details open><summary>Records that reference this record</summary>
-        {incomingJoins.map((join,i)=>{
-          const target=joinTarget(join,table.id), dataset=catalog.find(d=>d.id===target.id), filters=connectionFilters(join,table.id,row);
-          return <button key={`join:${i}`} disabled={!filters||!dataset||join.directions?.reverse.available===false} onClick={()=>{if(filters)onOpen(target.id,filters);}} title={join.reason||`Join on ${target.local.join(', ')}`}>
-            <span>{connectionLabel(join,dataset?.label??pretty(target.id))}<small>{!filters?'This row has no complete target key.':!dataset?'Source is not published.':join.directions?.reverse.available===false?'This connection is unavailable for the selected publication.':`Show related records · ${target.local.map(column=>`${column}: ${display(row[column])}`).join(' · ')}`}</small></span>
-          </button>;
-        })}
-        {incoming.map(({s,t,i})=>{
+      {hasPassage&&<details><summary>Congressional Record source passage</summary><p>{String(current.record_granule_id??'')}</p><pre className="source-passage"><RecordText column="record_entry_text" value={current.record_entry_text} citations={passageCitations} mark={mark} markText={markText} readMarkFromUrl={mark === undefined} onCiteClick={handleCiteClick} /></pre></details>}
+      {rankedIncoming.length>0&&<details open><summary>Records that reference this record</summary>
+        {rankedIncoming.map((item)=>{
+          if(item.kind==='join') {
+            const join=item.join;
+            const target=joinTarget(join,table.id), dataset=catalog.find(d=>d.id===target.id), filters=connectionFilters(join,table.id,row);
+            return <button key={item.key} data-semantic-role={item.role} data-semantic-rank={String(item.rank)} disabled={!filters||!dataset||join.directions?.reverse.available===false} onClick={()=>{if(filters)onOpen(target.id,filters);}} title={join.reason||`Join on ${target.local.join(', ')}`}>
+              <span>
+                {connectionLabel(join,dataset?.label??pretty(target.id))}
+                {item.explicit&&<span className="connection-role-badge" data-semantic-role={item.role}>{semanticRoleLabel(item.role)}</span>}
+                <small>{!filters?'This row has no complete target key.':!dataset?'Source is not published.':join.directions?.reverse.available===false?'This connection is unavailable for the selected publication.':`Show related records · ${target.local.map(column=>`${column}: ${display(row[column])}`).join(' · ')}`}</small>
+              </span>
+            </button>;
+          }
+          const { spec: s, target: t, targetIndex: i } = item;
           const values=t.columns.map(c=>row[c]), complete=values.every(v=>v!=null&&['string','number','bigint'].includes(typeof v));
-          return <button key={`${s.id}:${i}`} disabled={!complete||!t.available||t.directions?.reverse.available===false} onClick={()=>onOpen(s.source,[],{id:s.id,target:i,values:values.map(String)})}><span>{catalog.find(d=>d.id===s.source)?.label??pretty(s.source)}<small>{!complete?'This row has no complete target key.':!t.available?'Source keys are not published.':'Show related records listing this exact key.'}</small></span></button>;
+          return <button key={item.key} data-semantic-role={item.role} data-semantic-rank={String(item.rank)} disabled={!complete||!t.available||t.directions?.reverse.available===false} onClick={()=>onOpen(s.source,[],{id:s.id,target:i,values:values.map(String)})}>
+            <span>
+              {catalog.find(d=>d.id===s.source)?.label??pretty(s.source)}
+              {item.explicit&&<span className="connection-role-badge" data-semantic-role={item.role}>{semanticRoleLabel(item.role)}</span>}
+              <small>{!complete?'This row has no complete target key.':!t.available?'Source keys are not published.':'Show related records listing this exact key.'}</small>
+            </span>
+          </button>;
         })}
       </details>}
     </div>
+    {enablePreviewLayer && <CitationPreviewLayer containerRef={containerRef} resolvePreview={resolveCitationPreview} />}
   </details>;
 }

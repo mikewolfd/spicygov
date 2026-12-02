@@ -4,7 +4,7 @@ import { BillPrintingSource } from '../components/bill-printing-source';
 import { FinancialProfile } from '../components/financial-profile';
 import { FecResearchProfile } from '../components/fec-research-profile';
 import { LobbyingProfile } from '../components/lobbying-profile';
-import { RecordText } from '../components/record-text';
+import { CitationPreviewLayer, RecordText } from '../components/record-text';
 import { LOBBYING_TABLES, LOBBYING_BODY_NAVIGATION_ID } from '../lib/lobbying-navigation';
 import { connectionCountStatus } from '../lib/connection-counts';
 import { useEffect, useRef, useState } from "react";
@@ -113,6 +113,7 @@ export default function Explorer() {
   const listRunning = useRef(false);
   const lookupWorker=useRef<Worker|null>(null),lookupRunning=useRef(false);
   const listRef = useRef<HTMLDivElement>(null);
+  const recordScrollRef = useRef<HTMLDivElement>(null);
   const [lookup,setLookup]=useState<LookupResult|null>(null),[lookupProgress,setLookupProgress]=useState(0);
   const { tables: catalog, joins, navigation = [], metadata, error: catalogError, warnings: publicationWarnings = [], publicationsPending } = useCollection(retry);
   const table = catalog.find((t) => t.id === location.id),
@@ -990,7 +991,7 @@ export default function Explorer() {
               {location.detail&&lookup?.status==='found'?'One exact match in this publication.':'Follow the linked fields to keep exploring.'}
             </SheetDescription>
           </SheetHeader>
-          <div className="record-scroll">
+          <div className="record-scroll" ref={recordScrollRef}>
             {recordBusy && (
               <p className="record-loading" role="status">
                 {location.detail?`Checking exact identity · ${count(lookupProgress)} of ${table?count(table.rows):'…'} records`:'Loading remaining fields…'}
@@ -1057,7 +1058,7 @@ export default function Explorer() {
             {table && record && !recordBusy && !recordError && <FinancialProfile table={table} row={record} />}
             {table && record && !recordBusy && !recordError && <FecResearchProfile table={table} row={record} />}
             {table && record && !recordBusy && !recordError && <LobbyingProfile table={table} row={record} catalog={catalog} bodyNavigation={navigation.find(s=>s.id===LOBBYING_BODY_NAVIGATION_ID)} onOpen={browse}/>}
-            {table && record && !recordBusy && <SourceConnections key={`source:${table.id}`} table={table} catalog={catalog} row={record} joins={joins} navigation={navigation} onOpen={browse}/> }
+            {table && record && !recordBusy && <SourceConnections key={`source:${table.id}`} table={table} catalog={catalog} row={record} joins={joins} navigation={navigation} onOpen={browse} mark={location.mark && (!location.markField || location.markField === 'record_entry_text') ? location.mark : undefined} markText={location.markText} enablePreviewLayer={false}/> }
             {table && record && !recordBusy && <SharedBrowse key={table.id} table={table} catalog={catalog} filters={location.filters} row={record} onOpen={browse} />}
             <dl className="record-fields">
               {table?.columns
@@ -1079,12 +1080,19 @@ export default function Explorer() {
                           <ExternalLink size={13} />
                         </a>
                       ) : (
-                        <RecordText column={c.name} value={record![c.name]} showOriginal />
+                        <RecordText
+                          column={c.name}
+                          value={record![c.name]}
+                          showOriginal
+                          mark={location.mark && (!location.markField || location.markField === c.name) ? location.mark : undefined}
+                          markText={location.markText}
+                        />
                       )}
                     </dd>
                   </div>
                 ))}
             </dl>
+            <CitationPreviewLayer containerRef={recordScrollRef} />
           </div>
         </SheetContent>
       </Sheet>

@@ -1257,3 +1257,15 @@ h1 {
 .source-reference small, .source-reference a small { display: block; font-size: .75rem; line-height: 1.5; opacity: .8; }
 .source-reference a { display: block; margin: .5rem 0; overflow-wrap: anywhere; }
 .source-passage { white-space: pre-wrap; font-family: inherit; font-size: .875rem; line-height: 1.6; max-height: 24rem; overflow: auto; }
+.inline-citation { display: inline; padding: 0; margin: 0; border: 0; background: none; color: var(--primary); font: inherit; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: .18em; cursor: pointer; }
+.inline-citation:hover, .inline-citation:focus-visible { text-decoration-style: solid; color: var(--accent-foreground); }
+.record-text-mark { background: rgba(146, 64, 14, 0.16); color: inherit; padding: 0 .15em; margin: 0 -.05em; border-radius: 3px; box-shadow: 0 0 0 1px rgba(146, 64, 14, 0.3); }
+.record-text-mark-flash { background: rgba(146, 64, 14, 0.3); transition: background .4s ease-out; }
+.citation-preview-card { z-index: 60; border: 1px solid var(--border); border-radius: .4rem; background: var(--popover); color: var(--popover-foreground); padding: .75rem .9rem; box-shadow: 0 10px 28px rgba(23, 34, 28, 0.14); font-size: .825rem; line-height: 1.5; }
+.citation-preview-header { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; margin: 0; }
+.citation-preview-cite { font: 11px ui-monospace, monospace; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.citation-preview-open { flex-shrink: 0; font: 11px ui-monospace, monospace; color: var(--primary); text-decoration: underline; }
+.citation-preview-heading { margin: .35rem 0 0; font-weight: 600; color: var(--foreground); }
+.citation-preview-snippet { margin: .35rem 0 0; color: var(--muted-foreground); }
+.citation-preview-effective { margin: .35rem 0 0; font: 10px ui-monospace, monospace; color: var(--muted-foreground); }
+.connection-role-badge { display: inline-block; margin-left: .45rem; padding: .1rem .35rem; border-radius: 3px; font: 10px ui-monospace, monospace; letter-spacing: .04em; text-transform: uppercase; background: var(--secondary); color: var(--accent-foreground); vertical-align: middle; }
