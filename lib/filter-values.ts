@@ -7,6 +7,15 @@ export function validFilter(value: unknown): value is Filter {
   return typeof f.column === 'string' && typeof f.value === 'string' &&
     (f.values === undefined || Array.isArray(f.values) && f.values.length > 0 && f.values.length <= 8 && f.values.every(v => typeof v === 'string'));
 }
+/** Return the exact literal list the reader matches (`values` overrides `value` when present). */
+export function effectiveFilterValues(filter: Pick<Filter, 'value' | 'values'>): string[] {
+  return filter.values ?? [filter.value];
+}
+const STRUCTURED_COLUMN_TYPE = /\[\]$|^(?:STRUCT|LIST|MAP|UNION|ARRAY|BLOB|BYTEA)\b/i;
+/** True for nested, list, map, union, or binary columns that cannot match scalar filter literals. */
+export function isStructuredColumnType(type: string): boolean {
+  return STRUCTURED_COLUMN_TYPE.test(type.trim());
+}
 const integerBits: Record<string, [number, boolean]> = {TINYINT:[8,true],SMALLINT:[16,true],INTEGER:[32,true],BIGINT:[64,true],UTINYINT:[8,false],USMALLINT:[16,false],UINTEGER:[32,false],UBIGINT:[64,false]};
 export function exactTimestamp(value: string): bigint | undefined {
   const m = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})?$/.exec(value);
@@ -53,13 +62,20 @@ export function validateFilterValue(
   value: string,
   type: string,
 ): { ok: true } | { ok: false; reason: string } {
-  if (type.startsWith('DECIMAL')) {
+  const trimmed = type.trim();
+  if (trimmed.startsWith('DECIMAL')) {
     return {
       ok: false,
       reason: `Exact decimal filtering is unavailable for ${type} columns; decimal values cannot safely use a rounded numeric match.`,
     };
   }
-  if (keyType(type) && filterKey(value, type) === undefined) {
+  if (isStructuredColumnType(trimmed)) {
+    return {
+      ok: false,
+      reason: `Exact scalar filtering is unavailable for ${type} columns; list, struct, map, and binary fields cannot match scalar filter literals.`,
+    };
+  }
+  if (keyType(trimmed) && filterKey(value, trimmed) === undefined) {
     return {
       ok: false,
       reason: `Value ${JSON.stringify(value)} is not a valid ${type} literal.`,
@@ -80,7 +96,7 @@ export function matchesFilters(row: Row, filters: Filter[], columns?:Dataset['co
     const type=columns?.find(c=>c.name===f.column)?.type, actual=storedValue(row[f.column],type);
     if(actual===undefined)return false;
     const typed=!!type&&keyType(type);
-    return (f.values??[f.value]).some(v=> {
+    return effectiveFilterValues(f).some(v=> {
       const expected=type?typedValue(v,type):v;
       if(expected===undefined)return false;
       return typed ? actual===expected : ['string','bigint','number','boolean'].includes(typeof actual)&&String(actual)===expected;
@@ -92,7 +108,7 @@ export function parquetFilter(filters:Filter[],columns:Dataset['columns']):Parqu
   const predicates=filters.flatMap(f=> {
     const type=columns.find(c=>c.name===f.column)?.type;
     if(!type||!(['VARCHAR','DATE','BOOLEAN','FLOAT','DOUBLE'].includes(type)||integerBits[type]))return [];
-    const values=(f.values??[f.value]).map(v=>typedValue(v,type));
+    const values=effectiveFilterValues(f).map(v=>typedValue(v,type));
     if(values.some(v=>v===undefined))return [];
     return [{[f.column]:{$in:values}}];
   });

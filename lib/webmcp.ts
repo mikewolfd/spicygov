@@ -1,6 +1,10 @@
 "use client";
 import { useEffect, useRef } from "react";
-import { validFilter, validateFilterValue } from "./filter-values";
+import {
+  effectiveFilterValues,
+  validFilter,
+  validateFilterValue,
+} from "./filter-values";
 import type { Dataset, Filter, Row } from "./catalog";
 import { recordDatasets } from "./catalog";
 import type { RecordSort } from "./record-sort";
@@ -13,7 +17,59 @@ export type ExplorerToolState = {
   rows: Row[];
   columns: string[];
   sort?: RecordSort;
+  /** Whether the scan reached the end of the dataset (`false` when bounded/incomplete). */
+  complete?: boolean;
+  /** Monotonic scan sequence ID identifying which settled scan produced this state. */
+  scanId?: number;
 };
+
+export interface ExplorerOpenLocation {
+  id: string;
+  filters: Filter[];
+  cursor: number;
+  view: string;
+  sort?: RecordSort;
+  connection?: unknown;
+  detail?: boolean;
+}
+
+/**
+ * Create the `open_dataset` callback wired into Explorer.
+ *
+ * When the requested `(id, filters)` matches the active first-page scan's
+ * effect dependencies, explicitly restarts the scan (`restartScan`) instead of
+ * only calling `navigate` so retrying a failed or bounded unchanged query
+ * always launches a fresh worker scan and advances `scanId`.
+ */
+export function createExplorerOpenHandler(deps: {
+  getLocation: () => ExplorerOpenLocation;
+  navigate: (next: {
+    id: string;
+    filters: Filter[];
+    cursor: 0;
+    view: "records";
+  }) => void;
+  restartScan: () => void;
+}): (id: string, filters: Filter[]) => void {
+  return (id, filters) => {
+    const current = deps.getLocation();
+    const sameScanDeps =
+      current.id === id &&
+      JSON.stringify(current.filters) === JSON.stringify(filters) &&
+      current.cursor === 0 &&
+      !current.sort &&
+      !current.connection &&
+      !current.detail;
+    if (sameScanDeps) {
+      if (current.view !== "records") {
+        deps.navigate({ id, filters, cursor: 0, view: "records" });
+      }
+      deps.restartScan();
+    } else {
+      deps.navigate({ id, filters, cursor: 0, view: "records" });
+    }
+  };
+}
 
 export type WebMcpTool = {
   name: WebMcpToolName;
@@ -51,16 +107,38 @@ export const WEBMCP_TOOL_NAMES: ReadonlySet<string> = new Set(
 );
 
 export const WEBMCP_UNEXPOSED_ACTIONS: Readonly<Record<string, string>> = {
+  "explorer.switch_view":
+    "Switching between Records, Connections, and About tabs is a presentation-only UI navigation control.",
+  "explorer.apply_filter":
+    "Interactive popover form submission mutates one filter chip; agents pass complete filter sets via open_dataset.",
+  "explorer.remove_filter":
+    "Removing one filter chip is a UI convenience; agents pass the desired filter array directly to open_dataset.",
+  "explorer.clear_filters":
+    "Clearing all UI filter chips is equivalent to calling open_dataset with an empty filters array.",
+  "explorer.toggle_columns":
+    "Showing or hiding visible table columns adjusts visual layout only and is kept UI-only.",
   "explorer.sort_column":
     "Cycling column sort direction is an interactive table-view toggle not exposed as a WebMCP mutation.",
+  "explorer.clear_sort":
+    "Clearing active table sorting restores default presentation order in the browser UI.",
+  "explorer.paginate_previous":
+    "Stepping backward across scanned UI pages is a local cursor control outside the two-tool WebMCP surface.",
+  "explorer.paginate_next":
+    "Stepping forward across scanned UI pages is a local cursor control outside the two-tool WebMCP surface.",
   "explorer.open_record":
     "Opening the record detail drawer loads full columns for visual inspection and stays UI-only.",
+  "explorer.lookup_exact_record":
+    "Running or resuming an exact complete-identity drawer lookup belongs to deep-linked record inspection in the UI.",
+  "explorer.exit_record_detail":
+    "Leaving single-record detail view to show related table rows is an interactive drawer transition.",
   "explorer.follow_connection":
     "Following scalar record joins transitions browser history from a selected row in the UI.",
   "explorer.browse_connection":
     "Following array/source-navigation recipes or shared fields is driven from row evidence in the UI.",
   "explorer.cancel_scan":
     "Stopping an in-progress worker scan is a local browser UI control, not an agent mutation.",
+  "explorer.retry_scan":
+    "Manual UI retry/reload restarts the active scan; open_dataset handles same-query retries automatically.",
   "explorer.download_parquet":
     "Downloading raw Parquet files invokes browser file-save dialogs outside WebMCP.",
   "explorer.open_external_source":
@@ -498,12 +576,12 @@ export function buildExplorerTools({
   const openName = surfaceTool("open_dataset") as "open_dataset";
 
   const read = () => {
-    const state = getState();
+    const { scanId: _scanId, ...publicState } = getState();
     return JSON.parse(
       JSON.stringify(
         {
-          ...state,
-          rows: state.rows.slice(0, 5),
+          ...publicState,
+          rows: publicState.rows.slice(0, 5),
           datasets: recordDatasets(catalog).map((t) => ({
             id: t.id,
             label: t.label,
@@ -524,7 +602,7 @@ export function buildExplorerTools({
     {
       name: readName,
       description:
-        "Read the visible dataset, filters, sort order, loading state, first five visible records, and available datasets.",
+        "Read the visible dataset, filters, sort order, loading and scan-completion state (`complete`), first five visible records, and available datasets.",
       inputSchema: {
         type: "object",
         properties: {},
@@ -536,8 +614,8 @@ export function buildExplorerTools({
     {
       name: openName,
       description:
-        `Open a published dataset with optional exact-value filters in the explorer. ` +
-        `Returns loaded records, { status: "loading" } after 20 seconds, or a structured error with nearest-match suggestions (use ${readName} to list all datasets).`,
+        `Open a published dataset with optional exact-value filters on scalar columns (VARCHAR, integer, DATE, TIMESTAMP, BOOLEAN, FLOAT/DOUBLE; DECIMAL and structured/list columns are not exact-filterable; when \`values\` is set it supplies the effective literal list). ` +
+        `Returns loaded records with \`complete\` indicating whether the scan reached the end of the dataset, { status: "loading" } after 20 seconds, or a structured error with nearest-match suggestions (use ${readName} to list all datasets).`,
       inputSchema: {
         type: "object",
         properties: {
@@ -670,7 +748,11 @@ export function buildExplorerTools({
                   (k) => !allowedFilterKeys.includes(k),
                 )
               : [];
-          if (!validFilter(candidate) || extraFilterKeys.length > 0) {
+          const shapeValid = validFilter(candidate);
+          let hasFilterIssue = false;
+
+          if (!shapeValid || extraFilterKeys.length > 0) {
+            hasFilterIssue = true;
             const rawColumn =
               candidate &&
               typeof candidate === "object" &&
@@ -678,7 +760,7 @@ export function buildExplorerTools({
                 ? (candidate as { column: string }).column
                 : undefined;
             const colSuggestions =
-              rawColumn && !columnTypes.has(rawColumn)
+              !shapeValid && rawColumn && !columnTypes.has(rawColumn)
                 ? nearestNames(rawColumn, columnNames, 5)
                 : undefined;
             invalidFilters.push({
@@ -690,7 +772,9 @@ export function buildExplorerTools({
               ...(rawColumn !== undefined ? { column: rawColumn } : {}),
               ...(colSuggestions?.length ? { suggestions: colSuggestions } : {}),
             });
-            continue;
+            // If the filter's core fields are unreadable, we cannot validate column/values further;
+            // if only extra keys were present, keep checking column & typed values so all issues return together.
+            if (!shapeValid) continue;
           }
 
           const colType = columnTypes.get(candidate.column);
@@ -703,8 +787,8 @@ export function buildExplorerTools({
             continue;
           }
 
-          // Validate both `value` and every alternative in `values` against exact column type.
-          const rawValues = candidate.values ? [candidate.value, ...candidate.values] : [candidate.value];
+          // Share the reader's exact effective-literal rule (`values ?? [value]`) and column-type rules.
+          const rawValues = effectiveFilterValues(candidate);
           const badLiterals: string[] = [];
           let firstReason = "";
           for (const literal of rawValues) {
@@ -725,13 +809,15 @@ export function buildExplorerTools({
             continue;
           }
 
-          normalizedFilters.push({
-            column: candidate.column,
-            value: candidate.value,
-            ...(candidate.values !== undefined
-              ? { values: [...candidate.values] }
-              : {}),
-          });
+          if (!hasFilterIssue) {
+            normalizedFilters.push({
+              column: candidate.column,
+              value: candidate.value,
+              ...(candidate.values !== undefined
+                ? { values: [...candidate.values] }
+                : {}),
+            });
+          }
         }
 
         const issueGroups =
@@ -795,11 +881,16 @@ export function buildExplorerTools({
           return err;
         }
 
+        const priorScanId = getState().scanId;
         open(dataset.id, normalizedFilters);
         for (let i = 0; i < maxPollAttempts; i++) {
           await new Promise((r) => setTimeout(r, pollIntervalMs));
           const s = getState();
+          const scanAdvanced =
+            priorScanId === undefined ||
+            (s.scanId !== undefined && s.scanId !== priorScanId);
           if (
+            scanAdvanced &&
             s.id === dataset.id &&
             JSON.stringify(s.filters) === JSON.stringify(normalizedFilters) &&
             !s.busy

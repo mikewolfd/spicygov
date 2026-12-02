@@ -25,6 +25,7 @@ async function loadCjs(path) {
 
 const webmcp = await loadCjs('lib/webmcp.ts');
 const explorerActions = await loadCjs('lib/explorer-actions.ts');
+const filterValues = await loadCjs('lib/filter-values.ts');
 
 const sampleCatalog = [
   {
@@ -38,6 +39,8 @@ const sampleCatalog = [
       { name: 'introduced_date', type: 'DATE', description: '' },
       { name: 'is_active', type: 'BOOLEAN', description: '' },
       { name: 'appropriation_amount', type: 'DECIMAL(18,2)', description: '' },
+      { name: 'subjects', type: 'VARCHAR[]', description: '' },
+      { name: 'target_candidates', type: 'STRUCT(cite_kind VARCHAR)[]', description: '' },
       { name: 'sponsor_bioguide_id', type: 'VARCHAR', description: '' },
       { name: 'sponsor_full_name', type: 'VARCHAR', description: '' },
       { name: 'origin_chamber', type: 'VARCHAR', description: '' },
@@ -85,7 +88,30 @@ function sampleArgs(contract) {
   );
 }
 
-test('F9: closed-world WebMCP surface manifest reconciles against independent Explorer command census and app/page.tsx', () => {
+function discoverExplorerHandlers(source) {
+  const explorerStart = source.indexOf('export default function Explorer()');
+  assert.ok(explorerStart >= 0, 'Explorer component must exist');
+  const body = source.slice(explorerStart);
+  const jsxStart = body.indexOf('\n  return (');
+  assert.ok(jsxStart >= 0, 'Explorer JSX return must exist');
+  const logic = body.slice(0, jsxStart);
+  const jsx = body.slice(jsxStart);
+
+  const declared = [];
+  for (const match of logic.matchAll(/^\s{2}function\s+([A-Za-z0-9_]+)\(/gm)) {
+    const name = match[1];
+    if (!explorerActions.EXPLORER_INTERNAL_HELPERS.has(name)) {
+      declared.push(`function ${name}(`);
+    }
+  }
+  const inlineMutations = [];
+  for (const match of jsx.matchAll(/\b(?:navigate|setColumns|setRetry)\s*\(/g)) {
+    inlineMutations.push(match[0]);
+  }
+  return { declared, inlineMutations };
+}
+
+test('F7: closed-world WebMCP surface manifest reconciles against automatic app/page.tsx handler discovery', () => {
   const registered = [];
   const lifecycle = webmcp.registerExplorerTools(
     {
@@ -103,6 +129,8 @@ test('F9: closed-world WebMCP surface manifest reconciles against independent Ex
         error: '',
         rows: [],
         columns: ['bill_id'],
+        complete: true,
+        scanId: 1,
       }),
       open: () => {},
     },
@@ -115,8 +143,6 @@ test('F9: closed-world WebMCP surface manifest reconciles against independent Ex
   assert.deepEqual([...names].sort(), ['open_dataset', 'read_explorer']);
 
   // Compare against the independent EXPLORER_COMMAND_IDS inventory from lib/explorer-actions.ts.
-  assert.ok(explorerActions.EXPLORER_COMMAND_IDS.includes('explorer.sort_column'));
-  assert.ok(explorerActions.EXPLORER_COMMAND_IDS.includes('explorer.open_record'));
   assert.deepEqual(webmcp.diffWebMcpSurface(names, explorerActions.EXPLORER_COMMAND_IDS), {
     undeclaredTools: [],
     missingTools: [],
@@ -125,8 +151,8 @@ test('F9: closed-world WebMCP surface manifest reconciles against independent Ex
     missingActions: [],
   });
 
-  // Verify every declared Explorer command corresponds to a real symbol in its source file,
-  // and every interactive command handler in app/page.tsx is covered in EXPLORER_COMMANDS.
+  // Verify every declared Explorer command exists in its source file, and automatically discover
+  // ALL interactive handlers in app/page.tsx (with zero inline navigate/setColumns/setRetry mutations in JSX).
   const sourceCache = new Map();
   const readSource = (relPath) => {
     if (!sourceCache.has(relPath)) {
@@ -141,19 +167,46 @@ test('F9: closed-world WebMCP surface manifest reconciles against independent Ex
     );
   }
   const pageSource = readSource('app/page.tsx');
-  const expectedHandlers = ['function choose(', 'function sortBy(', 'function openRecord(', 'function follow(', 'function browse(', 'function cancel('];
-  for (const fnSig of expectedHandlers) {
-    assert.ok(pageSource.includes(fnSig), `${fnSig} expected in app/page.tsx`);
+  const discovered = discoverExplorerHandlers(pageSource);
+  assert.ok(discovered.declared.length >= 16, `expected all Explorer command handlers, got ${discovered.declared.length}`);
+  assert.deepEqual(
+    discovered.inlineMutations,
+    [],
+    'JSX must invoke named Explorer command handlers rather than uninventoried inline navigate/setColumns/setRetry mutations',
+  );
+  const inventoriedSymbols = new Set(
+    Object.values(explorerActions.EXPLORER_COMMANDS).map((entry) => entry.symbol),
+  );
+  for (const fnSig of discovered.declared) {
     assert.ok(
-      Object.values(explorerActions.EXPLORER_COMMANDS).some((entry) => entry.symbol === fnSig),
-      `${fnSig} must be inventoried in lib/explorer-actions.ts`,
+      inventoriedSymbols.has(fnSig),
+      `discovered Explorer handler ${fnSig} must be inventoried in lib/explorer-actions.ts`,
     );
   }
+
+  // Real negative assertions: adding an uninventoried named handler OR inline JSX mutation is caught immediately.
+  const simulatedWithNewCommand =
+    pageSource.replace('  function choose(', '  function exportCsv() {}\n  function choose(');
+  const discoveredWithNew = discoverExplorerHandlers(simulatedWithNewCommand);
+  assert.ok(
+    discoveredWithNew.declared.some((sig) => !inventoriedSymbols.has(sig)),
+    'uninventoried Explorer command handler must be detected by discovery',
+  );
+  const simulatedWithInlineMutation =
+    pageSource.replace('<ChevronRight />', '<button onClick={() => navigate(location)} />');
+  assert.ok(
+    discoverExplorerHandlers(simulatedWithInlineMutation).inlineMutations.length > 0,
+    'uninventoried inline JSX navigate() mutation must be detected by discovery',
+  );
+  assert.deepEqual(
+    webmcp.diffWebMcpSurface(names, [...explorerActions.EXPLORER_COMMAND_IDS, 'explorer.export_csv']).unknownActions,
+    ['explorer.export_csv'],
+  );
 
   // Every intentionally unexposed action must carry a substantive rationale and stay disjoint from wrapped actions.
   const wrappedKeys = Object.keys(webmcp.WEBMCP_WRAPPED_ACTIONS);
   const unexposedEntries = Object.entries(webmcp.WEBMCP_UNEXPOSED_ACTIONS);
-  assert.ok(unexposedEntries.length >= 6);
+  assert.ok(unexposedEntries.length >= 16);
   for (const [action, reason] of unexposedEntries) {
     assert.ok(reason.trim().length > 20, `${action} needs a clear rationale`);
     assert.ok(!wrappedKeys.includes(action), `${action} cannot be both wrapped and unexposed`);
@@ -315,6 +368,40 @@ test('F11: open_dataset collects all per-filter issues, validates typed values a
   assert.equal(decimalCol.kind, 'invalid_filter_value');
   assert.match(decimalCol.invalid_values[0].reason, /Exact decimal filtering is unavailable/);
 
+  // F8: Structured / list columns (`VARCHAR[]`, `STRUCT(...)[]`) fail closed before navigation.
+  const listCol = await openTool.execute({
+    table: 'congress_bills',
+    filters: [{ column: 'subjects', value: 'Taxation' }],
+  });
+  assert.equal(listCol.kind, 'invalid_filter_value');
+  assert.match(listCol.invalid_values[0].reason, /Exact scalar filtering is unavailable/);
+
+  const structCol = await openTool.execute({
+    table: 'congress_bills',
+    filters: [{ column: 'target_candidates', value: 'usc' }],
+  });
+  assert.equal(structCol.kind, 'invalid_filter_value');
+  assert.match(structCol.invalid_values[0].reason, /Exact scalar filtering is unavailable/);
+
+  // F8: Extra key on an otherwise readable filter STILL validates column & typed value in the SAME response!
+  const extraAndBadVal = await openTool.execute({
+    table: 'congress_bills',
+    filters: [{ column: 'congress', value: 'not-a-number', extra: true }],
+  });
+  assert.equal(extraAndBadVal.kind, 'invalid_filters');
+  assert.equal(extraAndBadVal.invalid_filters.length, 1);
+  assert.equal(extraAndBadVal.invalid_values.length, 1);
+  assert.equal(extraAndBadVal.invalid_values[0].column, 'congress');
+
+  const extraAndBadCol = await openTool.execute({
+    table: 'congress_bills',
+    filters: [{ column: 'tital', value: 'Budget', extra: true }],
+  });
+  assert.equal(extraAndBadCol.kind, 'invalid_filters');
+  assert.equal(extraAndBadCol.invalid_filters.length, 1);
+  assert.equal(extraAndBadCol.invalid_columns.length, 1);
+  assert.equal(extraAndBadCol.invalid_columns[0].suggestions[0], 'title');
+
   // 4. Mixed errors across multiple filter entries return ALL actionable issues in ONE response.
   const mixed = await openTool.execute({
     table: 'congress_bills',
@@ -351,11 +438,17 @@ test('F11: open_dataset collects all per-filter issues, validates typed values a
   assert.equal(extraFilterProp.kind, 'invalid_filter');
   assert.match(extraFilterProp.invalid_filters[0].reason, /Unexpected filter field/);
 
-  // 6. Valid typed filter call succeeds and serializes BigInt safely.
+  // 6. Valid typed filter call (including F8 `values` overriding unused display `value`) succeeds and matches reader semantics.
+  const altFilter = { column: 'congress', value: '119th Congress', values: ['119', '120'] };
+  assert.equal(
+    filterValues.matchesFilters({ congress: 119 }, [altFilter], sampleCatalog[0].columns),
+    true,
+    'reader matchesFilters uses values[] when present',
+  );
   const okResult = await openTool.execute({
     table: 'congress_bills',
     filters: [
-      { column: 'congress', value: '119' },
+      altFilter,
       { column: 'sponsor_bioguide_id', value: 'S000148' },
     ],
   });
@@ -363,7 +456,7 @@ test('F11: open_dataset collects all per-filter issues, validates typed values a
   assert.deepEqual(opened[0], {
     id: 'congress_bills',
     filters: [
-      { column: 'congress', value: '119' },
+      altFilter,
       { column: 'sponsor_bioguide_id', value: 'S000148' },
     ],
   });
@@ -417,4 +510,159 @@ test('F11: open_dataset collects all per-filter issues, validates typed values a
     status: 'loading',
     table: 'federal_register',
   });
+});
+
+test('F9: createExplorerOpenHandler restarts failed unchanged queries, waits for new scanId, and surfaces scan completion state', async () => {
+  let loc = {
+    id: 'congress_bills',
+    filters: [{ column: 'congress', value: '119' }],
+    cursor: 0,
+    view: 'records',
+  };
+  let scanSeq = 1;
+  let retryCalls = 0;
+  let navigateCalls = 0;
+  // Simulate an Explorer state right after scan 1 FAILED on (congress_bills, congress=119).
+  let liveState = {
+    id: loc.id,
+    filters: loc.filters,
+    busy: false,
+    error: 'We couldn’t read this file. Network timeout.',
+    rows: [],
+    columns: ['bill_id'],
+    complete: false,
+    scanId: 1,
+  };
+
+  let nextScanOutcome = () => ({
+    rows: [],
+    error: 'We couldn’t read this file. Retry failed too.',
+    complete: false,
+  });
+
+  function launchAsyncScan(targetId, targetFilters) {
+    const seq = ++scanSeq;
+    // Note: clear error & mark busy just like Explorer's scan effect / retryRead.
+    liveState = { ...liveState, id: targetId, filters: targetFilters, busy: true, error: '', complete: false };
+    setTimeout(() => {
+      const outcome = nextScanOutcome();
+      liveState = {
+        ...liveState,
+        id: targetId,
+        filters: targetFilters,
+        busy: false,
+        rows: outcome.rows,
+        error: outcome.error,
+        complete: outcome.complete,
+        scanId: seq,
+      };
+    }, 4);
+  }
+
+  const explorerOpen = webmcp.createExplorerOpenHandler({
+    getLocation: () => loc,
+    navigate: (next) => {
+      navigateCalls++;
+      const depsChanged =
+        next.id !== loc.id ||
+        JSON.stringify(next.filters) !== JSON.stringify(loc.filters) ||
+        next.cursor !== loc.cursor ||
+        Boolean(loc.sort) ||
+        Boolean(loc.connection) ||
+        Boolean(loc.detail);
+      loc = { ...next };
+      // Mirror app/page.tsx: navigate clears error, and only starts a scan if scan-effect deps changed!
+      liveState = { ...liveState, id: next.id, filters: next.filters, error: '' };
+      if (depsChanged) launchAsyncScan(next.id, next.filters);
+    },
+    restartScan: () => {
+      retryCalls++;
+      launchAsyncScan(loc.id, loc.filters);
+    },
+  });
+
+  const tools = webmcp.buildExplorerTools({
+    catalog: sampleCatalog,
+    getState: () => liveState,
+    open: explorerOpen,
+    pollIntervalMs: 1,
+    maxPollAttempts: 30,
+  });
+  const openTool = tools.find((t) => t.name === 'open_dataset');
+
+  // 1. Reopening the exact same failed query restarts the scan and reports the fresh reader_error (NEVER stale empty rows!).
+  const retryFailure = await openTool.execute({
+    table: 'congress_bills',
+    filters: [{ column: 'congress', value: '119' }],
+  });
+  assert.equal(retryCalls, 1, 'same-query retry must invoke restartScan');
+  assert.equal(navigateCalls, 0);
+  assert.equal(retryFailure.kind, 'reader_error');
+  assert.match(retryFailure.error, /Retry failed too/);
+
+  // 2. Retrying the same query when the upstream recovers returns the fresh rows with explicit complete: true and no leaked scanId.
+  nextScanOutcome = () => ({
+    rows: [{ bill_id: '119-hr-1' }],
+    error: '',
+    complete: true,
+  });
+  const retryRecovery = await openTool.execute({
+    table: 'congress_bills',
+    filters: [{ column: 'congress', value: '119' }],
+  });
+  assert.equal(retryCalls, 2);
+  assert.equal(retryRecovery.rows.length, 1);
+  assert.equal(retryRecovery.rows[0].bill_id, '119-hr-1');
+  assert.equal(retryRecovery.complete, true);
+  assert.equal('scanId' in retryRecovery, false, 'internal scanId stays out of public read payload');
+
+  // 3. Same scan deps from `view: 'about'` switches view to 'records' AND restarts the scan!
+  loc = { ...loc, view: 'about' };
+  nextScanOutcome = () => ({
+    rows: [],
+    error: '',
+    complete: false,
+  });
+  const incompleteBounded = await openTool.execute({
+    table: 'congress_bills',
+    filters: [{ column: 'congress', value: '119' }],
+  });
+  assert.equal(loc.view, 'records');
+  assert.equal(retryCalls, 3, 'view-only change with same scan deps must still restart scan');
+  assert.deepEqual(incompleteBounded.rows, []);
+  assert.equal(incompleteBounded.complete, false, 'incomplete bounded scan must report complete: false');
+
+  // 4. Stale scanId cannot satisfy polling even if id/filters match and busy === false before new scan settles.
+  let staleRaceState = {
+    id: 'federal_register',
+    filters: [],
+    busy: false,
+    error: '',
+    rows: [],
+    columns: ['document_number'],
+    complete: false,
+    scanId: 10,
+  };
+  const staleRaceTools = webmcp.buildExplorerTools({
+    catalog: sampleCatalog,
+    getState: () => staleRaceState,
+    open: () => {
+      // Simulate React render lag: state stays busy=false & scanId=10 for 2 ticks before new scan 11 settles!
+      setTimeout(() => {
+        staleRaceState = {
+          ...staleRaceState,
+          rows: [{ document_number: '2026-0001' }],
+          complete: true,
+          scanId: 11,
+        };
+      }, 5);
+    },
+    pollIntervalMs: 1,
+    maxPollAttempts: 30,
+  });
+  const raceResult = await staleRaceTools.find((t) => t.name === 'open_dataset').execute({
+    table: 'federal_register',
+  });
+  assert.equal(raceResult.rows[0].document_number, '2026-0001');
+  assert.equal(raceResult.complete, true);
 });

@@ -18,12 +18,12 @@ const list=effects.find(n=>n.arguments[0].getText(ast).includes('setProgress(loc
 const unmount=effects.find(n=>n.arguments[0].getText(ast).includes('worker.current=null;listRunning.current=false;'));
 function harness(){
   const workers=[],changes=[];
-  const values={worker:{current:null},listRunning:{current:false},recordWorker:{current:null},lookupWorker:{current:null},
+  const values={worker:{current:null},listRunning:{current:false},activeScanSeq:{current:0},recordWorker:{current:null},lookupWorker:{current:null},
     table:{id:'fixture',columns:[],members:[],rows:3},catalog:[],publicationsPending:false,
     location:{cursor:0,filters:[]},activeColumns:['id'],navigation:[],URL,
     Worker:class {constructor(){this.terminations=0;workers.push(this);}postMessage(value){this.request=value;}terminate(){this.terminations++;}},
   };
-  for(const name of ['setBusy','setRows','setError','setProgress','setDone','setPositions','setNext'])values[name]=v=>changes.push([name,v]);
+  for(const name of ['setBusy','setRows','setError','setProgress','setDone','setPositions','setNext','setSettledScanId'])values[name]=v=>changes.push([name,v]);
   function execute(text){return new Function(...Object.keys(values),`return (${text.replaceAll('import.meta.url',"'file:///fixture/app/page.tsx'")})()`)(...Object.values(values));}
   return {values,workers,changes,run:()=>execute(list.arguments[0].getText(ast)),cancel:()=>execute(cancel.getText(ast)),unmount:()=>execute(unmount.arguments[0].getText(ast))()};
 }

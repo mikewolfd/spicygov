@@ -33,7 +33,7 @@ import {
 import { useCollection } from "@/lib/use-collection";
 import { SharedBrowse } from "@/components/shared-browse";
 import { TableProvenance } from "@/components/table-provenance";
-import { useExplorerTools } from "@/lib/webmcp";
+import { createExplorerOpenHandler, useExplorerTools } from "@/lib/webmcp";
 import { initial, readLocation, makeHref, type LocationState, type View } from '@/lib/explorer-location';
 import type { RecordSort } from '@/lib/record-sort';
 import {completeIdentity,type LookupResult} from '@/lib/record-lookup';
@@ -113,6 +113,10 @@ export default function Explorer() {
   const worker = useRef<Worker | null>(null),
     recordWorker = useRef<Worker | null>(null);
   const listRunning = useRef(false);
+  const activeScanSeq = useRef(0);
+  const [settledScanId, setSettledScanId] = useState(0);
+  const locationRef = useRef(location);
+  locationRef.current = location;
   const lookupWorker=useRef<Worker|null>(null),lookupRunning=useRef(false);
   const listRef = useRef<HTMLDivElement>(null);
   const recordScrollRef = useRef<HTMLDivElement>(null);
@@ -159,12 +163,76 @@ export default function Explorer() {
   function choose(id: string) {
     navigate({ id, filters: [], cursor: 0, view: "records" });
   }
+  function switchView(view: View) {
+    navigate({ ...location, view });
+  }
+  function applyFilter(column: string, value: string) {
+    if (!column || !value) return;
+    navigate({
+      ...location,
+      filters: [
+        ...location.filters.filter((f) => f.column !== column),
+        { column, value },
+      ],
+      cursor: 0,
+    });
+    setFilterOpen(false);
+  }
+  function removeFilter(target: Filter) {
+    navigate({
+      ...location,
+      filters: location.filters.filter((x) => x !== target),
+      cursor: 0,
+    });
+  }
+  function clearFilters() {
+    navigate({
+      ...location,
+      filters: [],
+      connection: undefined,
+      cursor: 0,
+      from: undefined,
+    });
+  }
+  function toggleColumn(column: string, checked: boolean) {
+    setColumns(
+      checked
+        ? [...activeColumns, column]
+        : activeColumns.filter((n) => n !== column),
+    );
+  }
   function sortBy(column: string) {
     const current = location.sort;
     const sort: RecordSort | undefined = current?.column !== column
       ? {column, direction: 'asc'}
       : current.direction === 'asc' ? {column, direction: 'desc'} : undefined;
     navigate({...location, sort, cursor: 0});
+  }
+  function clearSort() {
+    navigate({ ...location, sort: undefined, cursor: 0 });
+  }
+  function previousPage() {
+    navigate({
+      ...location,
+      cursor: location.trail?.at(-1) ?? 0,
+      trail: location.trail?.slice(0, -1) ?? [],
+    });
+  }
+  function nextPage() {
+    navigate({
+      ...location,
+      cursor: next,
+      trail: [...(location.trail ?? []), location.cursor],
+    });
+  }
+  function showRelatedRecords() {
+    navigate({ ...location, detail: undefined, mark: undefined, markText: undefined, markField: undefined });
+  }
+  function retryRead() {
+    setBusy(true);
+    setError("");
+    setDone(false);
+    setRetry((n) => n + 1);
   }
   useEffect(() => {
     setLocation(readLocation());
@@ -177,22 +245,41 @@ export default function Explorer() {
     return () => window.removeEventListener("popstate", pop);
   }, []);
   useEffect(() => {
-    if (catalogError) { setError(catalogError); setBusy(false); }
+    if (catalogError) {
+      setError(catalogError);
+      setDone(false);
+      setBusy(false);
+      setSettledScanId(++activeScanSeq.current);
+    }
   }, [catalogError]);
   useEffect(() => {
+    const scanSeq = ++activeScanSeq.current;
     if (!table) {
       if (catalog.length && !publicationsPending) {
         setBusy(false);
+        setDone(false);
         setError(
           "This dataset is not in the current publication. Choose a dataset from the collection.",
         );
+        setSettledScanId(scanSeq);
       }
       return;
     }
     if (table.recordsAvailable === false) {
-      setBusy(false); setRows([]); setError('Records are paused until the physical fields match this data release. You can still download the published file or reload the catalog.'); return;
+      setBusy(false);
+      setRows([]);
+      setDone(false);
+      setError('Records are paused until the physical fields match this data release. You can still download the published file or reload the catalog.');
+      setSettledScanId(scanSeq);
+      return;
     }
-    if(location.detail){setBusy(false);setRows([]);setError('');return;}
+    if (location.detail) {
+      setBusy(false);
+      setRows([]);
+      setError('');
+      setSettledScanId(scanSeq);
+      return;
+    }
     setBusy(true);
     setRows([]);
     setError("");
@@ -213,13 +300,16 @@ export default function Explorer() {
         setNext(d.cursor);
         setDone(d.done);
         setBusy(false);
+        setSettledScanId(scanSeq);
       }
       if (d.type === "error") {
         listRunning.current = false;
         w.terminate();
         worker.current = null;
         setError(`We couldn’t read this file. ${d.message}`);
+        setDone(false);
         setBusy(false);
+        setSettledScanId(scanSeq);
       }
     };
     w.onerror = () => {
@@ -228,7 +318,9 @@ export default function Explorer() {
       w.terminate();
       worker.current = null;
       setError("The Parquet reader stopped. Try reloading this dataset.");
+      setDone(false);
       setBusy(false);
+      setSettledScanId(scanSeq);
     };
     w.postMessage({
       table,
@@ -365,6 +457,7 @@ export default function Explorer() {
     setBusy(false);
     setError("Reading stopped. Retry to finish checking this dataset.");
     setDone(false);
+    setSettledScanId(++activeScanSeq.current);
   }
   useExplorerTools(
     catalog,
@@ -376,8 +469,14 @@ export default function Explorer() {
       rows,
       columns: activeColumns,
       sort: location.sort,
+      complete: done,
+      scanId: settledScanId,
     },
-    (id, filters) => navigate({ id, filters, cursor: 0, view: "records" }),
+    createExplorerOpenHandler({
+      getLocation: () => locationRef.current,
+      navigate,
+      restartScan: retryRead,
+    }),
   );
   const datasets = recordDatasets(catalog);
   const matching = datasets.filter((t) =>
@@ -493,7 +592,7 @@ export default function Explorer() {
           {sidebar}
         </aside>
         <main className="main-pane" id="explorer">
-          {publicationWarnings.map(warning => <p className="metadata-status" role="status" key={warning}>{warning} <button onClick={() => setRetry(retry + 1)}>Reload catalog</button></p>)}
+          {publicationWarnings.map(warning => <p className="metadata-status" role="status" key={warning}>{warning} <button onClick={retryRead}>Reload catalog</button></p>)}
           <div className="breadcrumb">
             Collection <ChevronRight size={13} />
             {table?.group ?? "Congress"}
@@ -524,7 +623,7 @@ export default function Explorer() {
                 ? "Choose another dataset to keep exploring."
                 : "Loading the published collection…")}
           </p>
-          {table?.recordsAvailable === false ? <p className="metadata-status" role="status">Physical fields could not be confirmed for this release. <button onClick={() => setRetry(retry + 1)}>Reload catalog</button></p> : table && tableMetadataMessage(table.metadataState) && <p className="metadata-status" role="status">{tableMetadataMessage(table.metadataState)} {table.metadataState === "unavailable" && <button onClick={() => setRetry(retry + 1)}>Try again</button>}</p>}
+          {table?.recordsAvailable === false ? <p className="metadata-status" role="status">Physical fields could not be confirmed for this release. <button onClick={retryRead}>Reload catalog</button></p> : table && tableMetadataMessage(table.metadataState) && <p className="metadata-status" role="status">{tableMetadataMessage(table.metadataState)} {table.metadataState === "unavailable" && <button onClick={retryRead}>Try again</button>}</p>}
           <div className="table-meta">
             <span>{table ? count(table.rows) : "—"} {table ? tableCountUnit(table) : 'records'}</span>
             <span>{table?.recordsAvailable === false ? "Fields unavailable" : `${table?.columns.length ?? "—"} fields`}</span>
@@ -534,7 +633,7 @@ export default function Explorer() {
           </div>
           <Tabs
             value={location.view}
-            onValueChange={(v) => navigate({ ...location, view: v as View })}
+            onValueChange={(v) => switchView(v as View)}
             className="explorer-tabs"
           >
             <TabsList variant="line" className="view-tabs">
@@ -550,7 +649,7 @@ export default function Explorer() {
             </TabsList>
           </Tabs>
           {table && <SharedBrowse key={table.id} table={table} catalog={catalog} filters={location.filters} onOpen={browse} />}
-          {location.view === 'records'&&location.detail&&<div className="section-intro"><h2>Record view</h2><p>Checking this complete identity against the current publication.</p><Button variant="outline" onClick={()=>navigate({...location,detail:undefined})}>Show related records</Button></div>}
+          {location.view === 'records'&&location.detail&&<div className="section-intro"><h2>Record view</h2><p>Checking this complete identity against the current publication.</p><Button variant="outline" onClick={showRelatedRecords}>Show related records</Button></div>}
           {location.view === "records" && !location.detail && (
             <>
               <div className="table-toolbar">
@@ -566,18 +665,7 @@ export default function Explorer() {
                       <form
                         onSubmit={(e) => {
                           e.preventDefault();
-                          if (!filterColumn || !filterValue) return;
-                          navigate({
-                            ...location,
-                            filters: [
-                              ...location.filters.filter(
-                                (f) => f.column !== filterColumn,
-                              ),
-                              { column: filterColumn, value: filterValue },
-                            ],
-                            cursor: 0,
-                          });
-                          setFilterOpen(false);
+                          applyFilter(filterColumn, filterValue);
                         }}
                       >
                         <label htmlFor="filter-field">Field</label>
@@ -623,11 +711,7 @@ export default function Explorer() {
                               activeColumns.includes(c.name)
                             }
                             onCheckedChange={(checked) =>
-                              setColumns(
-                                checked
-                                  ? [...activeColumns, c.name]
-                                  : activeColumns.filter((n) => n !== c.name),
-                              )
+                              toggleColumn(c.name, Boolean(checked))
                             }
                           />
                           <span>{c.name}</span>
@@ -640,7 +724,7 @@ export default function Explorer() {
               {location.sort && (
                 <div className="sort-status">
                   <span>Sorted by <strong>{location.sort.column}</strong> · {location.sort.direction === 'asc' ? 'Ascending' : 'Descending'} · Missing values last</span>
-                  <button onClick={() => navigate({...location, sort: undefined, cursor: 0})} aria-label="Clear sort">Clear <X size={13} /></button>
+                  <button onClick={clearSort} aria-label="Clear sort">Clear <X size={13} /></button>
                 </div>
               )}
               {!!(location.filters.length || location.connection) && (
@@ -649,13 +733,7 @@ export default function Explorer() {
                     <button
                       key={f.column}
                       title="Remove filter"
-                      onClick={() =>
-                        navigate({
-                          ...location,
-                          filters: location.filters.filter((x) => x !== f),
-                          cursor: 0,
-                        })
-                      }
+                      onClick={() => removeFilter(f)}
                     >
                       <span>
                         {f.column} = <b>{f.value}</b>
@@ -771,7 +849,7 @@ export default function Explorer() {
                     <p>{error}</p>
                     <Button
                       variant="outline"
-                      onClick={() => setRetry((n) => n + 1)}
+                      onClick={retryRead}
                     >
                       <RefreshCw /> Retry
                     </Button>
@@ -793,15 +871,7 @@ export default function Explorer() {
                     {!!(location.filters.length || location.connection) && (
                       <Button
                         variant="outline"
-                        onClick={() =>
-                          navigate({
-                            ...location,
-                            filters: [],
-                            connection: undefined,
-                            cursor: 0,
-                            from: undefined,
-                          })
-                        }
+                        onClick={clearFilters}
                       >
                         Clear filters
                       </Button>
@@ -820,13 +890,7 @@ export default function Explorer() {
                     variant="ghost"
                     size="sm"
                     disabled={busy || location.cursor === 0}
-                    onClick={() =>
-                      navigate({
-                        ...location,
-                        cursor: location.trail?.at(-1) ?? 0,
-                        trail: location.trail?.slice(0, -1) ?? [],
-                      })
-                    }
+                    onClick={previousPage}
                   >
                     <ChevronLeft /> Previous
                   </Button>
@@ -834,13 +898,7 @@ export default function Explorer() {
                     variant="ghost"
                     size="sm"
                     disabled={busy || done || !!error}
-                    onClick={() =>
-                      navigate({
-                        ...location,
-                        cursor: next,
-                        trail: [...(location.trail ?? []), location.cursor],
-                      })
-                    }
+                    onClick={nextPage}
                   >
                     Next <ChevronRight />
                   </Button>
@@ -1000,7 +1058,7 @@ export default function Explorer() {
             recordWorker.current?.terminate();
             stopLookup();
             setRecord(null);
-            if(location.detail){if(location.from)window.history.back();else navigate({...location,detail:undefined,mark:undefined,markText:undefined,markField:undefined});}
+            if(location.detail){if(location.from)window.history.back();else showRelatedRecords();}
             else clearMarkLocation();
           }
         }}
@@ -1030,7 +1088,7 @@ export default function Explorer() {
               {lookup?.status==='ambiguous'&&<p>Multiple records match this identity. No single record was selected.</p>}
               {lookup?.status==='incomplete'&&<><p>The lookup is incomplete. {lookup.positions.length?'One match has been found; remaining records must be checked.':'No match in the checked records.'}</p><Button onClick={()=>findRecord(lookup.cursor,lookup.positions)}>Continue checking</Button></>}
               {recordError&&<Button variant="outline" onClick={()=>findRecord()}>Retry lookup</Button>}
-              <Button variant="outline" onClick={()=>navigate({...location,detail:undefined})}>Show related records</Button>
+              <Button variant="outline" onClick={showRelatedRecords}>Show related records</Button>
             </div>}
             {table?.id === 'bill_versions' && record && !recordBusy && !recordError && <BillPrintingSource row={record} />}
             {record &&
