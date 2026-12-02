@@ -19,7 +19,11 @@ export type ExplorerToolState = {
   sort?: RecordSort;
   /** Whether the scan reached the end of the dataset (`false` when bounded/incomplete). */
   complete?: boolean;
-  /** Monotonic scan sequence ID identifying which settled scan produced this state. */
+  /** Separate catalog-reload error status, kept distinct from worker scan settlement. */
+  catalogError?: string;
+  /** Monotonic sequence ID of the latest active/requested list scan. */
+  activeScanId?: number;
+  /** Monotonic sequence ID of the worker scan that settled into `rows`/`error`/`complete`. */
   scanId?: number;
 };
 
@@ -36,13 +40,14 @@ export interface ExplorerOpenLocation {
 /**
  * Create the `open_dataset` callback wired into Explorer.
  *
- * When the requested `(id, filters)` matches the active first-page scan's
+ * Allocates and returns a unique monotonic scan request ID for every call, and
+ * when the requested `(id, filters)` matches the active first-page scan's
  * effect dependencies, explicitly restarts the scan (`restartScan`) instead of
- * only calling `navigate` so retrying a failed or bounded unchanged query
- * always launches a fresh worker scan and advances `scanId`.
+ * only calling `navigate`.
  */
 export function createExplorerOpenHandler(deps: {
   getLocation: () => ExplorerOpenLocation;
+  allocateScanId: () => number;
   navigate: (next: {
     id: string;
     filters: Filter[];
@@ -50,8 +55,9 @@ export function createExplorerOpenHandler(deps: {
     view: "records";
   }) => void;
   restartScan: () => void;
-}): (id: string, filters: Filter[]) => void {
+}): (id: string, filters: Filter[]) => number {
   return (id, filters) => {
+    const requestedScanId = deps.allocateScanId();
     const current = deps.getLocation();
     const sameScanDeps =
       current.id === id &&
@@ -68,6 +74,7 @@ export function createExplorerOpenHandler(deps: {
     } else {
       deps.navigate({ id, filters, cursor: 0, view: "records" });
     }
+    return requestedScanId;
   };
 }
 
@@ -131,6 +138,8 @@ export const WEBMCP_UNEXPOSED_ACTIONS: Readonly<Record<string, string>> = {
     "Running or resuming an exact complete-identity drawer lookup belongs to deep-linked record inspection in the UI.",
   "explorer.exit_record_detail":
     "Leaving single-record detail view to show related table rows is an interactive drawer transition.",
+  "explorer.close_record_drawer":
+    "Closing the record drawer cancels drawer workers and returns browser history or clears active highlights.",
   "explorer.follow_connection":
     "Following scalar record joins transitions browser history from a selected row in the UI.",
   "explorer.browse_connection":
@@ -549,12 +558,20 @@ export type OpenDatasetToolError =
       filters: Filter[];
       state: unknown;
       hint: string;
+    }
+  | {
+      error: string;
+      kind: "superseded";
+      table: string;
+      filters: Filter[];
+      state: unknown;
+      hint: string;
     };
 
 export interface BuildExplorerToolsOptions {
   catalog: Dataset[];
   getState: () => ExplorerToolState;
-  open: (id: string, filters: Filter[]) => void;
+  open: (id: string, filters: Filter[]) => number | void;
   pollIntervalMs?: number;
   maxPollAttempts?: number;
 }
@@ -574,9 +591,14 @@ export function buildExplorerTools({
   const surfaceTool = toolRef([...WEBMCP_TOOL_NAMES]);
   const readName = surfaceTool("read_explorer") as "read_explorer";
   const openName = surfaceTool("open_dataset") as "open_dataset";
+  let latestToolScanId = 0;
 
   const read = () => {
-    const { scanId: _scanId, ...publicState } = getState();
+    const {
+      scanId: _scanId,
+      activeScanId: _activeScanId,
+      ...publicState
+    } = getState();
     return JSON.parse(
       JSON.stringify(
         {
@@ -742,23 +764,20 @@ export function buildExplorerTools({
 
         for (let index = 0; index < filters.length; index++) {
           const candidate = filters[index];
-          const extraFilterKeys =
-            candidate && typeof candidate === "object" && !Array.isArray(candidate)
-              ? Object.keys(candidate as Record<string, unknown>).filter(
-                  (k) => !allowedFilterKeys.includes(k),
-                )
-              : [];
+          const isObj = Boolean(
+            candidate && typeof candidate === "object" && !Array.isArray(candidate),
+          );
+          const rec = isObj ? (candidate as Record<string, unknown>) : undefined;
+          const extraFilterKeys = rec
+            ? Object.keys(rec).filter((k) => !allowedFilterKeys.includes(k))
+            : [];
           const shapeValid = validFilter(candidate);
           let hasFilterIssue = false;
+          const rawColumn =
+            rec && typeof rec.column === "string" ? rec.column : undefined;
 
           if (!shapeValid || extraFilterKeys.length > 0) {
             hasFilterIssue = true;
-            const rawColumn =
-              candidate &&
-              typeof candidate === "object" &&
-              typeof (candidate as { column?: unknown }).column === "string"
-                ? (candidate as { column: string }).column
-                : undefined;
             const colSuggestions =
               !shapeValid && rawColumn && !columnTypes.has(rawColumn)
                 ? nearestNames(rawColumn, columnNames, 5)
@@ -772,26 +791,42 @@ export function buildExplorerTools({
               ...(rawColumn !== undefined ? { column: rawColumn } : {}),
               ...(colSuggestions?.length ? { suggestions: colSuggestions } : {}),
             });
-            // If the filter's core fields are unreadable, we cannot validate column/values further;
-            // if only extra keys were present, keep checking column & typed values so all issues return together.
-            if (!shapeValid) continue;
           }
 
-          const colType = columnTypes.get(candidate.column);
-          if (colType === undefined) {
-            invalidColumns.push({
-              index,
-              column: candidate.column,
-              suggestions: nearestNames(candidate.column, columnNames, 5),
-            });
+          if (rawColumn === undefined) {
             continue;
           }
 
-          // Share the reader's exact effective-literal rule (`values ?? [value]`) and column-type rules.
-          const rawValues = effectiveFilterValues(candidate);
+          const colType = columnTypes.get(rawColumn);
+          if (colType === undefined) {
+            // Avoid double-reporting an unknown column when `!shapeValid` already reported suggestions on invalidFilters.
+            if (shapeValid) {
+              invalidColumns.push({
+                index,
+                column: rawColumn,
+                suggestions: nearestNames(rawColumn, columnNames, 5),
+              });
+            }
+            continue;
+          }
+
+          // Determine independently readable effective literals even when another field failed shape validation.
+          let readableValues: string[] = [];
+          if (shapeValid) {
+            readableValues = effectiveFilterValues(candidate);
+          } else if (rec) {
+            if (Array.isArray(rec.values)) {
+              readableValues = rec.values.filter(
+                (v): v is string => typeof v === "string",
+              );
+            } else if (rec.values === undefined && typeof rec.value === "string") {
+              readableValues = [rec.value];
+            }
+          }
+
           const badLiterals: string[] = [];
           let firstReason = "";
-          for (const literal of rawValues) {
+          for (const literal of readableValues) {
             const check = validateFilterValue(literal, colType);
             if (!check.ok) {
               if (!badLiterals.includes(literal)) badLiterals.push(literal);
@@ -801,7 +836,7 @@ export function buildExplorerTools({
           if (badLiterals.length > 0) {
             invalidValues.push({
               index,
-              column: candidate.column,
+              column: rawColumn,
               type: colType,
               invalid_values: badLiterals,
               reason: firstReason,
@@ -809,7 +844,7 @@ export function buildExplorerTools({
             continue;
           }
 
-          if (!hasFilterIssue) {
+          if (!hasFilterIssue && shapeValid) {
             normalizedFilters.push({
               column: candidate.column,
               value: candidate.value,
@@ -882,15 +917,40 @@ export function buildExplorerTools({
         }
 
         const priorScanId = getState().scanId;
-        open(dataset.id, normalizedFilters);
+        const returnedScanId = open(dataset.id, normalizedFilters);
+        const requestedScanId =
+          typeof returnedScanId === "number" && Number.isSafeInteger(returnedScanId)
+            ? returnedScanId
+            : undefined;
+        if (requestedScanId !== undefined && requestedScanId > latestToolScanId) {
+          latestToolScanId = requestedScanId;
+        }
         for (let i = 0; i < maxPollAttempts; i++) {
           await new Promise((r) => setTimeout(r, pollIntervalMs));
           const s = getState();
-          const scanAdvanced =
-            priorScanId === undefined ||
-            (s.scanId !== undefined && s.scanId !== priorScanId);
+          const superseded =
+            requestedScanId !== undefined &&
+            (latestToolScanId > requestedScanId ||
+              (s.activeScanId !== undefined && s.activeScanId > requestedScanId) ||
+              (s.scanId !== undefined && s.scanId > requestedScanId));
+          if (superseded) {
+            const err: OpenDatasetToolError = {
+              error: `The requested scan for "${dataset.id}" was superseded by a newer Explorer action or tool call.`,
+              kind: "superseded",
+              table: dataset.id,
+              filters: normalizedFilters,
+              state: read(),
+              hint: `Read the latest Explorer state via ${readName} or retry ${openName} if you still need this query.`,
+            };
+            return err;
+          }
+          const scanMatched =
+            requestedScanId !== undefined
+              ? s.scanId === requestedScanId
+              : priorScanId === undefined ||
+                (s.scanId !== undefined && s.scanId !== priorScanId);
           if (
-            scanAdvanced &&
+            scanMatched &&
             s.id === dataset.id &&
             JSON.stringify(s.filters) === JSON.stringify(normalizedFilters) &&
             !s.busy
@@ -934,7 +994,7 @@ export function registerExplorerTools(
 export function useExplorerTools(
   catalog: Dataset[],
   state: ExplorerToolState,
-  open: (id: string, filters: Filter[]) => void,
+  open: (id: string, filters: Filter[]) => number | void,
 ) {
   const current = useRef(state),
     action = useRef(open);

@@ -82,6 +82,11 @@ export const EXPLORER_COMMANDS = {
     symbol: "function showRelatedRecords(",
     summary: "Leave exact single-record detail view to browse matching records in the table.",
   },
+  "explorer.close_record_drawer": {
+    source: "app/page.tsx",
+    symbol: "function closeRecordDrawer(",
+    summary: "Close the record detail drawer, stop record workers, and return or clear active marks.",
+  },
   "explorer.follow_connection": {
     source: "app/page.tsx",
     symbol: "function follow(",

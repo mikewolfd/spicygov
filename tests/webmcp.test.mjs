@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { build } from 'esbuild';
+import ts from 'typescript';
 
 async function loadCjs(path) {
   const { outputFiles } = await build({
@@ -88,30 +89,171 @@ function sampleArgs(contract) {
   );
 }
 
-function discoverExplorerHandlers(source) {
-  const explorerStart = source.indexOf('export default function Explorer()');
-  assert.ok(explorerStart >= 0, 'Explorer component must exist');
-  const body = source.slice(explorerStart);
-  const jsxStart = body.indexOf('\n  return (');
-  assert.ok(jsxStart >= 0, 'Explorer JSX return must exist');
-  const logic = body.slice(0, jsxStart);
-  const jsx = body.slice(jsxStart);
+const EPHEMERAL_UI_SETTERS = new Set([
+  'setSearch',
+  'setFilterOpen',
+  'setFilterColumn',
+  'setFilterValue',
+  'setMobile',
+]);
 
-  const declared = [];
-  for (const match of logic.matchAll(/^\s{2}function\s+([A-Za-z0-9_]+)\(/gm)) {
-    const name = match[1];
-    if (!explorerActions.EXPLORER_INTERNAL_HELPERS.has(name)) {
-      declared.push(`function ${name}(`);
+const INTERACTIVE_JSX_PROPS = new Set([
+  'onClick',
+  'onSubmit',
+  'onValueChange',
+  'onCheckedChange',
+  'onOpenChange',
+  'onOpen',
+  'onChange',
+]);
+
+const DIRECT_INLINE_MUTATION_NAMES = new Set([
+  'navigate',
+  'setLocation',
+  'setColumns',
+  'setRetry',
+  'setRecord',
+  'setRows',
+  'setBusy',
+  'setError',
+  'setDone',
+  'setLookup',
+  'setRecordBusy',
+  'setRecordError',
+  'setSettledScanId',
+  'stopLookup',
+  'clearMarkLocation',
+]);
+
+/**
+ * Inspect `app/page.tsx` using the TypeScript Compiler AST to verify that:
+ * 1. Every interactive JSX event binding (direct function ref, arrow wrapper,
+ *    or component action prop) only invokes inventoried Explorer commands or
+ *    explicitly ephemeral local-input setters — never uninventoried arrow
+ *    handlers or direct inline state/history/worker mutations.
+ * 2. Every `app/page.tsx` command in `commands` corresponds to a real wired
+ *    AST node (function/arrow declaration, tool hook call, or JSX icon element).
+ */
+function auditExplorerAstSurface(source, commands) {
+  const ast = ts.createSourceFile('app/page.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let explorerNode = null;
+  function findExplorer(node) {
+    if (ts.isFunctionDeclaration(node) && node.name?.text === 'Explorer') {
+      explorerNode = node;
+      return;
+    }
+    ts.forEachChild(node, findExplorer);
+  }
+  findExplorer(ast);
+  assert.ok(explorerNode?.body, 'Explorer component declaration must exist in app/page.tsx');
+
+  // Collect all top-level callable declarations inside Explorer (both `function` and `const fn = () => ...`).
+  const declaredHandlers = new Set();
+  for (const stmt of explorerNode.body.statements) {
+    if (ts.isFunctionDeclaration(stmt) && stmt.name) {
+      declaredHandlers.add(stmt.name.text);
+    } else if (ts.isVariableStatement(stmt)) {
+      for (const decl of stmt.declarationList.declarations) {
+        if (
+          ts.isIdentifier(decl.name) &&
+          decl.initializer &&
+          (ts.isArrowFunction(decl.initializer) || ts.isFunctionExpression(decl.initializer))
+        ) {
+          declaredHandlers.add(decl.name.text);
+        }
+      }
     }
   }
+
+  const wiredHandlers = new Set();
+  const calledHooks = new Set();
+  const jsxTags = new Set();
   const inlineMutations = [];
-  for (const match of jsx.matchAll(/\b(?:navigate|setColumns|setRetry)\s*\(/g)) {
-    inlineMutations.push(match[0]);
+
+  function inspectEventExpr(expr) {
+    if (ts.isIdentifier(expr)) {
+      const name = expr.text;
+      if (DIRECT_INLINE_MUTATION_NAMES.has(name)) {
+        inlineMutations.push(name);
+      } else if (!EPHEMERAL_UI_SETTERS.has(name) && declaredHandlers.has(name)) {
+        wiredHandlers.add(name);
+      }
+      return;
+    }
+    function visitHandlerBody(node) {
+      if (ts.isCallExpression(node)) {
+        const callee = node.expression;
+        if (ts.isIdentifier(callee)) {
+          const name = callee.text;
+          if (DIRECT_INLINE_MUTATION_NAMES.has(name)) {
+            inlineMutations.push(`${name}()`);
+          } else if (!EPHEMERAL_UI_SETTERS.has(name) && declaredHandlers.has(name)) {
+            wiredHandlers.add(name);
+          }
+        } else if (ts.isPropertyAccessExpression(callee)) {
+          const full = callee.getText(ast);
+          if (
+            full.startsWith('window.history.') ||
+            full.includes('worker.current') ||
+            full.includes('recordWorker.current') ||
+            full.includes('lookupWorker.current')
+          ) {
+            inlineMutations.push(`${full}()`);
+          }
+        }
+      }
+      ts.forEachChild(node, visitHandlerBody);
+    }
+    visitHandlerBody(expr);
   }
-  return { declared, inlineMutations };
+
+  function walkExplorer(node) {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      calledHooks.add(node.expression.text);
+    }
+    if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && ts.isIdentifier(node.tagName)) {
+      jsxTags.add(node.tagName.text);
+    }
+    if (ts.isJsxAttribute(node) && ts.isIdentifier(node.name) && INTERACTIVE_JSX_PROPS.has(node.name.text)) {
+      if (node.initializer && ts.isJsxExpression(node.initializer) && node.initializer.expression) {
+        inspectEventExpr(node.initializer.expression);
+      }
+    }
+    ts.forEachChild(node, walkExplorer);
+  }
+  walkExplorer(explorerNode.body);
+
+  const inventoriedNames = new Set();
+  const unwiredInAst = [];
+  for (const [id, entry] of Object.entries(commands)) {
+    if (entry.source !== 'app/page.tsx') continue;
+    const fnMatch = /^function\s+([A-Za-z0-9_]+)\($/.exec(entry.symbol);
+    if (fnMatch) {
+      const fnName = fnMatch[1];
+      inventoriedNames.add(fnName);
+      if (!declaredHandlers.has(fnName) || !wiredHandlers.has(fnName)) {
+        unwiredInAst.push(`${id} (${fnName})`);
+      }
+    } else if (entry.symbol === 'useExplorerTools') {
+      if (!calledHooks.has('useExplorerTools')) unwiredInAst.push(id);
+    } else {
+      if (!jsxTags.has(entry.symbol)) unwiredInAst.push(id);
+    }
+  }
+
+  const missingFromInventory = [...wiredHandlers]
+    .filter((name) => !inventoriedNames.has(name))
+    .sort();
+
+  return {
+    wiredHandlers,
+    missingFromInventory,
+    unwiredInAst: unwiredInAst.sort(),
+    inlineMutations: [...new Set(inlineMutations)].sort(),
+  };
 }
 
-test('F7: closed-world WebMCP surface manifest reconciles against automatic app/page.tsx handler discovery', () => {
+test('F5 & F7: closed-world WebMCP surface manifest reconciles against TypeScript AST JSX event-binding audit', () => {
   const registered = [];
   const lifecycle = webmcp.registerExplorerTools(
     {
@@ -151,8 +293,7 @@ test('F7: closed-world WebMCP surface manifest reconciles against automatic app/
     missingActions: [],
   });
 
-  // Verify every declared Explorer command exists in its source file, and automatically discover
-  // ALL interactive handlers in app/page.tsx (with zero inline navigate/setColumns/setRetry mutations in JSX).
+  // Verify non-page source entries exist and run full TypeScript AST audit on `app/page.tsx`.
   const sourceCache = new Map();
   const readSource = (relPath) => {
     if (!sourceCache.has(relPath)) {
@@ -167,37 +308,46 @@ test('F7: closed-world WebMCP surface manifest reconciles against automatic app/
     );
   }
   const pageSource = readSource('app/page.tsx');
-  const discovered = discoverExplorerHandlers(pageSource);
-  assert.ok(discovered.declared.length >= 16, `expected all Explorer command handlers, got ${discovered.declared.length}`);
-  assert.deepEqual(
-    discovered.inlineMutations,
-    [],
-    'JSX must invoke named Explorer command handlers rather than uninventoried inline navigate/setColumns/setRetry mutations',
-  );
-  const inventoriedSymbols = new Set(
-    Object.values(explorerActions.EXPLORER_COMMANDS).map((entry) => entry.symbol),
-  );
-  for (const fnSig of discovered.declared) {
-    assert.ok(
-      inventoriedSymbols.has(fnSig),
-      `discovered Explorer handler ${fnSig} must be inventoried in lib/explorer-actions.ts`,
-    );
-  }
+  const audit = auditExplorerAstSurface(pageSource, explorerActions.EXPLORER_COMMANDS);
+  assert.ok(audit.wiredHandlers.size >= 17, `expected all wired Explorer commands, got ${audit.wiredHandlers.size}`);
+  assert.deepEqual(audit.missingFromInventory, [], 'every JSX-wired Explorer handler must be inventoried');
+  assert.deepEqual(audit.unwiredInAst, [], 'every inventoried app/page.tsx command must be wired in AST');
+  assert.deepEqual(audit.inlineMutations, [], 'JSX event bindings must not perform uninventoried inline state/history mutations');
 
-  // Real negative assertions: adding an uninventoried named handler OR inline JSX mutation is caught immediately.
-  const simulatedWithNewCommand =
-    pageSource.replace('  function choose(', '  function exportCsv() {}\n  function choose(');
-  const discoveredWithNew = discoverExplorerHandlers(simulatedWithNewCommand);
-  assert.ok(
-    discoveredWithNew.declared.some((sig) => !inventoriedSymbols.has(sig)),
-    'uninventoried Explorer command handler must be detected by discovery',
+  // Real negative assertions:
+  // 1. Removing a real bound command entry from the inventory causes AST audit to fail naming that command!
+  const withoutCloseDrawer = { ...explorerActions.EXPLORER_COMMANDS };
+  delete withoutCloseDrawer['explorer.close_record_drawer'];
+  assert.deepEqual(
+    auditExplorerAstSurface(pageSource, withoutCloseDrawer).missingFromInventory,
+    ['closeRecordDrawer'],
   );
-  const simulatedWithInlineMutation =
-    pageSource.replace('<ChevronRight />', '<button onClick={() => navigate(location)} />');
-  assert.ok(
-    discoverExplorerHandlers(simulatedWithInlineMutation).inlineMutations.length > 0,
-    'uninventoried inline JSX navigate() mutation must be detected by discovery',
+  const withoutApplyFilter = { ...explorerActions.EXPLORER_COMMANDS };
+  delete withoutApplyFilter['explorer.apply_filter'];
+  assert.deepEqual(
+    auditExplorerAstSurface(pageSource, withoutApplyFilter).missingFromInventory,
+    ['applyFilter'],
   );
+
+  // 2. Wiring an uninventoried arrow handler in JSX is caught by AST inspection!
+  const withArrowCommand = pageSource
+    .replace('  function choose(', '  const exportCsv = () => setRetry(1);\n  function choose(')
+    .replace('<ChevronRight />', '<button onClick={exportCsv} /><ChevronRight />');
+  assert.deepEqual(
+    auditExplorerAstSurface(withArrowCommand, explorerActions.EXPLORER_COMMANDS).missingFromInventory,
+    ['exportCsv'],
+  );
+
+  // 3. Direct inline state/history mutations in JSX (e.g. window.history.back() or setDone()) are caught!
+  const withInlineHistory = pageSource.replace(
+    '<ChevronRight />',
+    '<button onClick={() => { window.history.back(); setDone(true); }} /><ChevronRight />',
+  );
+  assert.deepEqual(
+    auditExplorerAstSurface(withInlineHistory, explorerActions.EXPLORER_COMMANDS).inlineMutations,
+    ['setDone()', 'window.history.back()'],
+  );
+
   assert.deepEqual(
     webmcp.diffWebMcpSurface(names, [...explorerActions.EXPLORER_COMMAND_IDS, 'explorer.export_csv']).unknownActions,
     ['explorer.export_csv'],
@@ -206,7 +356,7 @@ test('F7: closed-world WebMCP surface manifest reconciles against automatic app/
   // Every intentionally unexposed action must carry a substantive rationale and stay disjoint from wrapped actions.
   const wrappedKeys = Object.keys(webmcp.WEBMCP_WRAPPED_ACTIONS);
   const unexposedEntries = Object.entries(webmcp.WEBMCP_UNEXPOSED_ACTIONS);
-  assert.ok(unexposedEntries.length >= 16);
+  assert.ok(unexposedEntries.length >= 17);
   for (const [action, reason] of unexposedEntries) {
     assert.ok(reason.trim().length > 20, `${action} needs a clear rationale`);
     assert.ok(!wrappedKeys.includes(action), `${action} cannot be both wrapped and unexposed`);
@@ -402,6 +552,17 @@ test('F11: open_dataset collects all per-filter issues, validates typed values a
   assert.equal(extraAndBadCol.invalid_columns.length, 1);
   assert.equal(extraAndBadCol.invalid_columns[0].suggestions[0], 'title');
 
+  // F6: Known column with non-string primary `value` AND readable string `values[]` still validates the effective literals in ONE response!
+  const badShapeAndBadAlt = await openTool.execute({
+    table: 'congress_bills',
+    filters: [{ column: 'congress', value: 119, values: ['119', 'not-an-int'] }],
+  });
+  assert.equal(badShapeAndBadAlt.kind, 'invalid_filters');
+  assert.equal(badShapeAndBadAlt.invalid_filters.length, 1);
+  assert.equal(badShapeAndBadAlt.invalid_values.length, 1);
+  assert.equal(badShapeAndBadAlt.invalid_values[0].column, 'congress');
+  assert.deepEqual(badShapeAndBadAlt.invalid_values[0].invalid_values, ['not-an-int']);
+
   // 4. Mixed errors across multiple filter entries return ALL actionable issues in ONE response.
   const mixed = await openTool.execute({
     table: 'congress_bills',
@@ -512,14 +673,16 @@ test('F11: open_dataset collects all per-filter issues, validates typed values a
   });
 });
 
-test('F9: createExplorerOpenHandler restarts failed unchanged queries, waits for new scanId, and surfaces scan completion state', async () => {
+test('F2 & F9: createExplorerOpenHandler binds outcomes to requestedScanId, reports supersession on concurrent sort/tool calls, and isolates catalogError', async () => {
   let loc = {
     id: 'congress_bills',
     filters: [{ column: 'congress', value: '119' }],
     cursor: 0,
     view: 'records',
   };
-  let scanSeq = 1;
+  let activeScanSeq = 1;
+  let pendingRequestedScanId = null;
+  let activeTimer = null;
   let retryCalls = 0;
   let navigateCalls = 0;
   // Simulate an Explorer state right after scan 1 FAILED on (congress_bills, congress=119).
@@ -531,6 +694,7 @@ test('F9: createExplorerOpenHandler restarts failed unchanged queries, waits for
     rows: [],
     columns: ['bill_id'],
     complete: false,
+    activeScanId: 1,
     scanId: 1,
   };
 
@@ -538,29 +702,52 @@ test('F9: createExplorerOpenHandler restarts failed unchanged queries, waits for
     rows: [],
     error: 'We couldn’t read this file. Retry failed too.',
     complete: false,
+    delayMs: 5,
   });
 
-  function launchAsyncScan(targetId, targetFilters) {
-    const seq = ++scanSeq;
-    // Note: clear error & mark busy just like Explorer's scan effect / retryRead.
-    liveState = { ...liveState, id: targetId, filters: targetFilters, busy: true, error: '', complete: false };
-    setTimeout(() => {
-      const outcome = nextScanOutcome();
+  function launchAsyncScan(targetId, targetFilters, sort) {
+    if (activeTimer) {
+      clearTimeout(activeTimer);
+      activeTimer = null;
+    }
+    const seq = pendingRequestedScanId !== null ? pendingRequestedScanId : ++activeScanSeq;
+    pendingRequestedScanId = null;
+    const outcome = nextScanOutcome();
+    liveState = {
+      ...liveState,
+      id: targetId,
+      filters: targetFilters,
+      sort,
+      busy: true,
+      error: '',
+      complete: false,
+      activeScanId: activeScanSeq,
+    };
+    activeTimer = setTimeout(() => {
+      activeTimer = null;
       liveState = {
         ...liveState,
         id: targetId,
         filters: targetFilters,
+        sort,
         busy: false,
         rows: outcome.rows,
         error: outcome.error,
         complete: outcome.complete,
+        activeScanId: activeScanSeq,
         scanId: seq,
       };
-    }, 4);
+    }, outcome.delayMs ?? 5);
   }
 
   const explorerOpen = webmcp.createExplorerOpenHandler({
     getLocation: () => loc,
+    allocateScanId: () => {
+      const id = ++activeScanSeq;
+      pendingRequestedScanId = id;
+      liveState = { ...liveState, activeScanId: id };
+      return id;
+    },
     navigate: (next) => {
       navigateCalls++;
       const depsChanged =
@@ -571,13 +758,12 @@ test('F9: createExplorerOpenHandler restarts failed unchanged queries, waits for
         Boolean(loc.connection) ||
         Boolean(loc.detail);
       loc = { ...next };
-      // Mirror app/page.tsx: navigate clears error, and only starts a scan if scan-effect deps changed!
-      liveState = { ...liveState, id: next.id, filters: next.filters, error: '' };
-      if (depsChanged) launchAsyncScan(next.id, next.filters);
+      liveState = { ...liveState, id: next.id, filters: next.filters, sort: undefined, error: '' };
+      if (depsChanged) launchAsyncScan(next.id, next.filters, undefined);
     },
     restartScan: () => {
       retryCalls++;
-      launchAsyncScan(loc.id, loc.filters);
+      launchAsyncScan(loc.id, loc.filters, loc.sort);
     },
   });
 
@@ -586,7 +772,7 @@ test('F9: createExplorerOpenHandler restarts failed unchanged queries, waits for
     getState: () => liveState,
     open: explorerOpen,
     pollIntervalMs: 1,
-    maxPollAttempts: 30,
+    maxPollAttempts: 40,
   });
   const openTool = tools.find((t) => t.name === 'open_dataset');
 
@@ -600,7 +786,7 @@ test('F9: createExplorerOpenHandler restarts failed unchanged queries, waits for
   assert.equal(retryFailure.kind, 'reader_error');
   assert.match(retryFailure.error, /Retry failed too/);
 
-  // 2. Retrying the same query when the upstream recovers returns the fresh rows with explicit complete: true and no leaked scanId.
+  // 2. Retrying the same query when upstream recovers returns fresh rows with complete: true and no leaked internal scan IDs.
   nextScanOutcome = () => ({
     rows: [{ bill_id: '119-hr-1' }],
     error: '',
@@ -615,8 +801,9 @@ test('F9: createExplorerOpenHandler restarts failed unchanged queries, waits for
   assert.equal(retryRecovery.rows[0].bill_id, '119-hr-1');
   assert.equal(retryRecovery.complete, true);
   assert.equal('scanId' in retryRecovery, false, 'internal scanId stays out of public read payload');
+  assert.equal('activeScanId' in retryRecovery, false, 'internal activeScanId stays out of public read payload');
 
-  // 3. Same scan deps from `view: 'about'` switches view to 'records' AND restarts the scan!
+  // 3. Same scan deps from `view: 'about'` switches view to 'records' AND restarts the scan with explicit `complete: false`.
   loc = { ...loc, view: 'about' };
   nextScanOutcome = () => ({
     rows: [],
@@ -632,37 +819,63 @@ test('F9: createExplorerOpenHandler restarts failed unchanged queries, waits for
   assert.deepEqual(incompleteBounded.rows, []);
   assert.equal(incompleteBounded.complete, false, 'incomplete bounded scan must report complete: false');
 
-  // 4. Stale scanId cannot satisfy polling even if id/filters match and busy === false before new scan settles.
-  let staleRaceState = {
-    id: 'federal_register',
-    filters: [],
-    busy: false,
+  // 4. F2: Concurrent UI sort on the SAME table & filters cancels the tool scan and causes open_dataset to report `superseded`
+  //    rather than silently returning the sort scan's rows!
+  let sortOutcomes = [
+    { rows: [{ bill_id: 'unsorted-1' }], error: '', complete: true, delayMs: 25 },
+    { rows: [{ bill_id: 'sorted-by-title-99' }], error: '', complete: true, delayMs: 4 },
+  ];
+  nextScanOutcome = () => sortOutcomes.shift();
+  const pendingOpenPromise = openTool.execute({
+    table: 'congress_bills',
+    filters: [{ column: 'congress', value: '119' }],
+  });
+  // While the tool's scan is still running, the user sorts the same table & filters!
+  setTimeout(() => {
+    loc = { ...loc, sort: { column: 'title', direction: 'asc' } };
+    launchAsyncScan(loc.id, loc.filters, loc.sort);
+  }, 2);
+  const sortRaceResult = await pendingOpenPromise;
+  assert.equal(sortRaceResult.kind, 'superseded', 'concurrent UI sort must supersede pending open_dataset call');
+  // Wait for sort scan to finish before next subcase.
+  await new Promise((r) => setTimeout(r, 15));
+
+  // 5. F2: Two simultaneous open_dataset calls on the SAME query: Call 1 reports `superseded`, Call 2 returns its exact scan!
+  let concurrentOutcomes = [
+    { rows: [{ bill_id: 'call-1-stale' }], error: '', complete: true, delayMs: 20 },
+    { rows: [{ bill_id: 'call-2-winner' }], error: '', complete: true, delayMs: 6 },
+  ];
+  nextScanOutcome = () => concurrentOutcomes.shift();
+  const call1Promise = openTool.execute({
+    table: 'congress_bills',
+    filters: [{ column: 'congress', value: '119' }],
+  });
+  const call2Promise = openTool.execute({
+    table: 'congress_bills',
+    filters: [{ column: 'congress', value: '119' }],
+  });
+  const [call1Result, call2Result] = await Promise.all([call1Promise, call2Promise]);
+  assert.equal(call1Result.kind, 'superseded', 'first simultaneous open_dataset call must report superseded');
+  assert.equal(call2Result.rows[0].bill_id, 'call-2-winner');
+  assert.equal(call2Result.complete, true);
+
+  // 6. F2: Catalog reload error stays separate from worker scan settlement (never hijacks scanId!).
+  nextScanOutcome = () => ({
+    rows: [{ bill_id: '119-hr-77' }],
     error: '',
-    rows: [],
-    columns: ['document_number'],
-    complete: false,
-    scanId: 10,
-  };
-  const staleRaceTools = webmcp.buildExplorerTools({
-    catalog: sampleCatalog,
-    getState: () => staleRaceState,
-    open: () => {
-      // Simulate React render lag: state stays busy=false & scanId=10 for 2 ticks before new scan 11 settles!
-      setTimeout(() => {
-        staleRaceState = {
-          ...staleRaceState,
-          rows: [{ document_number: '2026-0001' }],
-          complete: true,
-          scanId: 11,
-        };
-      }, 5);
-    },
-    pollIntervalMs: 1,
-    maxPollAttempts: 30,
+    complete: true,
+    delayMs: 8,
   });
-  const raceResult = await staleRaceTools.find((t) => t.name === 'open_dataset').execute({
-    table: 'federal_register',
+  const catalogRacePromise = openTool.execute({
+    table: 'congress_bills',
+    filters: [{ column: 'congress', value: '119' }],
   });
-  assert.equal(raceResult.rows[0].document_number, '2026-0001');
-  assert.equal(raceResult.complete, true);
+  setTimeout(() => {
+    // Catalog warning/error updates `catalogError` without mutating `activeScanId` or `scanId`.
+    liveState = { ...liveState, catalogError: 'Metadata refresh delayed.' };
+  }, 2);
+  const catalogRaceResult = await catalogRacePromise;
+  assert.equal(catalogRaceResult.rows[0].bill_id, '119-hr-77');
+  assert.equal(catalogRaceResult.catalogError, 'Metadata refresh delayed.');
+  assert.equal(catalogRaceResult.complete, true);
 });

@@ -114,6 +114,7 @@ export default function Explorer() {
     recordWorker = useRef<Worker | null>(null);
   const listRunning = useRef(false);
   const activeScanSeq = useRef(0);
+  const pendingRequestedScanId = useRef<number | null>(null);
   const [settledScanId, setSettledScanId] = useState(0);
   const locationRef = useRef(location);
   locationRef.current = location;
@@ -228,6 +229,17 @@ export default function Explorer() {
   function showRelatedRecords() {
     navigate({ ...location, detail: undefined, mark: undefined, markText: undefined, markField: undefined });
   }
+  function closeRecordDrawer() {
+    recordWorker.current?.terminate();
+    stopLookup();
+    setRecord(null);
+    if (location.detail) {
+      if (location.from) window.history.back();
+      else showRelatedRecords();
+    } else {
+      clearMarkLocation();
+    }
+  }
   function retryRead() {
     setBusy(true);
     setError("");
@@ -245,15 +257,19 @@ export default function Explorer() {
     return () => window.removeEventListener("popstate", pop);
   }, []);
   useEffect(() => {
+    // Keep catalog reload failures distinct from worker scan settlement (`settledScanId`).
     if (catalogError) {
       setError(catalogError);
       setDone(false);
       setBusy(false);
-      setSettledScanId(++activeScanSeq.current);
     }
   }, [catalogError]);
   useEffect(() => {
-    const scanSeq = ++activeScanSeq.current;
+    const scanSeq =
+      pendingRequestedScanId.current !== null
+        ? pendingRequestedScanId.current
+        : ++activeScanSeq.current;
+    pendingRequestedScanId.current = null;
     if (!table) {
       if (catalog.length && !publicationsPending) {
         setBusy(false);
@@ -457,7 +473,7 @@ export default function Explorer() {
     setBusy(false);
     setError("Reading stopped. Retry to finish checking this dataset.");
     setDone(false);
-    setSettledScanId(++activeScanSeq.current);
+    setSettledScanId(activeScanSeq.current);
   }
   useExplorerTools(
     catalog,
@@ -470,10 +486,17 @@ export default function Explorer() {
       columns: activeColumns,
       sort: location.sort,
       complete: done,
+      ...(catalogError ? { catalogError } : {}),
+      activeScanId: activeScanSeq.current,
       scanId: settledScanId,
     },
     createExplorerOpenHandler({
       getLocation: () => locationRef.current,
+      allocateScanId: () => {
+        const nextId = ++activeScanSeq.current;
+        pendingRequestedScanId.current = nextId;
+        return nextId;
+      },
       navigate,
       restartScan: retryRead,
     }),
@@ -1054,13 +1077,7 @@ export default function Explorer() {
       <Sheet
         open={record !== null||!!location.detail}
         onOpenChange={(open) => {
-          if (!open) {
-            recordWorker.current?.terminate();
-            stopLookup();
-            setRecord(null);
-            if(location.detail){if(location.from)window.history.back();else showRelatedRecords();}
-            else clearMarkLocation();
-          }
+          if (!open) closeRecordDrawer();
         }}
       >
         <SheetContent

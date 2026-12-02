@@ -18,7 +18,7 @@ const list=effects.find(n=>n.arguments[0].getText(ast).includes('setProgress(loc
 const unmount=effects.find(n=>n.arguments[0].getText(ast).includes('worker.current=null;listRunning.current=false;'));
 function harness(){
   const workers=[],changes=[];
-  const values={worker:{current:null},listRunning:{current:false},activeScanSeq:{current:0},recordWorker:{current:null},lookupWorker:{current:null},
+  const values={worker:{current:null},listRunning:{current:false},activeScanSeq:{current:0},pendingRequestedScanId:{current:null},recordWorker:{current:null},lookupWorker:{current:null},
     table:{id:'fixture',columns:[],members:[],rows:3},catalog:[],publicationsPending:false,
     location:{cursor:0,filters:[]},activeColumns:['id'],navigation:[],URL,
     Worker:class {constructor(){this.terminations=0;workers.push(this);}postMessage(value){this.request=value;}terminate(){this.terminations++;}},
@@ -30,11 +30,17 @@ function harness(){
 await test('completed list workers survive page changes; active replacement ignores obsolete replies',()=>{
   const h=harness(),firstCleanup=h.run(),worker=h.workers[0];
   worker.onmessage({data:{type:'result',rows:[{id:'first'}],positions:[0],cursor:1,done:false}});
-  assert.equal(h.values.listRunning.current,false);firstCleanup();assert.equal(worker.terminations,0);assert.equal(worker.onmessage,null);
-  const secondCleanup=h.run();assert.equal(h.workers.length,1);const obsolete=worker.onmessage;
+  assert.equal(h.values.listRunning.current,false);
+  assert.deepEqual(h.changes.filter(([k])=>k==='setSettledScanId'),[['setSettledScanId',1]]);
+  firstCleanup();assert.equal(worker.terminations,0);assert.equal(worker.onmessage,null);
+  h.values.pendingRequestedScanId.current=7;
+  const secondCleanup=h.run();assert.equal(h.workers.length,1);assert.equal(h.values.pendingRequestedScanId.current,null);
+  const obsolete=worker.onmessage;
   secondCleanup();assert.equal(worker.terminations,1);assert.equal(h.values.worker.current,null);
   const before=h.changes.length;obsolete({data:{type:'result',rows:[{id:'obsolete'}]}});assert.equal(h.changes.length,before);
   h.run();assert.equal(h.workers.length,2);
+  h.workers[1].onmessage({data:{type:'result',rows:[{id:'third'}],positions:[0],cursor:1,done:true}});
+  assert.deepEqual(h.changes.filter(([k])=>k==='setSettledScanId').at(-1),['setSettledScanId',2]);
 });
 await test('Stop, worker errors, and unmount release worker ownership',()=>{
   for(const outcome of ['cancel','error','onerror','unmount']){
