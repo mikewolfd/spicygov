@@ -48,6 +48,25 @@ function keyComponent(value: unknown): string | undefined {
 export function filterKey(value: string, type: string): string | undefined {
   return keyType(type) ? keyComponent(typedValue(value, type)) : undefined;
 }
+/** Validate a filter literal against the reader's exact column-type semantics. */
+export function validateFilterValue(
+  value: string,
+  type: string,
+): { ok: true } | { ok: false; reason: string } {
+  if (type.startsWith('DECIMAL')) {
+    return {
+      ok: false,
+      reason: `Exact decimal filtering is unavailable for ${type} columns; decimal values cannot safely use a rounded numeric match.`,
+    };
+  }
+  if (keyType(type) && filterKey(value, type) === undefined) {
+    return {
+      ok: false,
+      reason: `Value ${JSON.stringify(value)} is not a valid ${type} literal.`,
+    };
+  }
+  return { ok: true };
+}
 /** A stored value in the exact form filters compare; undefined never matches. */
 function storedValue(value: unknown, type?: string): unknown {
   if (value == null || typeof value === 'number' && !Number.isSafeInteger(value) && (!type || !!integerBits[type])) return;

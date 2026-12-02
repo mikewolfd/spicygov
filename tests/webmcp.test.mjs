@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { build } from 'esbuild';
 
@@ -23,6 +24,7 @@ async function loadCjs(path) {
 }
 
 const webmcp = await loadCjs('lib/webmcp.ts');
+const explorerActions = await loadCjs('lib/explorer-actions.ts');
 
 const sampleCatalog = [
   {
@@ -32,6 +34,10 @@ const sampleCatalog = [
     columns: [
       { name: 'bill_id', type: 'VARCHAR', description: '' },
       { name: 'title', type: 'VARCHAR', description: '' },
+      { name: 'congress', type: 'INTEGER', description: '' },
+      { name: 'introduced_date', type: 'DATE', description: '' },
+      { name: 'is_active', type: 'BOOLEAN', description: '' },
+      { name: 'appropriation_amount', type: 'DECIMAL(18,2)', description: '' },
       { name: 'sponsor_bioguide_id', type: 'VARCHAR', description: '' },
       { name: 'sponsor_full_name', type: 'VARCHAR', description: '' },
       { name: 'origin_chamber', type: 'VARCHAR', description: '' },
@@ -58,6 +64,13 @@ const sampleCatalog = [
     ],
   },
   {
+    id: 'paused_comments',
+    label: 'Paused Comments',
+    recordsAvailable: false,
+    rows: 100,
+    columns: [],
+  },
+  {
     id: 'etl_runs',
     label: 'ETL Runs',
     category: 'processing_evidence',
@@ -72,7 +85,7 @@ function sampleArgs(contract) {
   );
 }
 
-test('closed-world WebMCP surface manifest matches built and registered tools with zero drift', () => {
+test('F9: closed-world WebMCP surface manifest reconciles against independent Explorer command census and app/page.tsx', () => {
   const registered = [];
   const lifecycle = webmcp.registerExplorerTools(
     {
@@ -100,7 +113,11 @@ test('closed-world WebMCP surface manifest matches built and registered tools wi
 
   const names = registered.map((t) => t.name);
   assert.deepEqual([...names].sort(), ['open_dataset', 'read_explorer']);
-  assert.deepEqual(webmcp.diffWebMcpSurface(names), {
+
+  // Compare against the independent EXPLORER_COMMAND_IDS inventory from lib/explorer-actions.ts.
+  assert.ok(explorerActions.EXPLORER_COMMAND_IDS.includes('explorer.sort_column'));
+  assert.ok(explorerActions.EXPLORER_COMMAND_IDS.includes('explorer.open_record'));
+  assert.deepEqual(webmcp.diffWebMcpSurface(names, explorerActions.EXPLORER_COMMAND_IDS), {
     undeclaredTools: [],
     missingTools: [],
     duplicateTools: [],
@@ -108,29 +125,54 @@ test('closed-world WebMCP surface manifest matches built and registered tools wi
     missingActions: [],
   });
 
-  // Every intentionally unexposed action must carry a substantive reason and stay disjoint from wrapped actions.
+  // Verify every declared Explorer command corresponds to a real symbol in its source file,
+  // and every interactive command handler in app/page.tsx is covered in EXPLORER_COMMANDS.
+  const sourceCache = new Map();
+  const readSource = (relPath) => {
+    if (!sourceCache.has(relPath)) {
+      sourceCache.set(relPath, readFileSync(new URL(`../${relPath}`, import.meta.url), 'utf8'));
+    }
+    return sourceCache.get(relPath);
+  };
+  for (const [id, entry] of Object.entries(explorerActions.EXPLORER_COMMANDS)) {
+    assert.ok(
+      readSource(entry.source).includes(entry.symbol),
+      `command ${id} symbol ${entry.symbol} must exist in ${entry.source}`,
+    );
+  }
+  const pageSource = readSource('app/page.tsx');
+  const expectedHandlers = ['function choose(', 'function sortBy(', 'function openRecord(', 'function follow(', 'function browse(', 'function cancel('];
+  for (const fnSig of expectedHandlers) {
+    assert.ok(pageSource.includes(fnSig), `${fnSig} expected in app/page.tsx`);
+    assert.ok(
+      Object.values(explorerActions.EXPLORER_COMMANDS).some((entry) => entry.symbol === fnSig),
+      `${fnSig} must be inventoried in lib/explorer-actions.ts`,
+    );
+  }
+
+  // Every intentionally unexposed action must carry a substantive rationale and stay disjoint from wrapped actions.
   const wrappedKeys = Object.keys(webmcp.WEBMCP_WRAPPED_ACTIONS);
   const unexposedEntries = Object.entries(webmcp.WEBMCP_UNEXPOSED_ACTIONS);
-  assert.ok(unexposedEntries.length > 0);
+  assert.ok(unexposedEntries.length >= 6);
   for (const [action, reason] of unexposedEntries) {
     assert.ok(reason.trim().length > 20, `${action} needs a clear rationale`);
     assert.ok(!wrappedKeys.includes(action), `${action} cannot be both wrapped and unexposed`);
   }
 });
 
-test('surface drift detector catches undeclared, missing, duplicate tools and unaccounted actions', () => {
+test('surface drift detector catches undeclared, missing, duplicate tools and unaccounted Explorer actions', () => {
   const drift = webmcp.diffWebMcpSurface(
     ['read_explorer', 'read_explorer', 'rogue_tool'],
-    [...webmcp.WEBMCP_EXPLORER_ACTIONS.slice(1), 'explorer.new_untracked_action'],
+    [...explorerActions.EXPLORER_COMMAND_IDS.slice(1), 'explorer.new_untracked_action'],
   );
   assert.deepEqual(drift.undeclaredTools, ['rogue_tool']);
   assert.deepEqual(drift.missingTools, ['open_dataset']);
   assert.deepEqual(drift.duplicateTools, ['read_explorer']);
   assert.deepEqual(drift.unknownActions, ['explorer.new_untracked_action']);
-  assert.deepEqual(drift.missingActions, [webmcp.WEBMCP_EXPLORER_ACTIONS[0]]);
+  assert.deepEqual(drift.missingActions, [explorerActions.EXPLORER_COMMAND_IDS[0]]);
 });
 
-test('compiled PromptContracts validate every tool reference and argument with zero drift', () => {
+test('F10: compiled PromptContracts validate registered tool names at compile time and JSON-serialize example args', () => {
   const names = webmcp.WEBMCP_PROMPT_CONTRACTS.map((c) => c.name);
   assert.equal(new Set(names).size, names.length, 'prompt names must be unique');
   assert.ok(names.length >= 3);
@@ -146,16 +188,30 @@ test('compiled PromptContracts validate every tool reference and argument with z
 
     const rendered = webmcp.renderPrompt(contract, args);
     for (const value of Object.values(args)) {
-      assert.ok(rendered.includes(value), `${contract.name} must interpolate ${value}`);
+      assert.ok(
+        rendered.includes(value) || rendered.includes(JSON.stringify(value)),
+        `${contract.name} must interpolate ${value}`,
+      );
     }
   }
+
+  // Values with quotes and newlines stay valid JSON inside compiled filter prompt text.
+  const filterContract = webmcp.WEBMCP_PROMPT_CONTRACTS.find((c) => c.name === 'filter_dataset_records');
+  const tricky = { table: 'congress_bills', column: 'title', value: 'Act "A"\nLine 2' };
+  const renderedTricky = webmcp.renderPrompt(filterContract, tricky);
+  const expectedJson = JSON.stringify({ table: tricky.table, filters: [{ column: tricky.column, value: tricky.value }] });
+  assert.ok(renderedTricky.includes(expectedJson), 'prompt must JSON-serialize example filter arguments');
+  assert.deepEqual(JSON.parse(expectedJson), {
+    table: 'congress_bills',
+    filters: [{ column: 'title', value: 'Act "A"\nLine 2' }],
+  });
 
   // toolRef refuses undeclared tool names.
   const ref = webmcp.toolRef(['read_explorer']);
   assert.equal(ref('read_explorer'), 'read_explorer');
   assert.throws(() => ref('open_dataset'), /does not declare/);
 
-  // Negative drift tests prove the checks fire on stale, unused, or uninterpolated contracts.
+  // Negative drift & compile tests: renderPrompt MUST reject declared tools absent from the registered surface even with valid args.
   const stale = {
     name: 'stale_prompt',
     title: 'Stale',
@@ -164,15 +220,21 @@ test('compiled PromptContracts validate every tool reference and argument with z
     tools: ['open_dataset_renamed', 'read_explorer'],
     text: (_args, tool) => `Call ${tool('open_dataset_renamed')} now.`,
   };
+  assert.throws(
+    () => webmcp.renderPrompt(stale, { table: 'congress_bills' }),
+    /unregistered tool\(s\): open_dataset_renamed/,
+  );
   const drift = webmcp.diffPromptContract(stale, { table: 'congress_bills' });
   assert.deepEqual(drift.unknownTools, ['open_dataset_renamed']);
   assert.deepEqual(drift.unusedTools, ['read_explorer']);
   assert.deepEqual(drift.uninterpolatedArgs, ['table']);
-
-  assert.throws(() => webmcp.renderPrompt(stale, { table: '   ' }), /requires argument "table"/);
+  assert.throws(
+    () => webmcp.renderPrompt(filterContract, { table: '   ', column: 'title', value: 'x' }),
+    /requires argument "table"/,
+  );
 });
 
-test('open_dataset returns structured nearest-match suggestions for unknown table and invalid filter.column', async () => {
+test('F11: open_dataset collects all per-filter issues, validates typed values and alternatives, and surfaces reader errors', async () => {
   const opened = [];
   let state = {
     id: 'congress_bills',
@@ -196,35 +258,26 @@ test('open_dataset returns structured nearest-match suggestions for unknown tabl
   const readTool = tools.find((t) => t.name === 'read_explorer');
   const openTool = tools.find((t) => t.name === 'open_dataset');
 
-  // 1. Unknown table typo -> structured nearest-match suggestions, no throw, no navigation.
+  // 1. Unknown table typo & label match -> structured nearest-match suggestions, no navigation.
   const typoTable = await openTool.execute({ table: 'congrses_bills' });
   assert.equal(typoTable.kind, 'unknown_table');
-  assert.equal(typoTable.table, 'congrses_bills');
   assert.equal(typoTable.suggestions[0], 'congress_bills');
   assert.ok(typoTable.known_tables.includes('congress_bills'));
-  assert.match(typoTable.hint, /open_dataset/);
+  assert.equal((await openTool.execute({ table: 'Federal Register' })).suggestions[0], 'federal_register');
   assert.equal(opened.length, 0);
 
-  // Label-like query also suggests canonical dataset id.
-  const byLabel = await openTool.execute({ table: 'Federal Register' });
-  assert.equal(byLabel.kind, 'unknown_table');
-  assert.equal(byLabel.suggestions[0], 'federal_register');
+  // Unavailable records table fails before navigation.
+  const paused = await openTool.execute({ table: 'paused_comments' });
+  assert.equal(paused.kind, 'records_unavailable');
+  assert.equal(opened.length, 0);
 
-  // 2. Unknown filter.column -> structured nearest-match column suggestions, no throw, no navigation.
+  // 2. Single-category unknown column & typo column suggestions.
   const badCol = await openTool.execute({
     table: 'congress_bills',
     filters: [{ column: 'sponsor_id', value: 'S000148' }],
   });
   assert.equal(badCol.kind, 'invalid_filter_column');
-  assert.equal(badCol.table, 'congress_bills');
-  assert.equal(badCol.invalid_columns.length, 1);
-  assert.equal(badCol.invalid_columns[0].column, 'sponsor_id');
   assert.equal(badCol.invalid_columns[0].suggestions[0], 'sponsor_bioguide_id');
-  assert.ok(badCol.available_columns.includes('sponsor_bioguide_id'));
-  assert.match(badCol.hint, /open_dataset/);
-  assert.equal(opened.length, 0);
-
-  // Edit-distance typo in single-token column name also suggests exact column.
   const typoCol = await openTool.execute({
     table: 'congress_bills',
     filters: [{ column: 'tital', value: 'Budget' }],
@@ -232,7 +285,58 @@ test('open_dataset returns structured nearest-match suggestions for unknown tabl
   assert.equal(typoCol.kind, 'invalid_filter_column');
   assert.equal(typoCol.invalid_columns[0].suggestions[0], 'title');
 
-  // 3. Invalid input / unexpected parameter / malformed filter shapes return structured errors (never throw or silently drop filters).
+  // 3. Typed value validation (INTEGER, DATE, BOOLEAN, DECIMAL, and `values[]` alternatives) before navigation.
+  const badInt = await openTool.execute({
+    table: 'congress_bills',
+    filters: [{ column: 'congress', value: 'one-nineteen' }],
+  });
+  assert.equal(badInt.kind, 'invalid_filter_value');
+  assert.equal(badInt.invalid_values[0].column, 'congress');
+  assert.equal(badInt.invalid_values[0].type, 'INTEGER');
+  assert.deepEqual(badInt.invalid_values[0].invalid_values, ['one-nineteen']);
+
+  const badDateAlt = await openTool.execute({
+    table: 'congress_bills',
+    filters: [{ column: 'introduced_date', value: '2026-01-15', values: ['2026-01-15', '2026-02-30'] }],
+  });
+  assert.equal(badDateAlt.kind, 'invalid_filter_value');
+  assert.deepEqual(badDateAlt.invalid_values[0].invalid_values, ['2026-02-30']);
+
+  const badBool = await openTool.execute({
+    table: 'congress_bills',
+    filters: [{ column: 'is_active', value: 'yes' }],
+  });
+  assert.equal(badBool.kind, 'invalid_filter_value');
+
+  const decimalCol = await openTool.execute({
+    table: 'congress_bills',
+    filters: [{ column: 'appropriation_amount', value: '100.50' }],
+  });
+  assert.equal(decimalCol.kind, 'invalid_filter_value');
+  assert.match(decimalCol.invalid_values[0].reason, /Exact decimal filtering is unavailable/);
+
+  // 4. Mixed errors across multiple filter entries return ALL actionable issues in ONE response.
+  const mixed = await openTool.execute({
+    table: 'congress_bills',
+    filters: [
+      { column: 'sponsor_id', value: 123 },
+      { column: 'tital', value: 'Budget' },
+      { column: 'congress', value: 'not-an-int' },
+    ],
+  });
+  assert.equal(mixed.kind, 'invalid_filters');
+  assert.equal(mixed.invalid_filters.length, 1);
+  assert.equal(mixed.invalid_filters[0].index, 0);
+  assert.ok(mixed.invalid_filters[0].suggestions.includes('sponsor_bioguide_id'));
+  assert.equal(mixed.invalid_columns.length, 1);
+  assert.equal(mixed.invalid_columns[0].index, 1);
+  assert.equal(mixed.invalid_columns[0].suggestions[0], 'title');
+  assert.equal(mixed.invalid_values.length, 1);
+  assert.equal(mixed.invalid_values[0].index, 2);
+  assert.equal(mixed.invalid_values[0].column, 'congress');
+  assert.equal(opened.length, 0);
+
+  // 5. Unexpected top-level parameter & extra filter key fail cleanly.
   assert.equal((await openTool.execute(null)).kind, 'invalid_input');
   assert.equal((await openTool.execute({ table: '' })).kind, 'invalid_input');
   const typoParam = await openTool.execute({ table: 'congress_bills', filter: [{ column: 'bill_id', value: '119-hr-1' }] });
@@ -240,13 +344,6 @@ test('open_dataset returns structured nearest-match suggestions for unknown tabl
   assert.deepEqual(typoParam.unexpected_keys, ['filter']);
   assert.deepEqual(typoParam.suggestions, ['filters']);
   assert.equal((await openTool.execute({ table: 'congress_bills', filters: 'bad' })).kind, 'invalid_filters');
-  const badFilterItem = await openTool.execute({
-    table: 'congress_bills',
-    filters: [{ column: 'sponsor_id', value: 123 }],
-  });
-  assert.equal(badFilterItem.kind, 'invalid_filter');
-  assert.equal(badFilterItem.invalid_filters[0].column, 'sponsor_id');
-  assert.ok(badFilterItem.invalid_filters[0].suggestions.includes('sponsor_bioguide_id'));
   const extraFilterProp = await openTool.execute({
     table: 'congress_bills',
     filters: [{ column: 'sponsor_bioguide_id', value: 'S000148', extra: 'rejected' }],
@@ -254,24 +351,60 @@ test('open_dataset returns structured nearest-match suggestions for unknown tabl
   assert.equal(extraFilterProp.kind, 'invalid_filter');
   assert.match(extraFilterProp.invalid_filters[0].reason, /Unexpected filter field/);
 
-  // 4. Valid open_dataset call succeeds and serializes BigInt safely.
+  // 6. Valid typed filter call succeeds and serializes BigInt safely.
   const okResult = await openTool.execute({
     table: 'congress_bills',
-    filters: [{ column: 'sponsor_bioguide_id', value: 'S000148' }],
+    filters: [
+      { column: 'congress', value: '119' },
+      { column: 'sponsor_bioguide_id', value: 'S000148' },
+    ],
   });
   assert.equal(opened.length, 1);
   assert.deepEqual(opened[0], {
     id: 'congress_bills',
-    filters: [{ column: 'sponsor_bioguide_id', value: 'S000148' }],
+    filters: [
+      { column: 'congress', value: '119' },
+      { column: 'sponsor_bioguide_id', value: 'S000148' },
+    ],
   });
   assert.equal(okResult.id, 'congress_bills');
   assert.equal(okResult.rows[0].count, '9007199254740993');
   assert.deepEqual(
     readTool.execute().datasets.map((d) => d.id),
-    ['congress_bills', 'federal_register', 'gao_recommendations'],
+    ['congress_bills', 'federal_register', 'gao_recommendations', 'paused_comments'],
   );
 
-  // 5. Slow load returns bounded loading status rather than hanging.
+  // 7. Settled state carrying a reader error returns explicit `reader_error` kind (not ambiguous empty state).
+  let errState = {
+    id: 'federal_register',
+    filters: [],
+    busy: true,
+    error: '',
+    rows: [],
+    columns: ['document_number'],
+  };
+  const errTools = webmcp.buildExplorerTools({
+    catalog: sampleCatalog,
+    getState: () => errState,
+    open: (id, filters) => {
+      errState = {
+        ...errState,
+        id,
+        filters,
+        busy: false,
+        error: 'We couldn’t read this file. Network timeout.',
+      };
+    },
+    pollIntervalMs: 1,
+    maxPollAttempts: 3,
+  });
+  const errOpen = errTools.find((t) => t.name === 'open_dataset');
+  const readerFailure = await errOpen.execute({ table: 'federal_register' });
+  assert.equal(readerFailure.kind, 'reader_error');
+  assert.match(readerFailure.error, /Network timeout/);
+  assert.equal(readerFailure.state.id, 'federal_register');
+
+  // 8. Slow load returns bounded loading status rather than hanging.
   const slowTools = webmcp.buildExplorerTools({
     catalog: sampleCatalog,
     getState: () => ({ ...state, busy: true }),

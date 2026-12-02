@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef } from "react";
-import { validFilter } from "./filter-values";
+import { validFilter, validateFilterValue } from "./filter-values";
 import type { Dataset, Filter, Row } from "./catalog";
 import { recordDatasets } from "./catalog";
 import type { RecordSort } from "./record-sort";
@@ -32,10 +32,11 @@ export type WebMcpModelContext = {
 
 /**
  * Closed-world manifest between SpicyGov explorer actions and WebMCP tools.
- * Every browser explorer action is either wrapped as a WebMCP tool or
- * explicitly listed in `WEBMCP_UNEXPOSED_ACTIONS` with a reason; drift tests
- * compare this manifest against both the tools `buildExplorerTools` builds and
- * every compiled `PromptContract`.
+ * Every Explorer command in `lib/explorer-actions.ts` (`EXPLORER_COMMAND_IDS`)
+ * must be accounted for either in `WEBMCP_WRAPPED_ACTIONS` or in
+ * `WEBMCP_UNEXPOSED_ACTIONS` with an explicit rationale. Drift tests compare
+ * this manifest against the independent `EXPLORER_COMMAND_IDS` census and the
+ * real `app/page.tsx` command handlers.
  */
 export const WEBMCP_WRAPPED_ACTIONS = {
   "explorer.read_state": "read_explorer",
@@ -50,8 +51,16 @@ export const WEBMCP_TOOL_NAMES: ReadonlySet<string> = new Set(
 );
 
 export const WEBMCP_UNEXPOSED_ACTIONS: Readonly<Record<string, string>> = {
+  "explorer.sort_column":
+    "Cycling column sort direction is an interactive table-view toggle not exposed as a WebMCP mutation.",
+  "explorer.open_record":
+    "Opening the record detail drawer loads full columns for visual inspection and stays UI-only.",
+  "explorer.follow_connection":
+    "Following scalar record joins transitions browser history from a selected row in the UI.",
+  "explorer.browse_connection":
+    "Following array/source-navigation recipes or shared fields is driven from row evidence in the UI.",
   "explorer.cancel_scan":
-    "Stopping an in-progress worker scan is a browser UI control, not an agent mutation.",
+    "Stopping an in-progress worker scan is a local browser UI control, not an agent mutation.",
   "explorer.download_parquet":
     "Downloading raw Parquet files invokes browser file-save dialogs outside WebMCP.",
   "explorer.open_external_source":
@@ -60,11 +69,6 @@ export const WEBMCP_UNEXPOSED_ACTIONS: Readonly<Record<string, string>> = {
     "Local operations catalog metadata is dev-only and restricted to loopback /ops/.",
 };
 
-export const WEBMCP_EXPLORER_ACTIONS: readonly string[] = [
-  ...Object.keys(WEBMCP_WRAPPED_ACTIONS),
-  ...Object.keys(WEBMCP_UNEXPOSED_ACTIONS),
-].sort();
-
 export interface WebMcpSurfaceDrift {
   /** Registered tool names that are not declared in WEBMCP_WRAPPED_ACTIONS. */
   readonly undeclaredTools: string[];
@@ -72,15 +76,20 @@ export interface WebMcpSurfaceDrift {
   readonly missingTools: string[];
   /** Tool names registered more than once. */
   readonly duplicateTools: string[];
-  /** Explorer actions missing from both WRAPPED and UNEXPOSED manifests. */
+  /** Independent Explorer commands missing from both WRAPPED and UNEXPOSED manifests. */
   readonly unknownActions: string[];
-  /** Accounted manifest actions no longer present in the declared action set. */
+  /** Manifest actions no longer present in the independent Explorer command inventory. */
   readonly missingActions: string[];
 }
 
+/**
+ * Compare registered WebMCP tools and an independently supplied Explorer action
+ * inventory (e.g. `EXPLORER_COMMAND_IDS` from `lib/explorer-actions.ts`)
+ * against the closed-world WebMCP surface manifest.
+ */
 export function diffWebMcpSurface(
   registeredToolNames: Iterable<string>,
-  declaredActions: Iterable<string> = WEBMCP_EXPLORER_ACTIONS,
+  independentActions: Iterable<string>,
 ): WebMcpSurfaceDrift {
   const seen = new Set<string>();
   const duplicates = new Set<string>();
@@ -105,7 +114,7 @@ export function diffWebMcpSurface(
   ]);
   const servedActions = new Set<string>();
   const unknownActions: string[] = [];
-  for (const action of declaredActions) {
+  for (const action of independentActions) {
     servedActions.add(action);
     if (!accountedActions.has(action)) unknownActions.push(action);
   }
@@ -177,11 +186,22 @@ function validatePromptArgs(
   }
 }
 
-/** Compile a PromptContract into prose, refusing undeclared tool names and missing args. */
+/**
+ * Compile a `PromptContract` into prose.
+ * Refuses BOTH declared tools absent from `registered` AND inline tool names
+ * absent from `contract.tools`, plus missing/empty required arguments.
+ */
 export function renderPrompt(
   contract: PromptContract,
   args: Record<string, string> = {},
+  registered: ReadonlySet<string> = WEBMCP_TOOL_NAMES,
 ): string {
+  const unknown = contract.tools.filter((t) => !registered.has(t));
+  if (unknown.length > 0) {
+    throw new Error(
+      `prompt "${contract.name}" declares unregistered tool(s): ${unknown.join(", ")}`,
+    );
+  }
   validatePromptArgs(contract, args);
   return contract.text(args, toolRef(contract.tools));
 }
@@ -206,11 +226,20 @@ export function diffPromptContract(
       (tool) => !used.has(tool) || !rendered.includes(tool),
     ),
     uninterpolatedArgs: Object.entries(sampleArgs)
-      .filter(([, value]) => !rendered.includes(value))
+      .filter(([, value]) => {
+        const jsonEncoded = JSON.stringify(value);
+        return !rendered.includes(value) && !rendered.includes(jsonEncoded);
+      })
       .map(([key]) => key),
   };
 }
 
+/**
+ * Internal compiled prompt definitions for browser/agent callers of SpicyGov's
+ * WebMCP tools. Because WebMCP `ModelContext` exposes `registerTool` without a
+ * separate prompt registration API, these contracts are held against
+ * `WEBMCP_TOOL_NAMES` in drift tests and compiled via `renderPrompt`.
+ */
 export const WEBMCP_PROMPT_CONTRACTS: readonly PromptContract[] = [
   {
     name: "inspect_visible_explorer",
@@ -233,15 +262,15 @@ export const WEBMCP_PROMPT_CONTRACTS: readonly PromptContract[] = [
     },
     tools: ["read_explorer", "open_dataset"],
     text: ({ table }, tool) =>
-      `Check available datasets with ${tool("read_explorer")}, then call ${tool("open_dataset")} for table "${table}". ` +
+      `Check available datasets with ${tool("read_explorer")}, then call ${tool("open_dataset")} with ${JSON.stringify({ table })}. ` +
       `If ${tool("open_dataset")} returns an \`unknown_table\` error, pick an exact dataset id from \`suggestions\` or \`known_tables\` and retry once. ` +
-      `If it returns \`{ status: "loading" }\`, tell the user the scan is still running and inspect progress with ${tool("read_explorer")}.`,
+      `If it returns \`{ status: "loading" }\` or \`reader_error\`, report that status instead of assuming empty rows, and inspect progress with ${tool("read_explorer")}.`,
   },
   {
     name: "filter_dataset_records",
     title: "Filter a published dataset by exact field values",
     description:
-      "Guide an agent to apply exact-value filters and self-correct unknown column names from structured suggestions.",
+      "Guide an agent to apply exact-value filters and self-correct unknown column names or typed literals from structured suggestions.",
     args: {
       table: { description: "Published dataset identifier", minLength: 1 },
       column: { description: "Exact column name to filter", minLength: 1 },
@@ -249,8 +278,8 @@ export const WEBMCP_PROMPT_CONTRACTS: readonly PromptContract[] = [
     },
     tools: ["read_explorer", "open_dataset"],
     text: ({ table, column, value }, tool) =>
-      `Call ${tool("open_dataset")} with table "${table}" and filter { column: "${column}", value: "${value}" }. ` +
-      `If ${tool("open_dataset")} returns \`invalid_filter_column\`, use the exact column name from \`suggestions\` or \`available_columns\` and retry once instead of guessing. ` +
+      `Call ${tool("open_dataset")} with ${JSON.stringify({ table, filters: [{ column, value }] })}. ` +
+      `If ${tool("open_dataset")} returns \`invalid_filter_column\`, \`invalid_filter_value\`, or \`invalid_filters\`, correct every reported issue from \`suggestions\` and \`available_columns\` and retry once instead of guessing. ` +
       `Use ${tool("read_explorer")} to inspect the resulting rows and active sort order.`,
   },
 ];
@@ -380,6 +409,27 @@ export function nearestDatasets(
     .map((entry) => entry.id);
 }
 
+export interface InvalidFilterShapeIssue {
+  index: number;
+  reason: string;
+  column?: string;
+  suggestions?: string[];
+}
+
+export interface InvalidFilterColumnIssue {
+  index: number;
+  column: string;
+  suggestions: string[];
+}
+
+export interface InvalidFilterValueIssue {
+  index: number;
+  column: string;
+  type: string;
+  invalid_values: string[];
+  reason: string;
+}
+
 export type OpenDatasetToolError =
   | {
       error: string;
@@ -399,31 +449,27 @@ export type OpenDatasetToolError =
     }
   | {
       error: string;
-      kind: "invalid_filters";
+      kind: "records_unavailable";
       table: string;
+      hint: string;
+    }
+  | {
+      error: string;
+      kind: "invalid_filters" | "invalid_filter" | "invalid_filter_column" | "invalid_filter_value";
+      table: string;
+      invalid_filters?: InvalidFilterShapeIssue[];
+      invalid_columns?: InvalidFilterColumnIssue[];
+      invalid_values?: InvalidFilterValueIssue[];
+      suggestions?: string[];
       available_columns: string[];
       hint: string;
     }
   | {
       error: string;
-      kind: "invalid_filter";
+      kind: "reader_error";
       table: string;
-      invalid_filters: Array<{
-        index: number;
-        reason: string;
-        column?: string;
-        suggestions?: string[];
-      }>;
-      available_columns: string[];
-      hint: string;
-    }
-  | {
-      error: string;
-      kind: "invalid_filter_column";
-      table: string;
-      invalid_columns: Array<{ column: string; suggestions: string[] }>;
-      suggestions: string[];
-      available_columns: string[];
+      filters: Filter[];
+      state: unknown;
       hint: string;
     };
 
@@ -586,8 +632,18 @@ export function buildExplorerTools({
           return err;
         }
 
+        if (dataset.recordsAvailable === false) {
+          const err: OpenDatasetToolError = {
+            error: `Records are currently unavailable for dataset "${dataset.id}" until its schema metadata matches the publication.`,
+            kind: "records_unavailable",
+            table: dataset.id,
+            hint: `Inform the user that "${dataset.id}" is download-only right now, or choose another dataset via ${readName}.`,
+          };
+          return err;
+        }
+
         const columnNames = dataset.columns.map((c) => c.name);
-        const columnSet = new Set(columnNames);
+        const columnTypes = new Map(dataset.columns.map((c) => [c.name, c.type]));
 
         if (!Array.isArray(filters)) {
           const err: OpenDatasetToolError = {
@@ -600,16 +656,12 @@ export function buildExplorerTools({
           return err;
         }
 
-        const invalidFilters: Array<{
-          index: number;
-          reason: string;
-          column?: string;
-          suggestions?: string[];
-        }> = [];
-        const invalidColumns: Array<{ column: string; suggestions: string[] }> = [];
+        const invalidFilters: InvalidFilterShapeIssue[] = [];
+        const invalidColumns: InvalidFilterColumnIssue[] = [];
+        const invalidValues: InvalidFilterValueIssue[] = [];
         const normalizedFilters: Filter[] = [];
-
         const allowedFilterKeys = ["column", "value", "values"];
+
         for (let index = 0; index < filters.length; index++) {
           const candidate = filters[index];
           const extraFilterKeys =
@@ -626,7 +678,7 @@ export function buildExplorerTools({
                 ? (candidate as { column: string }).column
                 : undefined;
             const colSuggestions =
-              rawColumn && !columnSet.has(rawColumn)
+              rawColumn && !columnTypes.has(rawColumn)
                 ? nearestNames(rawColumn, columnNames, 5)
                 : undefined;
             invalidFilters.push({
@@ -640,13 +692,39 @@ export function buildExplorerTools({
             });
             continue;
           }
-          if (!columnSet.has(candidate.column)) {
+
+          const colType = columnTypes.get(candidate.column);
+          if (colType === undefined) {
             invalidColumns.push({
+              index,
               column: candidate.column,
               suggestions: nearestNames(candidate.column, columnNames, 5),
             });
             continue;
           }
+
+          // Validate both `value` and every alternative in `values` against exact column type.
+          const rawValues = candidate.values ? [candidate.value, ...candidate.values] : [candidate.value];
+          const badLiterals: string[] = [];
+          let firstReason = "";
+          for (const literal of rawValues) {
+            const check = validateFilterValue(literal, colType);
+            if (!check.ok) {
+              if (!badLiterals.includes(literal)) badLiterals.push(literal);
+              if (!firstReason) firstReason = check.reason;
+            }
+          }
+          if (badLiterals.length > 0) {
+            invalidValues.push({
+              index,
+              column: candidate.column,
+              type: colType,
+              invalid_values: badLiterals,
+              reason: firstReason,
+            });
+            continue;
+          }
+
           normalizedFilters.push({
             column: candidate.column,
             value: candidate.value,
@@ -656,39 +734,63 @@ export function buildExplorerTools({
           });
         }
 
-        if (invalidFilters.length > 0) {
-          const err: OpenDatasetToolError = {
-            error: `Invalid filter definition for dataset "${dataset.id}".`,
-            kind: "invalid_filter",
-            table: dataset.id,
-            invalid_filters: invalidFilters,
-            available_columns: columnNames,
-            hint: `Provide each filter as { column, value } with string values and an exact column from \`available_columns\`, then retry ${openName}.`,
-          };
-          return err;
-        }
+        const issueGroups =
+          (invalidFilters.length > 0 ? 1 : 0) +
+          (invalidColumns.length > 0 ? 1 : 0) +
+          (invalidValues.length > 0 ? 1 : 0);
 
-        if (invalidColumns.length > 0) {
+        if (issueGroups > 0) {
           const flatSuggestions = [
-            ...new Set(invalidColumns.flatMap((entry) => entry.suggestions)),
+            ...new Set([
+              ...invalidColumns.flatMap((entry) => entry.suggestions),
+              ...invalidFilters.flatMap((entry) => entry.suggestions ?? []),
+            ]),
           ];
-          const summary = invalidColumns
-            .map((entry) =>
-              entry.suggestions.length
-                ? `"${entry.column}" (closest: ${entry.suggestions.join(", ")})`
-                : `"${entry.column}"`,
-            )
-            .join("; ");
+          const kind: OpenDatasetToolError["kind"] =
+            issueGroups > 1
+              ? "invalid_filters"
+              : invalidColumns.length > 0
+                ? "invalid_filter_column"
+                : invalidValues.length > 0
+                  ? "invalid_filter_value"
+                  : "invalid_filter";
+
+          const parts: string[] = [];
+          if (invalidFilters.length > 0) {
+            parts.push(`${invalidFilters.length} malformed filter${invalidFilters.length > 1 ? "s" : ""}`);
+          }
+          if (invalidColumns.length > 0) {
+            const colSummary = invalidColumns
+              .map((entry) =>
+                entry.suggestions.length
+                  ? `"${entry.column}" (closest: ${entry.suggestions.join(", ")})`
+                  : `"${entry.column}"`,
+              )
+              .join("; ");
+            parts.push(`unknown column${invalidColumns.length > 1 ? "s" : ""}: ${colSummary}`);
+          }
+          if (invalidValues.length > 0) {
+            const valSummary = invalidValues
+              .map((entry) => `"${entry.column}" (${entry.type}): ${entry.reason}`)
+              .join("; ");
+            parts.push(`invalid filter value${invalidValues.length > 1 ? "s" : ""}: ${valSummary}`);
+          }
+
           const err: OpenDatasetToolError = {
-            error: `Unknown filter column${invalidColumns.length > 1 ? "s" : ""} for dataset "${dataset.id}": ${summary}.`,
-            kind: "invalid_filter_column",
+            error: `Invalid filters for dataset "${dataset.id}": ${parts.join("; ")}.`,
+            kind,
             table: dataset.id,
-            invalid_columns: invalidColumns,
-            suggestions: flatSuggestions,
+            ...(invalidFilters.length > 0 ? { invalid_filters: invalidFilters } : {}),
+            ...(invalidColumns.length > 0 ? { invalid_columns: invalidColumns } : {}),
+            ...(invalidValues.length > 0 ? { invalid_values: invalidValues } : {}),
+            ...(flatSuggestions.length > 0 ? { suggestions: flatSuggestions } : {}),
             available_columns: columnNames,
-            hint: flatSuggestions.length
-              ? `Retry ${openName} with exact column names from \`suggestions\` or \`available_columns\`.`
-              : `Choose an exact column name from \`available_columns\` and retry ${openName}.`,
+            hint:
+              kind === "invalid_filter_value"
+                ? `Fix the typed filter value(s) to match each column's declared type and retry ${openName}.`
+                : flatSuggestions.length > 0
+                  ? `Fix all reported filter issues using exact column names from \`suggestions\` or \`available_columns\` and retry ${openName}.`
+                  : `Fix all reported filter issues using \`available_columns\` and retry ${openName}.`,
           };
           return err;
         }
@@ -702,6 +804,17 @@ export function buildExplorerTools({
             JSON.stringify(s.filters) === JSON.stringify(normalizedFilters) &&
             !s.busy
           ) {
+            if (s.error) {
+              const err: OpenDatasetToolError = {
+                error: s.error,
+                kind: "reader_error",
+                table: dataset.id,
+                filters: normalizedFilters,
+                state: read(),
+                hint: `The explorer reader failed while loading "${dataset.id}". Report this error to the user rather than treating the response as empty records, or retry ${openName} with adjusted filters.`,
+              };
+              return err;
+            }
             return read();
           }
         }
