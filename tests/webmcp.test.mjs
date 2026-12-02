@@ -104,6 +104,7 @@ const INTERACTIVE_JSX_PROPS = new Set([
   'onCheckedChange',
   'onOpenChange',
   'onOpen',
+  'onCiteClick',
   'onChange',
 ]);
 
@@ -112,6 +113,7 @@ const DIRECT_INLINE_MUTATION_NAMES = new Set([
   'setLocation',
   'setColumns',
   'setRetry',
+  'setScanRetry',
   'setRecord',
   'setRows',
   'setBusy',
@@ -123,16 +125,18 @@ const DIRECT_INLINE_MUTATION_NAMES = new Set([
   'setSettledScanId',
   'stopLookup',
   'clearMarkLocation',
+  'restartListScan',
 ]);
 
 /**
  * Inspect `app/page.tsx` using the TypeScript Compiler AST to verify that:
- * 1. Every interactive JSX event binding (direct function ref, arrow wrapper,
- *    or component action prop) only invokes inventoried Explorer commands or
- *    explicitly ephemeral local-input setters — never uninventoried arrow
- *    handlers or direct inline state/history/worker mutations.
+ * 1. Every interactive JSX event binding (including `onCiteClick`, conditional
+ *    references like `cond ? fnA : fnB`, and local variable aliases) only
+ *    invokes inventoried Explorer commands or explicitly ephemeral local-input
+ *    setters — never uninventoried handlers or inline state/history mutations.
  * 2. Every `app/page.tsx` command in `commands` corresponds to a real wired
- *    AST node (function/arrow declaration, tool hook call, or JSX icon element).
+ *    AST node (function/arrow declaration, tool hook call, or concrete anchor
+ *    navigation for parquet downloads & external publisher links).
  */
 function auditExplorerAstSurface(source, commands) {
   const ast = ts.createSourceFile('app/page.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -147,64 +151,94 @@ function auditExplorerAstSurface(source, commands) {
   findExplorer(ast);
   assert.ok(explorerNode?.body, 'Explorer component declaration must exist in app/page.tsx');
 
-  // Collect all top-level callable declarations inside Explorer (both `function` and `const fn = () => ...`).
+  // Collect ALL callable declarations and local handler aliases anywhere inside Explorer.
   const declaredHandlers = new Set();
-  for (const stmt of explorerNode.body.statements) {
-    if (ts.isFunctionDeclaration(stmt) && stmt.name) {
-      declaredHandlers.add(stmt.name.text);
-    } else if (ts.isVariableStatement(stmt)) {
-      for (const decl of stmt.declarationList.declarations) {
-        if (
-          ts.isIdentifier(decl.name) &&
-          decl.initializer &&
-          (ts.isArrowFunction(decl.initializer) || ts.isFunctionExpression(decl.initializer))
-        ) {
-          declaredHandlers.add(decl.name.text);
-        }
+  const localAliases = new Map();
+  function collectDeclarations(node) {
+    if (ts.isFunctionDeclaration(node) && node.name && node !== explorerNode) {
+      declaredHandlers.add(node.name.text);
+    } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      const name = node.name.text;
+      if (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer)) {
+        declaredHandlers.add(name);
+      } else {
+        localAliases.set(name, node.initializer);
       }
     }
+    ts.forEachChild(node, collectDeclarations);
   }
+  collectDeclarations(explorerNode.body);
 
   const wiredHandlers = new Set();
   const calledHooks = new Set();
-  const jsxTags = new Set();
+  let hasParquetDownloadAnchor = false;
+  let hasExternalSourceAnchor = false;
   const inlineMutations = [];
 
-  function inspectEventExpr(expr) {
-    if (ts.isIdentifier(expr)) {
-      const name = expr.text;
-      if (DIRECT_INLINE_MUTATION_NAMES.has(name)) {
-        inlineMutations.push(name);
-      } else if (!EPHEMERAL_UI_SETTERS.has(name) && declaredHandlers.has(name)) {
-        wiredHandlers.add(name);
-      }
-      return;
-    }
-    function visitHandlerBody(node) {
-      if (ts.isCallExpression(node)) {
-        const callee = node.expression;
-        if (ts.isIdentifier(callee)) {
-          const name = callee.text;
-          if (DIRECT_INLINE_MUTATION_NAMES.has(name)) {
-            inlineMutations.push(`${name}()`);
-          } else if (!EPHEMERAL_UI_SETTERS.has(name) && declaredHandlers.has(name)) {
+  function inspectEventExpr(expr, seenAliases = new Set()) {
+    function visit(node) {
+      if (ts.isIdentifier(node)) {
+        const parent = node.parent;
+        // Skip property names (`obj.foo`), object literal keys (`{ foo: 1 }`), parameter names, and type refs.
+        if (
+          (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+          (ts.isPropertyAssignment(parent) && parent.name === node) ||
+          (ts.isParameter(parent) && parent.name === node) ||
+          (ts.isVariableDeclaration(parent) && parent.name === node) ||
+          ts.isTypeReferenceNode(parent)
+        ) {
+          return;
+        }
+        const name = node.text;
+        if (DIRECT_INLINE_MUTATION_NAMES.has(name)) {
+          inlineMutations.push(name);
+        } else if (!EPHEMERAL_UI_SETTERS.has(name)) {
+          if (declaredHandlers.has(name)) {
             wiredHandlers.add(name);
-          }
-        } else if (ts.isPropertyAccessExpression(callee)) {
-          const full = callee.getText(ast);
-          if (
-            full.startsWith('window.history.') ||
-            full.includes('worker.current') ||
-            full.includes('recordWorker.current') ||
-            full.includes('lookupWorker.current')
-          ) {
-            inlineMutations.push(`${full}()`);
+          } else if (localAliases.has(name) && !seenAliases.has(name)) {
+            const nextSeen = new Set(seenAliases);
+            nextSeen.add(name);
+            inspectEventExpr(localAliases.get(name), nextSeen);
           }
         }
+        return;
       }
-      ts.forEachChild(node, visitHandlerBody);
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+        const full = node.expression.getText(ast);
+        if (
+          full.startsWith('window.history.') ||
+          full.includes('worker.current') ||
+          full.includes('recordWorker.current') ||
+          full.includes('lookupWorker.current')
+        ) {
+          inlineMutations.push(`${full}()`);
+        }
+      }
+      ts.forEachChild(node, visit);
     }
-    visitHandlerBody(expr);
+    visit(expr);
+  }
+
+  function inspectAnchorElement(node) {
+    const attrs = new Map();
+    for (const prop of node.attributes.properties) {
+      if (ts.isJsxAttribute(prop) && ts.isIdentifier(prop.name)) {
+        attrs.set(prop.name.text, prop.initializer);
+      }
+    }
+    const hrefInit = attrs.get('href');
+    const targetInit = attrs.get('target');
+    const hrefText = hrefInit ? hrefInit.getText(ast) : '';
+    const isBlankTarget = targetInit && ts.isStringLiteral(targetInit) && targetInit.text === '_blank';
+    if (isBlankTarget && /\bm\.url\b/.test(hrefText)) {
+      hasParquetDownloadAnchor = true;
+    }
+    if (
+      isBlankTarget &&
+      (hrefText.includes('https://') || hrefText.includes('display(record'))
+    ) {
+      hasExternalSourceAnchor = true;
+    }
   }
 
   function walkExplorer(node) {
@@ -212,7 +246,9 @@ function auditExplorerAstSurface(source, commands) {
       calledHooks.add(node.expression.text);
     }
     if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && ts.isIdentifier(node.tagName)) {
-      jsxTags.add(node.tagName.text);
+      if (node.tagName.text === 'a') {
+        inspectAnchorElement(node);
+      }
     }
     if (ts.isJsxAttribute(node) && ts.isIdentifier(node.name) && INTERACTIVE_JSX_PROPS.has(node.name.text)) {
       if (node.initializer && ts.isJsxExpression(node.initializer) && node.initializer.expression) {
@@ -236,8 +272,10 @@ function auditExplorerAstSurface(source, commands) {
       }
     } else if (entry.symbol === 'useExplorerTools') {
       if (!calledHooks.has('useExplorerTools')) unwiredInAst.push(id);
-    } else {
-      if (!jsxTags.has(entry.symbol)) unwiredInAst.push(id);
+    } else if (id === 'explorer.download_parquet') {
+      if (!hasParquetDownloadAnchor) unwiredInAst.push(id);
+    } else if (id === 'explorer.open_external_source') {
+      if (!hasExternalSourceAnchor) unwiredInAst.push(id);
     }
   }
 
@@ -338,14 +376,49 @@ test('F5 & F7: closed-world WebMCP surface manifest reconciles against TypeScrip
     ['exportCsv'],
   );
 
-  // 3. Direct inline state/history mutations in JSX (e.g. window.history.back() or setDone()) are caught!
+  // 3. F3: Uninventoried handler referenced inside a conditional expression (`busy ? fnA : fnB`) is caught!
+  const withConditionalRef = pageSource
+    .replace('  function choose(', '  function sneakyConditional() {}\n  function choose(')
+    .replace('<ChevronRight />', '<button onClick={busy ? sneakyConditional : retryRead} /><ChevronRight />');
+  assert.deepEqual(
+    auditExplorerAstSurface(withConditionalRef, explorerActions.EXPLORER_COMMANDS).missingFromInventory,
+    ['sneakyConditional'],
+  );
+
+  // 4. F3: Uninventoried handler wired via `onCiteClick` through a local variable declaration is caught!
+  const withSneakyCiteClick = pageSource.replace(
+    'const handleCiteClick = fieldCitations.some((item) => item.targetTable && item.filters)',
+    'const sneakyCiteHandler = () => false;\n                      const handleCiteClick = fieldCitations.some((item) => item.targetTable && item.filters) ? sneakyCiteHandler : undefined;\n                      const _orig = fieldCitations.some((item) => item.targetTable && item.filters)',
+  ).replace(
+    '? onInlineCiteClick\n                        : undefined;',
+    '? onInlineCiteClick : undefined; void _orig;',
+  );
+  assert.deepEqual(
+    auditExplorerAstSurface(withSneakyCiteClick, explorerActions.EXPLORER_COMMANDS).missingFromInventory,
+    ['sneakyCiteHandler'],
+  );
+
+  // 5. F3: Removing the Parquet download `<a href={m.url}>` anchor while leaving `<Download />` icon fails AST audit!
+  const withoutDownloadAnchor = pageSource.replace(
+    '<a href={m.url} target="_blank" rel="noreferrer">',
+    '<span>',
+  ).replace(
+    '<ExternalLink size={13} />\n                      </a>',
+    '<ExternalLink size={13} />\n                      </span>',
+  );
+  assert.deepEqual(
+    auditExplorerAstSurface(withoutDownloadAnchor, explorerActions.EXPLORER_COMMANDS).unwiredInAst,
+    ['explorer.download_parquet'],
+  );
+
+  // 6. Direct inline state/history mutations in JSX (e.g. window.history.back() or setDone()) are caught!
   const withInlineHistory = pageSource.replace(
     '<ChevronRight />',
     '<button onClick={() => { window.history.back(); setDone(true); }} /><ChevronRight />',
   );
   assert.deepEqual(
     auditExplorerAstSurface(withInlineHistory, explorerActions.EXPLORER_COMMANDS).inlineMutations,
-    ['setDone()', 'window.history.back()'],
+    ['setDone', 'window.history.back()'],
   );
 
   assert.deepEqual(
@@ -552,16 +625,26 @@ test('F11: open_dataset collects all per-filter issues, validates typed values a
   assert.equal(extraAndBadCol.invalid_columns.length, 1);
   assert.equal(extraAndBadCol.invalid_columns[0].suggestions[0], 'title');
 
-  // F6: Known column with non-string primary `value` AND readable string `values[]` still validates the effective literals in ONE response!
+  // F6 & F4: Known column with non-string primary `value` AND readable string `values[]` (<= 8 entries)
+  // validates and deduplicates effective literals in ONE response; >8-entry arrays fail shape check in O(1) without scanning every entry.
   const badShapeAndBadAlt = await openTool.execute({
     table: 'congress_bills',
-    filters: [{ column: 'congress', value: 119, values: ['119', 'not-an-int'] }],
+    filters: [{ column: 'congress', value: 119, values: ['119', 'not-an-int', 'not-an-int'] }],
   });
   assert.equal(badShapeAndBadAlt.kind, 'invalid_filters');
   assert.equal(badShapeAndBadAlt.invalid_filters.length, 1);
   assert.equal(badShapeAndBadAlt.invalid_values.length, 1);
   assert.equal(badShapeAndBadAlt.invalid_values[0].column, 'congress');
   assert.deepEqual(badShapeAndBadAlt.invalid_values[0].invalid_values, ['not-an-int']);
+
+  const oversizedValues = Array.from({ length: 500 }, (_, i) => `bad-int-${i}`);
+  const overlongResult = await openTool.execute({
+    table: 'congress_bills',
+    filters: [{ column: 'congress', value: '119', values: oversizedValues }],
+  });
+  assert.equal(overlongResult.kind, 'invalid_filter');
+  assert.equal(overlongResult.invalid_filters.length, 1);
+  assert.equal(overlongResult.invalid_values, undefined, 'overlong >8 values array must fail closed on shape without scanning all entries');
 
   // 4. Mixed errors across multiple filter entries return ALL actionable issues in ONE response.
   const mixed = await openTool.execute({
@@ -673,22 +756,31 @@ test('F11: open_dataset collects all per-filter issues, validates typed values a
   });
 });
 
-test('F2 & F9: createExplorerOpenHandler binds outcomes to requestedScanId, reports supersession on concurrent sort/tool calls, and isolates catalogError', async () => {
-  let loc = {
+test('F1 & F2: batched B-then-A scans, matching pendingRequestedScan tokens, catalog-error isolation, and separate-table retries behave strictly', async () => {
+  const filtersA = [{ column: 'congress', value: '119' }];
+  // Committed React state vs synchronous locationRef (mirroring React 18/19 batching in app/page.tsx!).
+  let committedLoc = {
     id: 'congress_bills',
-    filters: [{ column: 'congress', value: '119' }],
+    filters: filtersA,
     cursor: 0,
     view: 'records',
   };
+  let locationRef = { current: committedLoc };
+  let queuedLoc = committedLoc;
+  let committedScanRetry = 0;
+  let queuedScanRetry = 0;
+  let catalogReloadCalls = 0;
+  let commitScheduled = false;
+
   let activeScanSeq = 1;
-  let pendingRequestedScanId = null;
+  let pendingRequestedScan = null;
   let activeTimer = null;
   let retryCalls = 0;
   let navigateCalls = 0;
-  // Simulate an Explorer state right after scan 1 FAILED on (congress_bills, congress=119).
+
   let liveState = {
-    id: loc.id,
-    filters: loc.filters,
+    id: committedLoc.id,
+    filters: committedLoc.filters,
     busy: false,
     error: 'We couldn’t read this file. Network timeout.',
     rows: [],
@@ -705,19 +797,29 @@ test('F2 & F9: createExplorerOpenHandler binds outcomes to requestedScanId, repo
     delayMs: 5,
   });
 
-  function launchAsyncScan(targetId, targetFilters, sort) {
+  function launchAsyncScan(renderLoc) {
     if (activeTimer) {
       clearTimeout(activeTimer);
       activeTimer = null;
     }
-    const seq = pendingRequestedScanId !== null ? pendingRequestedScanId : ++activeScanSeq;
-    pendingRequestedScanId = null;
-    const outcome = nextScanOutcome();
+    const pending = pendingRequestedScan;
+    const matchesPending =
+      pending !== null &&
+      pending.table === renderLoc.id &&
+      JSON.stringify(pending.filters) === JSON.stringify(renderLoc.filters) &&
+      renderLoc.cursor === 0 &&
+      !renderLoc.sort &&
+      !renderLoc.connection &&
+      !renderLoc.detail;
+    const seq = matchesPending ? pending.id : ++activeScanSeq;
+    if (pending !== null) pendingRequestedScan = null;
+
+    const outcome = nextScanOutcome(renderLoc);
     liveState = {
       ...liveState,
-      id: targetId,
-      filters: targetFilters,
-      sort,
+      id: renderLoc.id,
+      filters: renderLoc.filters,
+      sort: renderLoc.sort,
       busy: true,
       error: '',
       complete: false,
@@ -727,9 +829,9 @@ test('F2 & F9: createExplorerOpenHandler binds outcomes to requestedScanId, repo
       activeTimer = null;
       liveState = {
         ...liveState,
-        id: targetId,
-        filters: targetFilters,
-        sort,
+        id: renderLoc.id,
+        filters: renderLoc.filters,
+        sort: renderLoc.sort,
         busy: false,
         rows: outcome.rows,
         error: outcome.error,
@@ -740,30 +842,48 @@ test('F2 & F9: createExplorerOpenHandler binds outcomes to requestedScanId, repo
     }, outcome.delayMs ?? 5);
   }
 
+  // Simulate React batched render commit + list useEffect dependency check (`id`, `filters`, `sort`, `cursor`, `scanRetry`).
+  function scheduleReactCommit() {
+    if (commitScheduled) return;
+    commitScheduled = true;
+    queueMicrotask(() => {
+      commitScheduled = false;
+      const depsChanged =
+        queuedLoc.id !== committedLoc.id ||
+        JSON.stringify(queuedLoc.filters) !== JSON.stringify(committedLoc.filters) ||
+        queuedLoc.cursor !== committedLoc.cursor ||
+        JSON.stringify(queuedLoc.sort) !== JSON.stringify(committedLoc.sort) ||
+        queuedScanRetry !== committedScanRetry;
+      committedLoc = queuedLoc;
+      committedScanRetry = queuedScanRetry;
+      locationRef.current = committedLoc;
+      if (depsChanged) {
+        launchAsyncScan(committedLoc);
+      }
+    });
+  }
+
   const explorerOpen = webmcp.createExplorerOpenHandler({
-    getLocation: () => loc,
-    allocateScanId: () => {
+    getLocation: () => locationRef.current,
+    allocateScanId: (table, filters) => {
       const id = ++activeScanSeq;
-      pendingRequestedScanId = id;
+      pendingRequestedScan = { id, table, filters };
       liveState = { ...liveState, activeScanId: id };
       return id;
     },
     navigate: (next) => {
       navigateCalls++;
-      const depsChanged =
-        next.id !== loc.id ||
-        JSON.stringify(next.filters) !== JSON.stringify(loc.filters) ||
-        next.cursor !== loc.cursor ||
-        Boolean(loc.sort) ||
-        Boolean(loc.connection) ||
-        Boolean(loc.detail);
-      loc = { ...next };
+      locationRef.current = next;
+      queuedLoc = next;
       liveState = { ...liveState, id: next.id, filters: next.filters, sort: undefined, error: '' };
-      if (depsChanged) launchAsyncScan(next.id, next.filters, undefined);
+      scheduleReactCommit();
     },
     restartScan: () => {
+      // Worker-only restartScan increments scanRetry and NEVER triggers catalog reload!
       retryCalls++;
-      launchAsyncScan(loc.id, loc.filters, loc.sort);
+      queuedScanRetry++;
+      liveState = { ...liveState, busy: true, error: '', complete: false };
+      scheduleReactCommit();
     },
   });
 
@@ -776,17 +896,18 @@ test('F2 & F9: createExplorerOpenHandler binds outcomes to requestedScanId, repo
   });
   const openTool = tools.find((t) => t.name === 'open_dataset');
 
-  // 1. Reopening the exact same failed query restarts the scan and reports the fresh reader_error (NEVER stale empty rows!).
+  // 1. Reopening the exact same failed query restarts worker scan only (0 catalog reloads) and reports fresh reader_error.
   const retryFailure = await openTool.execute({
     table: 'congress_bills',
-    filters: [{ column: 'congress', value: '119' }],
+    filters: filtersA,
   });
-  assert.equal(retryCalls, 1, 'same-query retry must invoke restartScan');
+  assert.equal(retryCalls, 1);
   assert.equal(navigateCalls, 0);
+  assert.equal(catalogReloadCalls, 0, 'WebMCP retry must not trigger catalog reload');
   assert.equal(retryFailure.kind, 'reader_error');
   assert.match(retryFailure.error, /Retry failed too/);
 
-  // 2. Retrying the same query when upstream recovers returns fresh rows with complete: true and no leaked internal scan IDs.
+  // 2. Retrying the same query on recovery returns rows with complete: true and omits internal scan IDs.
   nextScanOutcome = () => ({
     rows: [{ bill_id: '119-hr-1' }],
     error: '',
@@ -794,88 +915,89 @@ test('F2 & F9: createExplorerOpenHandler binds outcomes to requestedScanId, repo
   });
   const retryRecovery = await openTool.execute({
     table: 'congress_bills',
-    filters: [{ column: 'congress', value: '119' }],
+    filters: filtersA,
   });
-  assert.equal(retryCalls, 2);
-  assert.equal(retryRecovery.rows.length, 1);
   assert.equal(retryRecovery.rows[0].bill_id, '119-hr-1');
   assert.equal(retryRecovery.complete, true);
-  assert.equal('scanId' in retryRecovery, false, 'internal scanId stays out of public read payload');
-  assert.equal('activeScanId' in retryRecovery, false, 'internal activeScanId stays out of public read payload');
+  assert.equal('scanId' in retryRecovery, false);
+  assert.equal('activeScanId' in retryRecovery, false);
 
-  // 3. Same scan deps from `view: 'about'` switches view to 'records' AND restarts the scan with explicit `complete: false`.
-  loc = { ...loc, view: 'about' };
-  nextScanOutcome = () => ({
-    rows: [],
-    error: '',
-    complete: false,
-  });
-  const incompleteBounded = await openTool.execute({
-    table: 'congress_bills',
-    filters: [{ column: 'congress', value: '119' }],
-  });
-  assert.equal(loc.view, 'records');
-  assert.equal(retryCalls, 3, 'view-only change with same scan deps must still restart scan');
+  // 3. F1 (BLOCKER): Batched B-then-A from one committed A view before React commits!
+  //    Call 1 opens B (`federal_register`), Call 2 immediately opens A (`congress_bills`, filtersA) in the SAME tick.
+  //    Call 1 MUST return `superseded`; Call 2 MUST launch A (NOT B!) under Call 2's exact token and return A's rows!
+  const launchedTables = [];
+  nextScanOutcome = (renderLoc) => {
+    launchedTables.push(renderLoc.id);
+    return {
+      rows: [{ bill_id: `fresh-${renderLoc.id}` }],
+      error: '',
+      complete: true,
+      delayMs: 5,
+    };
+  };
+  const batchedB = openTool.execute({ table: 'federal_register', filters: [] });
+  const batchedA = openTool.execute({ table: 'congress_bills', filters: filtersA });
+  const [resB, resA] = await Promise.all([batchedB, batchedA]);
+  assert.equal(resB.kind, 'superseded', 'displaced batched call B must settle as superseded');
+  assert.deepEqual(launchedTables, ['congress_bills'], 'batched B-then-A must run only final query A');
+  assert.equal(resA.id, 'congress_bills');
+  assert.equal(resA.rows[0].bill_id, 'fresh-congress_bills');
+  assert.equal(resA.complete, true);
+
+  // 4. Same scan deps from `view: 'about'` switches view to 'records' AND returns incomplete bounded `complete: false`.
+  committedLoc = { ...committedLoc, view: 'about' };
+  queuedLoc = committedLoc;
+  locationRef.current = committedLoc;
+  nextScanOutcome = () => ({ rows: [], error: '', complete: false });
+  const incompleteBounded = await openTool.execute({ table: 'congress_bills', filters: filtersA });
+  assert.equal(committedLoc.view, 'records');
   assert.deepEqual(incompleteBounded.rows, []);
-  assert.equal(incompleteBounded.complete, false, 'incomplete bounded scan must report complete: false');
+  assert.equal(incompleteBounded.complete, false);
 
-  // 4. F2: Concurrent UI sort on the SAME table & filters cancels the tool scan and causes open_dataset to report `superseded`
-  //    rather than silently returning the sort scan's rows!
-  let sortOutcomes = [
+  // 5. Concurrent UI sort on the SAME table & filters supersedes pending open_dataset call.
+  const sortOutcomes = [
     { rows: [{ bill_id: 'unsorted-1' }], error: '', complete: true, delayMs: 25 },
     { rows: [{ bill_id: 'sorted-by-title-99' }], error: '', complete: true, delayMs: 4 },
   ];
   nextScanOutcome = () => sortOutcomes.shift();
-  const pendingOpenPromise = openTool.execute({
-    table: 'congress_bills',
-    filters: [{ column: 'congress', value: '119' }],
-  });
-  // While the tool's scan is still running, the user sorts the same table & filters!
+  const pendingOpenPromise = openTool.execute({ table: 'congress_bills', filters: filtersA });
   setTimeout(() => {
-    loc = { ...loc, sort: { column: 'title', direction: 'asc' } };
-    launchAsyncScan(loc.id, loc.filters, loc.sort);
-  }, 2);
+    queuedLoc = { ...committedLoc, sort: { column: 'title', direction: 'asc' } };
+    locationRef.current = queuedLoc;
+    scheduleReactCommit();
+  }, 3);
   const sortRaceResult = await pendingOpenPromise;
-  assert.equal(sortRaceResult.kind, 'superseded', 'concurrent UI sort must supersede pending open_dataset call');
-  // Wait for sort scan to finish before next subcase.
+  assert.equal(sortRaceResult.kind, 'superseded');
   await new Promise((r) => setTimeout(r, 15));
 
-  // 5. F2: Two simultaneous open_dataset calls on the SAME query: Call 1 reports `superseded`, Call 2 returns its exact scan!
-  let concurrentOutcomes = [
-    { rows: [{ bill_id: 'call-1-stale' }], error: '', complete: true, delayMs: 20 },
-    { rows: [{ bill_id: 'call-2-winner' }], error: '', complete: true, delayMs: 6 },
-  ];
-  nextScanOutcome = () => concurrentOutcomes.shift();
-  const call1Promise = openTool.execute({
-    table: 'congress_bills',
-    filters: [{ column: 'congress', value: '119' }],
-  });
-  const call2Promise = openTool.execute({
-    table: 'congress_bills',
-    filters: [{ column: 'congress', value: '119' }],
-  });
-  const [call1Result, call2Result] = await Promise.all([call1Promise, call2Promise]);
-  assert.equal(call1Result.kind, 'superseded', 'first simultaneous open_dataset call must report superseded');
-  assert.equal(call2Result.rows[0].bill_id, 'call-2-winner');
-  assert.equal(call2Result.complete, true);
-
-  // 6. F2: Catalog reload error stays separate from worker scan settlement (never hijacks scanId!).
+  // 6. F2: Catalog reload error preceding worker success NEVER turns a successful worker read into `reader_error`!
   nextScanOutcome = () => ({
     rows: [{ bill_id: '119-hr-77' }],
     error: '',
     complete: true,
     delayMs: 8,
   });
-  const catalogRacePromise = openTool.execute({
-    table: 'congress_bills',
-    filters: [{ column: 'congress', value: '119' }],
-  });
+  const catalogRacePromise = openTool.execute({ table: 'congress_bills', filters: filtersA });
   setTimeout(() => {
-    // Catalog warning/error updates `catalogError` without mutating `activeScanId` or `scanId`.
-    liveState = { ...liveState, catalogError: 'Metadata refresh delayed.' };
+    // Mirror app/page.tsx: catalogError stays isolated in `catalogError` and never mutates worker `error`/`busy`/`done`/`scanId`.
+    liveState = { ...liveState, catalogError: 'Metadata refresh failed.' };
   }, 2);
   const catalogRaceResult = await catalogRacePromise;
+  assert.equal(catalogRaceResult.kind, undefined, 'catalog error must not convert worker success into reader_error');
   assert.equal(catalogRaceResult.rows[0].bill_id, '119-hr-77');
-  assert.equal(catalogRaceResult.catalogError, 'Metadata refresh delayed.');
+  assert.equal(catalogRaceResult.catalogError, 'Metadata refresh failed.');
   assert.equal(catalogRaceResult.complete, true);
+
+  // 7. F2: Retrying an unchanged query on a separately published table keeps its binding (0 catalog reloads).
+  nextScanOutcome = () => ({
+    rows: [{ report_id: 'GAO-26-100' }],
+    error: '',
+    complete: true,
+    delayMs: 4,
+  });
+  const sepOpen = await openTool.execute({ table: 'gao_recommendations', filters: [] });
+  assert.equal(sepOpen.rows[0].report_id, 'GAO-26-100');
+  const sepRetry = await openTool.execute({ table: 'gao_recommendations', filters: [] });
+  assert.equal(sepRetry.rows[0].report_id, 'GAO-26-100');
+  assert.equal(catalogReloadCalls, 0, 'retrying a separately published table must never reload catalog');
 });

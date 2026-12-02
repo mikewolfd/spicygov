@@ -106,7 +106,8 @@ export default function Explorer() {
     [recordError, setRecordError] = useState(""),
     [recordBusy, setRecordBusy] = useState(false),
     [mobile, setMobile] = useState(false),
-    [retry, setRetry] = useState(0);
+    [retry, setRetry] = useState(0),
+    [scanRetry, setScanRetry] = useState(0);
   const [filterOpen, setFilterOpen] = useState(false),
     [filterColumn, setFilterColumn] = useState(""),
     [filterValue, setFilterValue] = useState("");
@@ -114,7 +115,7 @@ export default function Explorer() {
     recordWorker = useRef<Worker | null>(null);
   const listRunning = useRef(false);
   const activeScanSeq = useRef(0);
-  const pendingRequestedScanId = useRef<number | null>(null);
+  const pendingRequestedScan = useRef<{ id: number; table: string; filters: Filter[] } | null>(null);
   const [settledScanId, setSettledScanId] = useState(0);
   const locationRef = useRef(location);
   locationRef.current = location;
@@ -124,6 +125,8 @@ export default function Explorer() {
   const previewDismissRef = useRef<(() => boolean) | null>(null);
   const [lookup,setLookup]=useState<LookupResult|null>(null),[lookupProgress,setLookupProgress]=useState(0);
   const { tables: catalog, joins, navigation = [], metadata, error: catalogError, warnings: publicationWarnings = [], publicationsPending } = useCollection(retry);
+  const displayError = error || catalogError;
+  const displayBusy = busy && !catalogError;
   const table = catalog.find((t) => t.id === location.id),
     connections = table ? related(table.id, joins) : [];
   const outgoingRecordConnections=connections.filter(join=>!isIncomingJoin(join,location.id));
@@ -134,22 +137,24 @@ export default function Explorer() {
       ? defaultColumns(table)
       : [];
   function navigate(state: LocationState) {
+    const prev = locationRef.current;
     const scopeChanged =
-      state.id !== location.id ||
-      JSON.stringify(state.filters) !== JSON.stringify(location.filters) ||
-      JSON.stringify(state.sort) !== JSON.stringify(location.sort) ||
-      JSON.stringify(state.connection) !== JSON.stringify(location.connection);
+      state.id !== prev.id ||
+      JSON.stringify(state.filters) !== JSON.stringify(prev.filters) ||
+      JSON.stringify(state.sort) !== JSON.stringify(prev.sort) ||
+      JSON.stringify(state.connection) !== JSON.stringify(prev.connection);
     if (scopeChanged) state = { ...state, trail: [] };
     if (
       (state.mark || state.markText || state.markField) &&
-      state.mark === location.mark &&
-      (!state.detail || scopeChanged || state.cursor !== location.cursor || state.view !== location.view)
+      state.mark === prev.mark &&
+      (!state.detail || scopeChanged || state.cursor !== prev.cursor || state.view !== prev.view)
     ) {
       state = { ...state, mark: undefined, markText: undefined, markField: undefined };
     }
+    locationRef.current = state;
     window.history.pushState({}, "", makeHref(state));
     setLocation(state);
-    if (state.id !== location.id) {
+    if (state.id !== prev.id) {
       setColumns([]);
       setSearch("");
       if (listRef.current) listRef.current.scrollTop = 0;
@@ -240,16 +245,32 @@ export default function Explorer() {
       clearMarkLocation();
     }
   }
-  function retryRead() {
+  function restartListScan() {
     setBusy(true);
     setError("");
     setDone(false);
-    setRetry((n) => n + 1);
+    setScanRetry((n) => n + 1);
+  }
+  function retryRead() {
+    restartListScan();
+    if (
+      catalogError ||
+      !table ||
+      table.recordsAvailable === false ||
+      table.metadataState === "unavailable" ||
+      publicationWarnings.length > 0
+    ) {
+      setRetry((n) => n + 1);
+    }
   }
   useEffect(() => {
-    setLocation(readLocation());
+    const initialLoc = readLocation();
+    locationRef.current = initialLoc;
+    setLocation(initialLoc);
     const pop = () => {
-      setLocation(readLocation());
+      const nextLoc = readLocation();
+      locationRef.current = nextLoc;
+      setLocation(nextLoc);
       setColumns([]);
       setRecord(null);
     };
@@ -257,28 +278,32 @@ export default function Explorer() {
     return () => window.removeEventListener("popstate", pop);
   }, []);
   useEffect(() => {
-    // Keep catalog reload failures distinct from worker scan settlement (`settledScanId`).
-    if (catalogError) {
-      setError(catalogError);
-      setDone(false);
-      setBusy(false);
+    if (!table && (!catalog.length || publicationsPending)) {
+      return;
     }
-  }, [catalogError]);
-  useEffect(() => {
-    const scanSeq =
-      pendingRequestedScanId.current !== null
-        ? pendingRequestedScanId.current
-        : ++activeScanSeq.current;
-    pendingRequestedScanId.current = null;
+    // Claim a pending WebMCP scan token ONLY when this effect runs the exact requested
+    // first-page unsorted records query; otherwise allocate a fresh ID so any displaced
+    // tool request observes `activeScanId > requestedScanId` and settles as `superseded`.
+    const pending = pendingRequestedScan.current;
+    const matchesPending =
+      pending !== null &&
+      pending.table === location.id &&
+      JSON.stringify(pending.filters) === JSON.stringify(location.filters) &&
+      location.cursor === 0 &&
+      !location.sort &&
+      !location.connection &&
+      !location.detail;
+    const scanSeq = matchesPending ? pending.id : ++activeScanSeq.current;
+    if (pending !== null) {
+      pendingRequestedScan.current = null;
+    }
     if (!table) {
-      if (catalog.length && !publicationsPending) {
-        setBusy(false);
-        setDone(false);
-        setError(
-          "This dataset is not in the current publication. Choose a dataset from the collection.",
-        );
-        setSettledScanId(scanSeq);
-      }
+      setBusy(false);
+      setDone(false);
+      setError(
+        "This dataset is not in the current publication. Choose a dataset from the collection.",
+      );
+      setSettledScanId(scanSeq);
       return;
     }
     if (table.recordsAvailable === false) {
@@ -315,6 +340,7 @@ export default function Explorer() {
         setPositions(d.positions);
         setNext(d.cursor);
         setDone(d.done);
+        setError("");
         setBusy(false);
         setSettledScanId(scanSeq);
       }
@@ -371,7 +397,7 @@ export default function Explorer() {
     location.sort?.column,
     location.sort?.direction,
     JSON.stringify(activeColumns),
-    retry,
+    scanRetry,
   ]);
   useEffect(() => () => {worker.current?.terminate();worker.current=null;listRunning.current=false;recordWorker.current?.terminate();lookupWorker.current?.terminate();}, []);
   function stopLookup(){if(lookupRunning.current){lookupWorker.current?.terminate();lookupWorker.current=null;lookupRunning.current=false;}}
@@ -394,7 +420,7 @@ export default function Explorer() {
     if(!location.detail){setLookup(null);return;}
     if(table && table.metadataState!=='loading')findRecord();
     return ()=>stopLookup();
-  },[location.detail,location.id,JSON.stringify(location.filters),table?subjectBinding(table):undefined,JSON.stringify(table?.recordIdentity),table?.metadataState,retry]);
+  },[location.detail,location.id,JSON.stringify(location.filters),table?subjectBinding(table):undefined,JSON.stringify(table?.recordIdentity),table?.metadataState,scanRetry]);
   function clearMarkLocation() {
     if (!location.mark && !location.markText && !location.markField) return;
     const nextLoc: LocationState = {
@@ -403,6 +429,7 @@ export default function Explorer() {
       markText: undefined,
       markField: undefined,
     };
+    locationRef.current = nextLoc;
     window.history.replaceState({}, "", makeHref(nextLoc));
     setLocation(nextLoc);
   }
@@ -492,13 +519,13 @@ export default function Explorer() {
     },
     createExplorerOpenHandler({
       getLocation: () => locationRef.current,
-      allocateScanId: () => {
+      allocateScanId: (id, filters) => {
         const nextId = ++activeScanSeq.current;
-        pendingRequestedScanId.current = nextId;
+        pendingRequestedScan.current = { id: nextId, table: id, filters };
         return nextId;
       },
       navigate,
-      restartScan: retryRead,
+      restartScan: restartListScan,
     }),
   );
   const datasets = recordDatasets(catalog);
@@ -642,7 +669,7 @@ export default function Explorer() {
           </div>
           <p className="intro">
             {(table ? shortSummary(table) : undefined) ??
-              (error
+              (displayError
                 ? "Choose another dataset to keep exploring."
                 : "Loading the published collection…")}
           </p>
@@ -852,7 +879,7 @@ export default function Explorer() {
                     ))}
                   </tbody>
                 </table>
-                {busy && (
+                {displayBusy && (
                   <div className="loading-state" role="status">
                     <span className="loader" />
                     <span>
@@ -867,9 +894,9 @@ export default function Explorer() {
                     </Button>
                   </div>
                 )}
-                {error && (
+                {displayError && (
                   <div role="alert" className="error-state">
-                    <p>{error}</p>
+                    <p>{displayError}</p>
                     <Button
                       variant="outline"
                       onClick={retryRead}
@@ -878,7 +905,7 @@ export default function Explorer() {
                     </Button>
                   </div>
                 )}
-                {!busy && !error && !rows.length && (
+                {!displayBusy && !displayError && !rows.length && (
                   <div className="empty-state">
                     <Search size={28} />
                     <h2>
@@ -904,15 +931,15 @@ export default function Explorer() {
               </div>
               <footer className="table-footer">
                 <span aria-live="polite">
-                  {busy
+                  {displayBusy
                     ? "Reading…"
-                    : `${count(rows.length)} ${location.filters.length || location.connection ? "matching " : ""}records${done && !error ? " · End of results" : !done && !error && rows.length < 40 ? " · Search incomplete; choose Next" : ""}`}
+                    : `${count(rows.length)} ${location.filters.length || location.connection ? "matching " : ""}records${done && !displayError ? " · End of results" : !done && !displayError && rows.length < 40 ? " · Search incomplete; choose Next" : ""}`}
                 </span>
                 <div className="pagination">
                   <Button
                     variant="ghost"
                     size="sm"
-                    disabled={busy || location.cursor === 0}
+                    disabled={displayBusy || location.cursor === 0}
                     onClick={previousPage}
                   >
                     <ChevronLeft /> Previous
@@ -920,7 +947,7 @@ export default function Explorer() {
                   <Button
                     variant="ghost"
                     size="sm"
-                    disabled={busy || done || !!error}
+                    disabled={displayBusy || done || !!displayError}
                     onClick={nextPage}
                   >
                     Next <ChevronRight />

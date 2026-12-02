@@ -135,4 +135,5 @@ export const EXPLORER_INTERNAL_HELPERS: ReadonlySet<string> = new Set([
   "navigate",
   "stopLookup",
   "clearMarkLocation",
+  "restartListScan",
 ]);

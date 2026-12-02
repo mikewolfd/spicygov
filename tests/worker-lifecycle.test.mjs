@@ -18,9 +18,9 @@ const list=effects.find(n=>n.arguments[0].getText(ast).includes('setProgress(loc
 const unmount=effects.find(n=>n.arguments[0].getText(ast).includes('worker.current=null;listRunning.current=false;'));
 function harness(){
   const workers=[],changes=[];
-  const values={worker:{current:null},listRunning:{current:false},activeScanSeq:{current:0},pendingRequestedScanId:{current:null},recordWorker:{current:null},lookupWorker:{current:null},
+  const values={worker:{current:null},listRunning:{current:false},activeScanSeq:{current:0},pendingRequestedScan:{current:null},recordWorker:{current:null},lookupWorker:{current:null},
     table:{id:'fixture',columns:[],members:[],rows:3},catalog:[],publicationsPending:false,
-    location:{cursor:0,filters:[]},activeColumns:['id'],navigation:[],URL,
+    location:{id:'fixture',cursor:0,filters:[]},activeColumns:['id'],navigation:[],URL,
     Worker:class {constructor(){this.terminations=0;workers.push(this);}postMessage(value){this.request=value;}terminate(){this.terminations++;}},
   };
   for(const name of ['setBusy','setRows','setError','setProgress','setDone','setPositions','setNext','setSettledScanId'])values[name]=v=>changes.push([name,v]);
@@ -33,14 +33,19 @@ await test('completed list workers survive page changes; active replacement igno
   assert.equal(h.values.listRunning.current,false);
   assert.deepEqual(h.changes.filter(([k])=>k==='setSettledScanId'),[['setSettledScanId',1]]);
   firstCleanup();assert.equal(worker.terminations,0);assert.equal(worker.onmessage,null);
-  h.values.pendingRequestedScanId.current=7;
-  const secondCleanup=h.run();assert.equal(h.workers.length,1);assert.equal(h.values.pendingRequestedScanId.current,null);
+  // Matching pendingRequestedScan claims its exact requested ID.
+  h.values.activeScanSeq.current=7;
+  h.values.pendingRequestedScan.current={id:7,table:'fixture',filters:[]};
+  const secondCleanup=h.run();assert.equal(h.workers.length,1);assert.equal(h.values.pendingRequestedScan.current,null);
   const obsolete=worker.onmessage;
   secondCleanup();assert.equal(worker.terminations,1);assert.equal(h.values.worker.current,null);
   const before=h.changes.length;obsolete({data:{type:'result',rows:[{id:'obsolete'}]}});assert.equal(h.changes.length,before);
-  h.run();assert.equal(h.workers.length,2);
+  // Mismatched pendingRequestedScan (different table/sort) MUST NOT claim the pending ID — allocates fresh ID 8!
+  h.values.pendingRequestedScan.current={id:7,table:'other_table',filters:[]};
+  h.run();assert.equal(h.workers.length,2);assert.equal(h.values.pendingRequestedScan.current,null);
   h.workers[1].onmessage({data:{type:'result',rows:[{id:'third'}],positions:[0],cursor:1,done:true}});
-  assert.deepEqual(h.changes.filter(([k])=>k==='setSettledScanId').at(-1),['setSettledScanId',2]);
+  assert.deepEqual(h.changes.filter(([k])=>k==='setSettledScanId').at(-1),['setSettledScanId',8]);
+  assert.deepEqual(h.changes.filter(([k])=>k==='setError').at(-1),['setError','']);
 });
 await test('Stop, worker errors, and unmount release worker ownership',()=>{
   for(const outcome of ['cancel','error','onerror','unmount']){

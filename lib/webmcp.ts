@@ -47,7 +47,7 @@ export interface ExplorerOpenLocation {
  */
 export function createExplorerOpenHandler(deps: {
   getLocation: () => ExplorerOpenLocation;
-  allocateScanId: () => number;
+  allocateScanId: (id: string, filters: Filter[]) => number;
   navigate: (next: {
     id: string;
     filters: Filter[];
@@ -57,7 +57,7 @@ export function createExplorerOpenHandler(deps: {
   restartScan: () => void;
 }): (id: string, filters: Filter[]) => number {
   return (id, filters) => {
-    const requestedScanId = deps.allocateScanId();
+    const requestedScanId = deps.allocateScanId(id, filters);
     const current = deps.getLocation();
     const sameScanDeps =
       current.id === id &&
@@ -66,14 +66,12 @@ export function createExplorerOpenHandler(deps: {
       !current.sort &&
       !current.connection &&
       !current.detail;
-    if (sameScanDeps) {
-      if (current.view !== "records") {
-        deps.navigate({ id, filters, cursor: 0, view: "records" });
-      }
-      deps.restartScan();
-    } else {
+    if (!sameScanDeps || current.view !== "records") {
       deps.navigate({ id, filters, cursor: 0, view: "records" });
     }
+    // Always advance the worker-only scan trigger so unchanged retries and
+    // batched A -> B -> A calls reliably launch a fresh worker scan.
+    deps.restartScan();
     return requestedScanId;
   };
 }
@@ -810,35 +808,39 @@ export function buildExplorerTools({
             continue;
           }
 
-          // Determine independently readable effective literals even when another field failed shape validation.
+          // Determine independently readable effective literals even when another field failed shape validation,
+          // enforcing the 8-alternative bound BEFORE scanning so oversized malformed arrays fail in O(1).
+          const MAX_FILTER_VALUES = 8;
           let readableValues: string[] = [];
           if (shapeValid) {
             readableValues = effectiveFilterValues(candidate);
           } else if (rec) {
             if (Array.isArray(rec.values)) {
-              readableValues = rec.values.filter(
-                (v): v is string => typeof v === "string",
-              );
+              if (rec.values.length <= MAX_FILTER_VALUES) {
+                readableValues = rec.values.filter(
+                  (v): v is string => typeof v === "string",
+                );
+              }
             } else if (rec.values === undefined && typeof rec.value === "string") {
               readableValues = [rec.value];
             }
           }
 
-          const badLiterals: string[] = [];
+          const badLiterals = new Set<string>();
           let firstReason = "";
           for (const literal of readableValues) {
             const check = validateFilterValue(literal, colType);
             if (!check.ok) {
-              if (!badLiterals.includes(literal)) badLiterals.push(literal);
+              badLiterals.add(literal);
               if (!firstReason) firstReason = check.reason;
             }
           }
-          if (badLiterals.length > 0) {
+          if (badLiterals.size > 0) {
             invalidValues.push({
               index,
               column: rawColumn,
               type: colType,
-              invalid_values: badLiterals,
+              invalid_values: [...badLiterals],
               reason: firstReason,
             });
             continue;
