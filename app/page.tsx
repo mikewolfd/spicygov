@@ -5,8 +5,8 @@ import { FinancialProfile } from '../components/financial-profile';
 import { FecResearchProfile } from '../components/fec-research-profile';
 import { LobbyingProfile } from '../components/lobbying-profile';
 import { CitationPreviewLayer, RecordText, recordText } from '../components/record-text';
-import { extractFieldInlineCitations, selectMarkedField } from '../lib/inline-citations';
-import { sourceOccurrences } from '../lib/navigation';
+import { indexRecordInlineCitations, selectMarkedField } from '../lib/inline-citations';
+import { readNavigationSource } from '../lib/navigation';
 import { LOBBYING_TABLES, LOBBYING_BODY_NAVIGATION_ID } from '../lib/lobbying-navigation';
 import { connectionCountStatus } from '../lib/connection-counts';
 import { useEffect, useRef, useState } from "react";
@@ -129,13 +129,19 @@ export default function Explorer() {
       ? defaultColumns(table)
       : [];
   function navigate(state: LocationState) {
-    if (
+    const scopeChanged =
       state.id !== location.id ||
       JSON.stringify(state.filters) !== JSON.stringify(location.filters) ||
       JSON.stringify(state.sort) !== JSON.stringify(location.sort) ||
-      JSON.stringify(state.connection) !== JSON.stringify(location.connection)
-    )
-      state = { ...state, trail: [] };
+      JSON.stringify(state.connection) !== JSON.stringify(location.connection);
+    if (scopeChanged) state = { ...state, trail: [] };
+    if (
+      (state.mark || state.markText || state.markField) &&
+      state.mark === location.mark &&
+      (!state.detail || scopeChanged || state.cursor !== location.cursor || state.view !== location.view)
+    ) {
+      state = { ...state, mark: undefined, markText: undefined, markField: undefined };
+    }
     window.history.pushState({}, "", makeHref(state));
     setLocation(state);
     if (state.id !== location.id) {
@@ -281,8 +287,20 @@ export default function Explorer() {
     if(table && table.metadataState!=='loading')findRecord();
     return ()=>stopLookup();
   },[location.detail,location.id,JSON.stringify(location.filters),table?subjectBinding(table):undefined,JSON.stringify(table?.recordIdentity),table?.metadataState,retry]);
+  function clearMarkLocation() {
+    if (!location.mark && !location.markText && !location.markField) return;
+    const nextLoc: LocationState = {
+      ...location,
+      mark: undefined,
+      markText: undefined,
+      markField: undefined,
+    };
+    window.history.replaceState({}, "", makeHref(nextLoc));
+    setLocation(nextLoc);
+  }
   function openRecord(row: Row, index: number, field?: string) {
     if (!table) return;
+    clearMarkLocation();
     setConnectionField(field ?? null);
     setRecord(row);
     setRecordError("");
@@ -982,7 +1000,8 @@ export default function Explorer() {
             recordWorker.current?.terminate();
             stopLookup();
             setRecord(null);
-            if(location.detail){if(location.from)window.history.back();else navigate({...location,detail:undefined});}
+            if(location.detail){if(location.from)window.history.back();else navigate({...location,detail:undefined,mark:undefined,markText:undefined,markField:undefined});}
+            else clearMarkLocation();
           }
         }}
       >
@@ -1073,8 +1092,12 @@ export default function Explorer() {
               const parsedOutgoing = table && record && !recordBusy
                 ? navigation
                     .filter((s) => s.source === table.id)
-                    .map((spec) => ({ spec, occurrences: sourceOccurrences(spec, record) }))
+                    .map((spec) => ({ spec, ...readNavigationSource(spec, record) }))
                 : [];
+              const citationsByField = table && record && !recordBusy
+                ? indexRecordInlineCitations(record, table.columns, parsedOutgoing, recordText)
+                : new Map<string, import('../lib/inline-citations').InlineCitationSpan[]>();
+              const passageCitations = citationsByField.get('record_entry_text') ?? [];
               return <>
                 {table && record && !recordBusy && (
                   <SourceConnections
@@ -1086,6 +1109,7 @@ export default function Explorer() {
                     navigation={navigation}
                     onOpen={browse}
                     parsedOutgoingOccurrences={parsedOutgoing}
+                    inlineCitations={passageCitations}
                     mark={markedTarget?.target === 'passage' ? location.mark : undefined}
                     markText={location.markText}
                     enablePreviewLayer={false}
@@ -1096,13 +1120,11 @@ export default function Explorer() {
                   {table?.columns
                     .filter((c) => record && c.name in record)
                     .map((c) => {
-                      const fieldCitations = record && !recordBusy
-                        ? extractFieldInlineCitations(record, c.name, parsedOutgoing)
-                        : [];
+                      const fieldCitations = citationsByField.get(c.name) ?? [];
                       const handleCiteClick = fieldCitations.some((item) => item.targetTable && item.filters)
                         ? (citation: import('../lib/inline-citations').InlineCitationSpan) => {
                             if (citation.targetTable && citation.filters) {
-                              browse(citation.targetTable, citation.filters);
+                              browse(citation.targetTable, citation.filters, undefined, citation.completeKey === true);
                               return true;
                             }
                             return false;

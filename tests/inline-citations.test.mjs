@@ -27,9 +27,9 @@ async function loadCjs(path) {
 
 const inline = await loadCjs('lib/inline-citations.ts');
 const explorerLocation = await loadCjs('lib/explorer-location.ts');
-const { RecordText, scheduleMarkScroll, createCitationPreviewController, previewFromElementAttributes } = await loadCjs('components/record-text.tsx');
+const { RecordText, recordText, scheduleMarkScroll, createCitationPreviewController, previewFromElementAttributes } = await loadCjs('components/record-text.tsx');
 const { SourceConnections, rankIncomingConnections } = await loadCjs('components/source-connections.tsx');
-const { sourceOccurrences } = await loadCjs('lib/navigation.ts');
+const { readNavigationSource, sourceOccurrences } = await loadCjs('lib/navigation.ts');
 
 const table = (id, label = id) => ({
   id,
@@ -130,43 +130,55 @@ test('F2: Unicode code-point offsets map cleanly over supplementary characters a
   assert.equal(inline.resolveMarkRange({ start: 0, end: 1 }, body, '\uDE00'), null);
 });
 
-test('F4: reanchoring reserves verified spans first, honors overlap rules, and only recovers unambiguous stale spans', () => {
-  const body = 'See § 152(c) first and § 152(c) second.';
-  const firstStart = body.indexOf('§ 152(c)');
+test('F4: reanchoring reserves verified spans first and requires globally unique quotes for stale recovery', () => {
+  const repeatedBody = 'See § 152(c) first and § 152(c) second.';
+  const firstStart = repeatedBody.indexOf('§ 152(c)');
   const firstEnd = firstStart + '§ 152(c)'.length;
-  const secondStart = body.indexOf('§ 152(c)', firstEnd);
+  const secondStart = repeatedBody.indexOf('§ 152(c)', firstEnd);
   const secondEnd = secondStart + '§ 152(c)'.length;
 
-  // Stale span listed FIRST must NOT steal the second occurrence from the verified span;
-  // after verified span claims [secondStart, secondEnd), stale span recovers unambiguously to [firstStart, firstEnd).
-  const spans = [
-    { start_offset: 999, end_offset: 1007, cite: 'cite/stale-first', citation_text: '§ 152(c)' },
-    { start_offset: secondStart, end_offset: secondEnd, cite: 'cite/verified-second', citation_text: '§ 152(c)' },
-  ];
-  const anchored = inline.reanchorCitationSpans(body, spans);
+  // An unrelated verified span overlapping copy 1 MUST NOT make repeated quote '§ 152(c)' look unique for stale recovery.
+  const unrelatedOverlap = inline.reanchorCitationSpans(repeatedBody, [
+    { start_offset: 0, end_offset: firstEnd, cite: 'cite/unrelated-outer', citation_text: repeatedBody.slice(0, firstEnd) },
+    { start_offset: 999, end_offset: 1007, cite: 'cite/stale-repeat', citation_text: '§ 152(c)' },
+  ]);
   assert.deepEqual(
-    anchored.map((s) => [s.cite, s.start_offset, s.end_offset]),
-    [
-      ['cite/stale-first', firstStart, firstEnd],
-      ['cite/verified-second', secondStart, secondEnd],
-    ],
+    unrelatedOverlap.map((s) => s.cite),
+    ['cite/unrelated-outer'],
+    'stale span with repeated quote in body must be dropped even when another span overlaps one copy',
   );
 
-  // Ambiguous stale span (2 unclaimed occurrences) is dropped instead of guessing.
-  const ambiguous = inline.reanchorCitationSpans(body, [
-    { start_offset: 999, end_offset: 1007, cite: 'cite/ambiguous', citation_text: '§ 152(c)' },
+  // Even when a verified span covers copy 2, a stale span quoting a repeated string is dropped rather than guessed.
+  const repeatedWithVerified = inline.reanchorCitationSpans(repeatedBody, [
+    { start_offset: 999, end_offset: 1007, cite: 'cite/stale-first', citation_text: '§ 152(c)' },
+    { start_offset: secondStart, end_offset: secondEnd, cite: 'cite/verified-second', citation_text: '§ 152(c)' },
   ]);
-  assert.deepEqual(ambiguous, []);
+  assert.deepEqual(
+    repeatedWithVerified.map((s) => [s.cite, s.start_offset, s.end_offset]),
+    [['cite/verified-second', secondStart, secondEnd]],
+  );
+
+  // Globally unique quote in body recovers cleanly even when offsets shifted.
+  const uniqueBody = 'See § 152(c) once and § 32(a) after.';
+  const uStart = uniqueBody.indexOf('§ 152(c)');
+  const uEnd = uStart + '§ 152(c)'.length;
+  const recovered = inline.reanchorCitationSpans(uniqueBody, [
+    { start_offset: 999, end_offset: 1007, cite: 'cite/stale-unique', citation_text: '§ 152(c)' },
+  ]);
+  assert.deepEqual(
+    recovered.map((s) => [s.cite, s.start_offset, s.end_offset]),
+    [['cite/stale-unique', uStart, uEnd]],
+  );
 
   // Same-start verified spans obey semantic-role rank before input order.
-  const competing = inline.reanchorCitationSpans(body, [
+  const competing = inline.reanchorCitationSpans(repeatedBody, [
     { start_offset: firstStart, end_offset: firstEnd, cite: 'cite/guard', citation_text: '§ 152(c)', citation_role: 'guard' },
     { start_offset: firstStart, end_offset: firstEnd, cite: 'cite/defining', citation_text: '§ 152(c)', citation_role: 'defining' },
   ]);
   assert.deepEqual(competing.map((s) => s.cite), ['cite/defining']);
 });
 
-test('F3: RecordText stays XSS-free and rejects backslash/cross-origin URL tricks in citations and previews', () => {
+test('F3: RecordText stays XSS-free and rejects backslash/dot-segment network-path URL tricks in citations and previews', () => {
   const body = 'Compare <script>alert(1)</script> and 26 U.S.C. 152(c) with <img src=x onerror=alert(1)>.';
   const start = body.indexOf('26 U.S.C. 152(c)');
   const end = start + '26 U.S.C. 152(c)'.length;
@@ -182,8 +194,8 @@ test('F3: RecordText stays XSS-free and rejects backslash/cross-origin URL trick
           start_offset: xssStart,
           end_offset: xssEnd,
           cite: 'bad/<script>',
-          href: '/\\evil.com/phish',
-          preview: { heading: '<img src=x onerror=alert(1)>', href: '/\\evil.com/preview' },
+          href: '/a/..//evil.com/phish',
+          preview: { heading: '<img src=x onerror=alert(1)>', href: '/a/..//evil.com/preview' },
         },
         {
           start_offset: start,
@@ -207,10 +219,15 @@ test('F3: RecordText stays XSS-free and rejects backslash/cross-origin URL trick
   assert.match(html, /<a class="inline-citation" href="\/\?table=us_code&amp;section=152"/);
   assert.match(html, /<span class="inline-citation" tabindex="0" data-cite="bad\/&lt;script&gt;"/);
 
-  // safeCitationHref accepts same-origin root-relative paths and http(s), rejects backslash/protocol-relative/unsafe schemes.
-  assert.equal(inline.safeCitationHref('/usc/26/32?mark=0-5#top'), '/usc/26/32?mark=0-5#top');
+  // safeCitationHref accepts same-origin root-relative paths and http(s), rejects backslash/dot-segment/protocol-relative/unsafe schemes.
+  const acceptedRelative = inline.safeCitationHref('/usc/26/32?mark=0-5#top');
+  assert.equal(acceptedRelative, '/usc/26/32?mark=0-5#top');
+  assert.equal(new URL(acceptedRelative, 'https://spicygov.invalid').origin, 'https://spicygov.invalid');
   assert.equal(inline.safeCitationHref('https://www.govinfo.gov/app/details/BILLS-119hr1'), 'https://www.govinfo.gov/app/details/BILLS-119hr1');
   for (const bad of [
+    '/a/..//evil.com',
+    '/a/..//evil.com/phish',
+    '/a/b/../..//evil.com/x',
     '/\\evil.com/phish',
     '/\\/evil.com',
     '///evil.com/x',
@@ -226,17 +243,19 @@ test('F3: RecordText stays XSS-free and rejects backslash/cross-origin URL trick
   }
 });
 
-test('F1: retained SpicyEngine and SpicyRegs native_legal_references producer shapes adapt automatically with field/digest binding', () => {
-  // 1. Retained SpicyEngine occurrence shape through SourceConnections automatic path (no inlineCitations prop!).
-  const textSha = 'a'.repeat(64);
-  const wrongSha = 'b'.repeat(64);
+test('F1 & F2: retained SpicyEngine (array + prepared JSON string) and SpicyRegs native_legal_references enforce digest binding, decode safety, ambiguity, and completeKey parity', () => {
+  // 1. Retained SpicyEngine occurrence shape (decoded array AND prepared JSON string) with real SHA-256 verification.
   const passage = 'See § 152(c) 😀 and 26 U.S.C. 32(a).';
-  // Code-point indices: 'See ' (4), '§ 152(c)' (4..12), ' 😀 and ' (12..19; 7 code points), '26 U.S.C. 32(a)' (19..34)
+  const passageSha = inline.sha256Hex(passage);
+  const wrongSha = 'b'.repeat(64);
+  // Verify pure synchronous sha256Hex against FIPS 180-4 test vector for 'abc'.
+  assert.equal(inline.sha256Hex('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+
   const engineOccurrences = [
     {
       cited_reference: 'us:usc:26:152(c)',
       source_field: 'record_entry_text',
-      text_sha256: textSha,
+      text_sha256: passageSha,
       matched_text: '§ 152(c)',
       span_start: 4,
       span_end: 12,
@@ -250,14 +269,14 @@ test('F1: retained SpicyEngine and SpicyRegs native_legal_references producer sh
       // Wrong source_field -> MUST be ignored for record_entry_text!
       cited_reference: 'us:usc:wrong-field',
       source_field: 'summary',
-      text_sha256: textSha,
+      text_sha256: passageSha,
       matched_text: '26 U.S.C. 32(a)',
       span_start: 19,
       span_end: 34,
       url: '/usc/wrong',
     },
     {
-      // Mismatched text_sha256 -> MUST be ignored!
+      // Mismatched text_sha256 -> MUST fail closed!
       cited_reference: 'us:usc:stale-digest',
       source_field: 'record_entry_text',
       text_sha256: wrongSha,
@@ -267,10 +286,29 @@ test('F1: retained SpicyEngine and SpicyRegs native_legal_references producer sh
       url: '/usc/stale',
     },
     {
+      // Malformed text_sha256 -> MUST fail closed!
+      cited_reference: 'us:usc:malformed-digest',
+      source_field: 'record_entry_text',
+      text_sha256: 'not-a-sha256',
+      matched_text: '26 U.S.C. 32(a)',
+      span_start: 19,
+      span_end: 34,
+      url: '/usc/malformed',
+    },
+    {
+      // Missing text_sha256 -> MUST fail closed!
+      cited_reference: 'us:usc:missing-digest',
+      source_field: 'record_entry_text',
+      matched_text: '26 U.S.C. 32(a)',
+      span_start: 19,
+      span_end: 34,
+      url: '/usc/missing',
+    },
+    {
       // Valid code-point span AFTER supplementary character '😀'!
       cited_reference: 'us:usc:26:32(a)',
       source_field: 'record_entry_text',
-      text_sha256: textSha,
+      text_sha256: passageSha,
       matched_text: '26 U.S.C. 32(a)',
       span_start: 19,
       span_end: 34,
@@ -280,14 +318,15 @@ test('F1: retained SpicyEngine and SpicyRegs native_legal_references producer sh
     },
   ];
   const srcTable = table('record_passages', 'Congressional Record passages');
-  const html = renderToStaticMarkup(
+
+  // 1a. Decoded array path without a row-level sha256 column still verifies item.text_sha256 against sha256Hex(passage)!
+  const arrayHtml = renderToStaticMarkup(
     createElement(SourceConnections, {
       table: srcTable,
       catalog: [srcTable],
       row: {
         record_granule_id: 'CREC-2026-01-01',
         record_entry_text: passage,
-        record_entry_text_sha256: textSha,
         citation_occurrences: engineOccurrences,
       },
       joins: [],
@@ -295,12 +334,62 @@ test('F1: retained SpicyEngine and SpicyRegs native_legal_references producer sh
       onOpen: () => {},
     }),
   );
-  assert.match(html, /data-cite="us:usc:26:152\(c\)"[^>]*data-cite-role="defining"/);
-  assert.match(html, /data-cite="us:usc:26:32\(a\)"[^>]*data-cite-role="value"/);
-  assert.doesNotMatch(html, /wrong-field/);
-  assert.doesNotMatch(html, /stale-digest/);
+  assert.match(arrayHtml, /data-cite="us:usc:26:152\(c\)"[^>]*data-cite-tier="defining"/);
+  assert.match(arrayHtml, /data-cite="us:usc:26:32\(a\)"[^>]*data-cite-tier="value"/);
+  assert.doesNotMatch(arrayHtml, /wrong-field|stale-digest|malformed-digest|missing-digest/);
 
-  // 2. Retained SpicyRegs `native_legal_references` row + `target_candidates` with BigInt offsets.
+  // 1b. Prepared JSON-string `citation_occurrences` (DuckDB/Parquet format) parses strictly via parseExact.
+  const jsonIndexed = inline.indexRecordInlineCitations(
+    {
+      record_entry_text: passage,
+      citation_occurrences: JSON.stringify(engineOccurrences),
+    },
+    [{ name: 'record_entry_text' }],
+    [],
+    recordText,
+  );
+  assert.deepEqual(
+    (jsonIndexed.get('record_entry_text') ?? []).map((s) => s.cite),
+    ['us:usc:26:152(c)', 'us:usc:26:32(a)'],
+  );
+  // Duplicate-key JSON string in citation_occurrences is rejected strictly by parseExact!
+  assert.deepEqual(
+    inline.parseRowCitationOccurrences('[{"cited_reference":"a","cited_reference":"b"}]'),
+    [],
+  );
+  // Entity-decoded title whose length changed MUST NOT receive raw-offset citations or unquoted marks.
+  const encodedTitle = 'Section 152&#x2019;s rule for 26 U.S.C. 152(c)';
+  const encodedTitleSha = inline.sha256Hex(encodedTitle);
+  const titleIndexed = inline.indexRecordInlineCitations(
+    {
+      title: encodedTitle,
+      citation_occurrences: [
+        {
+          cited_reference: 'us:usc:26:152(c)',
+          source_field: 'title',
+          text_sha256: encodedTitleSha,
+          matched_text: '26 U.S.C. 152(c)',
+          span_start: 30,
+          span_end: 46,
+        },
+      ],
+    },
+    [{ name: 'title' }],
+    [],
+    recordText,
+  );
+  assert.equal(titleIndexed.has('title'), false, 'decoded title must skip raw-offset citations');
+  const decodedTitleHtml = renderToStaticMarkup(
+    createElement(RecordText, {
+      column: 'title',
+      value: encodedTitle,
+      mark: '0-12',
+      citations: [{ start_offset: 30, end_offset: 46, cite: 'us:usc:26:152(c)' }],
+    }),
+  );
+  assert.doesNotMatch(decodedTitleHtml, /inline-citation|record-text-mark/);
+
+  // 2. Retained SpicyRegs `native_legal_references` rows (text note + native_reference span_text + ambiguity + completeKey parity).
   const nlrSpec = {
     id: 'native_legal_targets',
     source: 'native_legal_references',
@@ -330,17 +419,22 @@ test('F1: retained SpicyEngine and SpicyRegs native_legal_references producer sh
       },
     ],
   };
-  const renditionSha = 'sha256:' + 'c'.repeat(64);
-  const nlrRow = {
+
+  const noteText = 'Authority: 26 U.S.C. 152(c) and 26 U.S.C. 32.';
+  const noteSha = 'sha256:' + inline.sha256Hex(noteText);
+  const fullRendition = 'Preamble. ' + noteText;
+  const renditionSha = 'sha256:' + inline.sha256Hex(fullRendition);
+  const nlrNoteRow = {
+    observation_kind: 'source_credit',
     source_family: 'uscode',
     source_path: '/*[1]/*[4]',
-    text: 'Authority: 26 U.S.C. 152(c).',
+    text: noteText,
     text_rendition: 'uslm-block-boundaries/1',
     text_offset_unit: 'unicode_code_points',
     text_rendition_sha256: renditionSha,
-    text_span_start: 1000n,
-    text_span_end: 1028n,
-    span_text: 'Authority: 26 U.S.C. 152(c).',
+    text_span_start: 10n,
+    text_span_end: BigInt(10 + noteText.length),
+    span_text: noteText,
     target_candidates: [
       {
         candidate_ordinal: 0n,
@@ -349,63 +443,164 @@ test('F1: retained SpicyEngine and SpicyRegs native_legal_references producer sh
         matched_text: '26 U.S.C. 152(c)',
         span_start: 11n,
         span_end: 27n,
-        rendition_span_start: 1011n,
-        rendition_span_end: 1027n,
+        rendition_span_start: 21n,
+        rendition_span_end: 37n,
+        text_sha256: noteSha,
         target_table_selected: 'usc_release_point_sections',
         target_status: 'found',
         candidate_keys: [{ usc_title: '26', usc_section_key: '152' }],
         reason: 'Matched exact OLRC release point section.',
       },
+      {
+        // F2: Ambiguous target MUST NOT pick candidate 0!
+        candidate_ordinal: 1n,
+        cite_kind: 'usc',
+        normalized_key: '26 USC 32',
+        matched_text: '26 U.S.C. 32',
+        span_start: 32n,
+        span_end: 44n,
+        rendition_span_start: 42n,
+        rendition_span_end: 54n,
+        text_sha256: noteSha,
+        target_table_selected: 'usc_release_point_sections',
+        target_status: 'ambiguous',
+        candidate_keys: [
+          { usc_title: '26', usc_section_key: '32' },
+          { usc_title: '26', usc_section_key: '32A' },
+        ],
+      },
     ],
   };
-  const parsedOutgoing = [{ spec: nlrSpec, occurrences: sourceOccurrences(nlrSpec, nlrRow) }];
-  const textSpans = inline.extractFieldInlineCitations(nlrRow, 'text', parsedOutgoing);
-  assert.equal(textSpans.length, 1);
-  assert.equal(textSpans[0].start_offset, 11);
-  assert.equal(textSpans[0].end_offset, 27);
-  assert.equal(textSpans[0].cite, '26 USC 152(c)');
-  assert.equal(textSpans[0].targetTable, 'usc_release_point_sections');
-  assert.deepEqual(textSpans[0].filters, [
-    { column: 'usc_title', value: '26' },
-    { column: 'usc_section_key', value: '152' },
-  ]);
-  const nlrHtml = renderToStaticMarkup(
-    createElement(RecordText, { column: 'text', value: nlrRow.text, citations: textSpans }),
+  const parsedOutgoing = [{ spec: nlrSpec, ...readNavigationSource(nlrSpec, nlrNoteRow) }];
+  const textSpans = inline.indexRecordInlineCitations(
+    nlrNoteRow,
+    [{ name: 'text' }, { name: 'source_path' }],
+    parsedOutgoing,
+    recordText,
+  ).get('text') ?? [];
+  assert.equal(textSpans.length, 2);
+
+  // Exact single complete-key target carries completeKey: true and matches makeHref(detail: true).
+  const singleSpan = textSpans[0];
+  assert.equal(singleSpan.start_offset, 11);
+  assert.equal(singleSpan.end_offset, 27);
+  assert.equal(singleSpan.cite, '26 USC 152(c)');
+  assert.equal(singleSpan.completeKey, true);
+  assert.equal(
+    singleSpan.href,
+    explorerLocation.makeHref({
+      id: singleSpan.targetTable,
+      filters: singleSpan.filters,
+      cursor: 0,
+      view: 'records',
+      detail: singleSpan.completeKey,
+    }),
+    'inline anchor href must match normal click destination with detail=1',
   );
-  assert.match(nlrHtml, /<a class="inline-citation" href="\/\?table=usc_release_point_sections/);
-  assert.match(nlrHtml, />26 U\.S\.C\. 152\(c\)<\/a>/);
+  // Verify normal click path in app/page.tsx and components/source-connections.tsx forwards completeKey as 4th detail arg.
+  for (const file of ['app/page.tsx', 'components/source-connections.tsx']) {
+    const src = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+    assert.match(
+      src,
+      /(?:browse|onOpen)\(citation\.targetTable,\s*citation\.filters,\s*undefined,\s*citation\.completeKey === true\)/,
+      `${file} inline citation click must forward completeKey as detail flag`,
+    );
+  }
+
+  // Ambiguous target has NO href/targetTable and renders non-navigating span with candidate guidance.
+  const ambiguousSpan = textSpans[1];
+  assert.equal(ambiguousSpan.cite, '26 USC 32');
+  assert.equal(ambiguousSpan.href, undefined);
+  assert.equal(ambiguousSpan.targetTable, undefined);
+  assert.match(ambiguousSpan.preview?.snippet ?? '', /Ambiguous target \(2 candidates\)/);
+
+  const nlrHtml = renderToStaticMarkup(
+    createElement(RecordText, { column: 'text', value: nlrNoteRow.text, citations: textSpans }),
+  );
+  assert.match(nlrHtml, /<a class="inline-citation" href="\/\?table=usc_release_point_sections&amp;detail=1/);
+  assert.match(nlrHtml, /<span class="inline-citation" tabindex="0" data-cite="26 USC 32"/);
 
   // Native legal candidate spans MUST NOT attach to unrelated fields like `source_path`.
-  assert.deepEqual(inline.extractFieldInlineCitations(nlrRow, 'source_path', parsedOutgoing), []);
+  assert.deepEqual(inline.extractFieldInlineCitations(nlrNoteRow, 'source_path', parsedOutgoing), []);
 
-  // Rendition-scoped extraction binds strictly to matching rendition & SHA-256 digest.
-  const renditionSpans = inline.extractInlineCitationsFromOccurrences(nlrRow.target_candidates, {
+  // 2b. `observation_kind: 'native_reference'` where `text` is NULL and row offsets index `text_rendition` -> rebased onto `span_text`!
+  const nativeRefRow = {
+    observation_kind: 'native_reference',
+    source_family: 'uscode',
+    source_path: '/*[1]/*[5]',
+    href: '/us/usc/t26/s152',
+    text: null,
+    text_rendition: 'uslm-block-boundaries/1',
+    text_offset_unit: 'unicode_code_points',
+    text_rendition_sha256: renditionSha,
+    text_span_start: 21n,
+    text_span_end: 37n,
+    span_text: '26 U.S.C. 152(c)',
+    target_candidates: [
+      {
+        candidate_ordinal: 0n,
+        cite_kind: 'usc_section',
+        normalized_key: '26-152',
+        matched_text: '/us/usc/t26/s152',
+        rendition_span_start: 21n,
+        rendition_span_end: 37n,
+        target_table_selected: 'usc_release_point_sections',
+        target_status: 'found',
+        candidate_keys: [{ usc_title: '26', usc_section_key: '152' }],
+      },
+    ],
+  };
+  const nativeRefOutgoing = [{ spec: nlrSpec, ...readNavigationSource(nlrSpec, nativeRefRow) }];
+  const spanTextCitations = inline.indexRecordInlineCitations(
+    nativeRefRow,
+    [{ name: 'text' }, { name: 'span_text' }],
+    nativeRefOutgoing,
+    recordText,
+  ).get('span_text') ?? [];
+  assert.equal(spanTextCitations.length, 1);
+  assert.equal(spanTextCitations[0].start_offset, 0);
+  assert.equal(spanTextCitations[0].end_offset, 16);
+  assert.equal(spanTextCitations[0].citation_text, '26 U.S.C. 152(c)');
+  assert.equal(spanTextCitations[0].completeKey, true);
+  assert.match(spanTextCitations[0].href ?? '', /table=usc_release_point_sections&detail=1/);
+
+  // Rendition-scoped extraction binds strictly to matching rendition & SHA-256 digest of fullRendition.
+  const renditionSpans = inline.extractInlineCitationsFromOccurrences(nlrNoteRow.target_candidates, {
     targetRendition: 'uslm-block-boundaries/1',
     expectedTextSha256: renditionSha,
-    row: nlrRow,
+    targetText: fullRendition,
+    row: nlrNoteRow,
   });
-  assert.equal(renditionSpans.length, 1);
-  assert.equal(renditionSpans[0].start_offset, 1011);
-  assert.equal(renditionSpans[0].end_offset, 1027);
+  assert.equal(renditionSpans.length, 2);
+  assert.equal(renditionSpans[0].start_offset, 21);
+  assert.equal(renditionSpans[0].end_offset, 37);
   assert.deepEqual(
-    inline.extractInlineCitationsFromOccurrences(nlrRow.target_candidates, {
-      targetRendition: 'ecfr-block-boundaries/1',
-      expectedTextSha256: renditionSha,
-      row: nlrRow,
+    inline.extractInlineCitationsFromOccurrences(nlrNoteRow.target_candidates, {
+      targetRendition: 'uslm-block-boundaries/1',
+      targetText: 'Tampered rendition text',
+      row: nlrNoteRow,
     }),
     [],
   );
   assert.equal(
-    inline.extractRowRenditionCitation(nlrRow, {
+    inline.extractRowRenditionCitation(nativeRefRow, {
       targetRendition: 'uslm-block-boundaries/1',
-      expectedTextSha256: renditionSha,
+      targetText: fullRendition,
     })?.start_offset,
-    1000,
+    21,
+  );
+  // Raw XML href `/us/usc/t26/s152` stays in `cite` and is NOT turned into a broken Explorer route href.
+  assert.equal(
+    inline.extractRowRenditionCitation(nativeRefRow, {
+      targetRendition: 'uslm-block-boundaries/1',
+      targetText: fullRendition,
+    })?.href,
+    undefined,
   );
   assert.equal(
-    inline.extractRowRenditionCitation(nlrRow, {
+    inline.extractRowRenditionCitation(nativeRefRow, {
       targetRendition: 'uslm-block-boundaries/1',
-      expectedTextSha256: 'sha256:' + 'f'.repeat(64),
+      targetText: 'Tampered rendition text',
     }),
     null,
   );
@@ -469,22 +664,54 @@ test('F8: partial marks stay inside a single citation anchor, collapse expands o
   );
   assert.match(closedPassage, /<details><summary>Congressional Record source passage<\/summary>/);
 
-  // selectMarkedField picks strictly ONE visible target (passage vs single field).
+  // selectMarkedField picks strictly ONE visible target (passage vs single field),
+  // skips bare http(s):// URL fields (rendered as <a> rather than RecordText), and
+  // skips entity-decoded titles unless markText verifies the quote.
   const rec = {
+    source_url: 'https://www.govinfo.gov/content/pkg/BILLS-119hr1',
     title: 'Short title with enough text here',
     summary: 'Summary field containing qualifying child text',
     record_entry_text: body,
   };
-  const cols = [{ name: 'title' }, { name: 'summary' }, { name: 'record_entry_text' }];
-  assert.deepEqual(inline.selectMarkedField(rec, cols, '0-10'), {
+  const cols = [{ name: 'source_url' }, { name: 'title' }, { name: 'summary' }, { name: 'record_entry_text' }];
+  assert.deepEqual(inline.selectMarkedField(rec, cols, '0-10', null, null, recordText), {
     target: 'passage',
     field: 'record_entry_text',
   });
-  assert.deepEqual(inline.selectMarkedField(rec, cols, '0-10', null, 'summary'), {
+  assert.deepEqual(inline.selectMarkedField(rec, cols, '0-10', null, 'summary', recordText), {
     target: 'field',
     field: 'summary',
   });
-  assert.deepEqual(inline.selectMarkedField(rec, cols, '0-10', 'qualifying child text'), {
+  assert.equal(
+    inline.selectMarkedField(rec, cols, '0-10', null, 'source_url', recordText),
+    null,
+    'explicit bare URL field must not be chosen as a marked RecordText target',
+  );
+  assert.deepEqual(
+    inline.selectMarkedField(
+      { source_url: 'https://www.govinfo.gov/content/pkg/BILLS-119hr1', note: 'Plain note text here' },
+      [{ name: 'source_url' }, { name: 'note' }],
+      '0-10',
+      null,
+      null,
+      recordText,
+    ),
+    { target: 'field', field: 'note' },
+    'selectMarkedField must skip bare URL fields and fall through to next RecordText field',
+  );
+  assert.equal(
+    inline.selectMarkedField(
+      { title: 'Section 152&#x2019;s rule' },
+      [{ name: 'title' }],
+      '0-10',
+      null,
+      null,
+      recordText,
+    ),
+    null,
+    'unquoted raw mark must skip entity-decoded title whose length changed',
+  );
+  assert.deepEqual(inline.selectMarkedField(rec, cols, '0-10', 'qualifying child text', null, recordText), {
     target: 'field',
     field: 'summary',
   });
@@ -558,6 +785,8 @@ test('F6 & F7: preview isolates per-trigger metadata, clears on preview-less tri
 
   let currentCard = null;
   let resolveCount = 0;
+  let slowCalls = 0;
+  let flakyCalls = 0;
   let resolveSlow;
   const slowPromise = new Promise((r) => { resolveSlow = r; });
 
@@ -569,21 +798,41 @@ test('F6 & F7: preview isolates per-trigger metadata, clears on preview-less tri
     getViewport: () => ({ width: 1024, height: 768 }),
     resolvePreview: async (cite) => {
       resolveCount++;
-      if (cite === 'slow/cite') return slowPromise;
+      if (cite === 'shared/cite') {
+        // Non-null shared resolver result: trigger-local data-cite-* attributes must take precedence and stay uncached!
+        return {
+          heading: 'Shared fallback heading',
+          snippet: 'Shared fallback snippet',
+          effective: '2026-01-01',
+          tier: 'reference',
+        };
+      }
+      if (cite === 'slow/cite') {
+        slowCalls++;
+        if (slowCalls === 1) return slowPromise;
+        return { heading: 'Fresh slow heading', snippet: 'Loaded on reactivation' };
+      }
+      if (cite === 'flaky/cite') {
+        flakyCalls++;
+        if (flakyCalls === 1) throw new Error('Transient fetch failure');
+        return { heading: 'Recovered heading', snippet: 'Retry succeeded' };
+      }
       if (cite === 'resolver/cite') {
-        return { heading: 'Resolved heading', snippet: 'Resolved body', href: '/\\evil.com/bad' };
+        return { heading: 'Resolved heading', snippet: 'Resolved body', href: '/a/..//evil.com/bad' };
       }
       return null;
     },
     onCardChange: (card) => { currentCard = card; },
   });
 
-  // 1. Same-ID transition with DIFFERENT trigger-specific metadata never leaks across triggers.
+  // 1. Same-ID transition with non-null shared resolver + DIFFERENT trigger-specific metadata never leaks across triggers.
   const triggerA = makeTrigger({
     'data-cite': 'shared/cite',
     'data-cite-heading': 'Heading A',
     'data-cite-snippet': 'Snippet A',
     'data-cite-href': '/a',
+    'data-cite-tier': 'reference',
+    'data-cite-role': 'reference',
   });
   const triggerB = makeTrigger({
     'data-cite': 'shared/cite',
@@ -591,10 +840,17 @@ test('F6 & F7: preview isolates per-trigger metadata, clears on preview-less tri
     'data-cite-snippet': 'Snippet B',
     'data-cite-href': '/b',
   });
-  assert.equal(previewFromElementAttributes(triggerA).heading, 'Heading A');
+  const parsedTriggerA = previewFromElementAttributes(triggerA);
+  assert.equal(parsedTriggerA.heading, 'Heading A');
+  // F10: Canonical tier 'reference' must resolve to 'reference' ('Reference'), NEVER 'guard' ('Guard')!
+  assert.equal(parsedTriggerA.tier, 'reference');
+  assert.equal(inline.semanticRoleLabel(parsedTriggerA.tier), 'Reference');
+
   target.emit('focusin', { target: triggerA });
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(currentCard?.heading, 'Heading A');
+  assert.equal(currentCard?.effective, '2026-01-01', 'shared resolver fields still fill missing trigger fields');
+  assert.equal(currentCard?.tier, 'reference');
   assert.equal(currentCard?.href, '/a');
   assert.equal(triggerA.getAttribute('aria-describedby'), 'cite-tip-1');
 
@@ -602,6 +858,8 @@ test('F6 & F7: preview isolates per-trigger metadata, clears on preview-less tri
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(currentCard?.heading, 'Heading B');
   assert.equal(currentCard?.snippet, 'Snippet B');
+  assert.equal(currentCard?.effective, '2026-01-01');
+  assert.equal(currentCard?.tier, 'reference');
   assert.equal(currentCard?.href, '/b');
   assert.equal(triggerA.getAttribute('aria-describedby'), null);
   assert.equal(triggerB.getAttribute('aria-describedby'), 'cite-tip-1');
@@ -625,7 +883,7 @@ test('F6 & F7: preview isolates per-trigger metadata, clears on preview-less tri
   assert.equal(currentCard, null);
   assert.equal(controller.dismissIfOpen(), false, 'second Escape must let Sheet close');
 
-  // 4. Resolver backslash href is scrubbed and superseded async responses do not pollute cache.
+  // 4. Superseded async response does not flash OR enter cache; reactivating fetches fresh.
   const slowTrigger = makeTrigger({ 'data-cite': 'slow/cite' });
   target.emit('mouseover', { target: slowTrigger });
   target.emit('focusin', { target: triggerB });
@@ -634,12 +892,28 @@ test('F6 & F7: preview isolates per-trigger metadata, clears on preview-less tri
   resolveSlow({ heading: 'Stale slow heading', snippet: 'Should not flash or cache' });
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(currentCard?.heading, 'Heading B');
+  target.emit('focusin', { target: slowTrigger });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(slowCalls, 2, 'superseded slow response must not have been cached');
+  assert.equal(currentCard?.heading, 'Fresh slow heading');
 
+  // 5. Transient resolver errors are NOT cached, so retrying recovers.
+  const flakyTrigger = makeTrigger({ 'data-cite': 'flaky/cite' });
+  target.emit('focusin', { target: flakyTrigger });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(currentCard, null);
+  target.emit('focusout', { target: flakyTrigger });
+  target.emit('focusin', { target: flakyTrigger });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(flakyCalls, 2, 'error must not poison resolverCache');
+  assert.equal(currentCard?.heading, 'Recovered heading');
+
+  // 6. Resolver dot-segment/network-path href is scrubbed and settled results cache cleanly.
   const resolverTrigger = makeTrigger({ 'data-cite': 'resolver/cite' });
   target.emit('focusin', { target: resolverTrigger });
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(currentCard?.heading, 'Resolved heading');
-  assert.equal(currentCard?.href, null, 'backslash href from resolver must be stripped');
+  assert.equal(currentCard?.href, null, 'normalized network-path href from resolver must be stripped');
   const callsAfterResolver = resolveCount;
   target.emit('focusout', { target: resolverTrigger });
   target.emit('focusin', { target: resolverTrigger });
@@ -648,6 +922,16 @@ test('F6 & F7: preview isolates per-trigger metadata, clears on preview-less tri
 
   controller.destroy();
   assert.equal(listeners.size, 0);
+
+  // F10: Rank-4 import span renders data-cite-tier="reference" so its tooltip shows "Reference" (not "Guard").
+  const importHtml = renderToStaticMarkup(
+    createElement(RecordText, {
+      column: 'text',
+      value: 'Import 26 U.S.C. 152.',
+      citations: [{ start_offset: 7, end_offset: 20, cite: 'us:usc:26:152', atom_kinds: ['import'] }],
+    }),
+  );
+  assert.match(importHtml, /data-cite-tier="reference"/);
 
   // WAI-ARIA Tooltip Pattern: CitationPreviewLayer renders descriptive tooltip with no trapped <a> links.
   const recordTextSource = readFileSync(new URL('../components/record-text.tsx', import.meta.url), 'utf8');
@@ -769,7 +1053,7 @@ test('F5 & F12: semantic-role ranking matches SpicyEngine precedence and SourceC
     assert.ok(positions[i - 1] < positions[i], `expected ascending role order: ${JSON.stringify(positions)}`);
   }
 
-  // F12: When a row has no passage, pre-parsed occurrences prevent redundant sourceOccurrences parsing.
+  // F11: Shared readNavigationSource parses once end-to-end (1 parse standalone, 0 additional parses inside SourceConnections).
   const outSpec = {
     id: 'test_out',
     source: target.id,
@@ -791,12 +1075,11 @@ test('F5 & F12: semantic-role ranking matches SpicyEngine precedence and SourceC
     ],
   };
   const origParse = JSON.parse;
-  let parseCountWithPreParsed = 0;
-  let parseCountWithoutPreParsed = 0;
+  let parseCountStandalone = 0;
+  let parseCountEndToEndWithSharedSource = 0;
   const rowNoPassage = { section_id: '26-152', refs_json: '[{"id":"a"}]' };
-  const preParsed = [{ spec: outSpec, occurrences: [{ id: 'a' }] }];
   try {
-    JSON.parse = (...args) => { parseCountWithoutPreParsed++; return origParse(...args); };
+    JSON.parse = (...args) => { parseCountStandalone++; return origParse(...args); };
     renderToStaticMarkup(
       createElement(SourceConnections, {
         table: target,
@@ -807,7 +1090,9 @@ test('F5 & F12: semantic-role ranking matches SpicyEngine precedence and SourceC
         onOpen: () => {},
       }),
     );
-    JSON.parse = (...args) => { parseCountWithPreParsed++; return origParse(...args); };
+    JSON.parse = (...args) => { parseCountEndToEndWithSharedSource++; return origParse(...args); };
+    const shared = [{ spec: outSpec, ...readNavigationSource(outSpec, rowNoPassage) }];
+    inline.indexRecordInlineCitations(rowNoPassage, [{ name: 'section_id' }, { name: 'refs_json' }], shared, recordText);
     renderToStaticMarkup(
       createElement(SourceConnections, {
         table: target,
@@ -815,12 +1100,14 @@ test('F5 & F12: semantic-role ranking matches SpicyEngine precedence and SourceC
         row: rowNoPassage,
         joins: [],
         navigation: [outSpec],
-        parsedOutgoingOccurrences: preParsed,
+        parsedOutgoingOccurrences: shared,
+        inlineCitations: [],
         onOpen: () => {},
       }),
     );
   } finally {
     JSON.parse = origParse;
   }
-  assert.ok(parseCountWithPreParsed < parseCountWithoutPreParsed, 'pre-parsed occurrences must skip redundant parse');
+  assert.equal(parseCountStandalone, 1, 'SourceConnections must parse outgoing JSON at most once standalone');
+  assert.equal(parseCountEndToEndWithSharedSource, 1, 'Explorer + indexRecordInlineCitations + SourceConnections must parse outgoing JSON exactly once total');
 });

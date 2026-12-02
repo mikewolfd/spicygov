@@ -7,6 +7,7 @@ import {
   PREVIEW_SHOW_DELAY_MS,
   buildAnnotatedSegments,
   computePreviewCardPosition,
+  normalizeCanonicalTier,
   normalizeSemanticRole,
   parseMarkParam,
   readMarkParams,
@@ -15,6 +16,7 @@ import {
   semanticRoleLabel,
   snippetOf,
   type CitationPreviewData,
+  type CitationSemanticRole,
   type InlineCitationSpan,
   type OffsetUnit,
   type SplicedSegment,
@@ -144,7 +146,7 @@ function renderCitationNode(
   const previewHref = safeCitationHref(preview?.href ?? safeHref);
   const dataAttrs = {
     'data-cite': citation.cite,
-    ...(roleInfo.explicit ? { 'data-cite-role': roleInfo.role } : {}),
+    ...(roleInfo.explicit ? { 'data-cite-role': roleInfo.role, 'data-cite-tier': roleInfo.role } : {}),
     ...(heading ? { 'data-cite-heading': heading } : {}),
     ...(snippet ? { 'data-cite-snippet': snippet } : {}),
     ...(effective ? { 'data-cite-effective': effective } : {}),
@@ -215,6 +217,7 @@ export function RecordText({
 }: RecordTextProps) {
   const text = recordText(column, value);
   const original = display(value);
+  const textChangedByDecode = text !== original;
   const firstMarkRef = useRef<HTMLElement | null>(null);
 
   let effectiveMark: string | TextRange | null = mark ?? null;
@@ -229,7 +232,9 @@ export function RecordText({
 
   const parsedRange =
     typeof effectiveMark === 'string' ? parseMarkParam(effectiveMark) : effectiveMark;
-  const resolvedMark = resolveMarkRange(parsedRange, text, effectiveMarkText, markUnit);
+  // Never slice raw offsets onto an entity-decoded title whose length changed unless verified by quote.
+  const safeParsedRange = textChangedByDecode && !effectiveMarkText ? null : parsedRange;
+  const resolvedMark = resolveMarkRange(safeParsedRange, text, effectiveMarkText, markUnit);
   const markKey = resolvedMark ? `${resolvedMark.start}-${resolvedMark.end}` : null;
 
   useEffect(() => {
@@ -242,7 +247,9 @@ export function RecordText({
     });
   }, [scrollToMark, markKey]);
 
-  const hasCitations = Boolean(citations && citations.length > 0);
+  // Never apply raw offsets to entity-decoded titles whose character length shifted.
+  const safeCitations = textChangedByDecode ? [] : (citations ?? []);
+  const hasCitations = safeCitations.length > 0;
   const shouldAnnotate = hasCitations || resolvedMark !== null;
 
   if (!shouldAnnotate) {
@@ -260,7 +267,7 @@ export function RecordText({
     );
   }
 
-  const segments = buildAnnotatedSegments(text, citations ?? [], resolvedMark, effectiveMarkText, 'utf16');
+  const segments = buildAnnotatedSegments(text, safeCitations, resolvedMark, effectiveMarkText, 'utf16');
   const firstMarkSegment = segments.find((seg) => seg.marked);
   const firstMarkOffset = firstMarkSegment
     ? firstMarkSegment.kind === 'cite' && firstMarkSegment.markRange
@@ -327,10 +334,29 @@ export interface CitationPreviewCardState extends CitationPreviewData {
   placement: 'below' | 'above';
 }
 
+/**
+ * Pure citation-ID preview resolver safely cacheable by `cite`.
+ * Trigger-specific metadata stays on `data-cite-*` attributes and is read
+ * fresh per trigger without entering the shared citation cache.
+ */
 export type CitationPreviewResolver = (
   cite: string,
-  element: PreviewTriggerElement,
 ) => CitationPreviewData | null | Promise<CitationPreviewData | null>;
+
+function resolvePreviewTier(
+  tier?: CitationSemanticRole | string | null,
+  role?: CitationSemanticRole | string | null,
+): CitationSemanticRole | null {
+  const fromTier = normalizeCanonicalTier(tier);
+  if (fromTier) return fromTier;
+  const fromRoleTier = normalizeCanonicalTier(role);
+  if (fromRoleTier) return fromRoleTier;
+  if (typeof role === 'string' && role.trim()) {
+    const info = normalizeSemanticRole(role);
+    return info.explicit ? info.role : null;
+  }
+  return null;
+}
 
 export function previewFromElementAttributes(
   element: PreviewTriggerElement,
@@ -338,12 +364,15 @@ export function previewFromElementAttributes(
   const heading = element.getAttribute('data-cite-heading');
   const snippet = snippetOf(element.getAttribute('data-cite-snippet'));
   const effective = element.getAttribute('data-cite-effective');
-  const role = element.getAttribute('data-cite-role');
+  const tier = resolvePreviewTier(
+    element.getAttribute('data-cite-tier'),
+    element.getAttribute('data-cite-role'),
+  );
   const href = safeCitationHref(
     element.getAttribute('data-cite-href') ?? element.getAttribute('href'),
   );
-  if (!heading && !snippet && !effective && !role) return null;
-  return { heading, snippet, effective, role, href: href ?? null };
+  if (!heading && !snippet && !effective && !tier) return null;
+  return { heading, snippet, effective, tier, role: tier, href: href ?? null };
 }
 
 export interface PreviewControllerTarget {
@@ -434,20 +463,21 @@ export function createCitationPreviewController({
 
   async function loadResolvedPreview(
     cite: string,
-    trigger: PreviewTriggerElement,
     seq: number,
   ): Promise<CitationPreviewData | null> {
     if (!resolvePreview) return null;
     if (resolverCache.has(cite)) return resolverCache.get(cite) ?? null;
     try {
-      const resolved = await resolvePreview(cite, trigger);
+      const resolved = await resolvePreview(cite);
+      const tier = resolved ? resolvePreviewTier(resolved.tier, resolved.role) : null;
       const normalized =
-        resolved && (resolved.heading || resolved.snippet || resolved.effective || resolved.role)
+        resolved && (resolved.heading || resolved.snippet || resolved.effective || tier)
           ? {
               heading: resolved.heading ?? null,
               snippet: snippetOf(resolved.snippet),
               effective: resolved.effective ?? null,
-              role: resolved.role ?? null,
+              tier,
+              role: tier,
               label: resolved.label ?? null,
               href: safeCitationHref(resolved.href) ?? null,
             }
@@ -457,9 +487,6 @@ export function createCitationPreviewController({
       }
       return normalized;
     } catch {
-      if (seq === requestSeq) {
-        resolverCache.set(cite, null);
-      }
       return null;
     }
   }
@@ -469,19 +496,19 @@ export function createCitationPreviewController({
     trigger: PreviewTriggerElement,
   ): CitationPreviewData | null {
     const local = previewFromElementAttributes(trigger);
-    const heading = resolved?.heading ?? local?.heading ?? null;
-    const snippet = resolved?.snippet ?? local?.snippet ?? null;
-    const effective = resolved?.effective ?? local?.effective ?? null;
-    const role = resolved?.role ?? local?.role ?? null;
+    const heading = local?.heading ?? resolved?.heading ?? null;
+    const snippet = local?.snippet ?? resolved?.snippet ?? null;
+    const effective = local?.effective ?? resolved?.effective ?? null;
+    const tier = local?.tier ?? resolved?.tier ?? null;
     const href =
       safeCitationHref(
-        resolved?.href ??
-          local?.href ??
+        local?.href ??
+          resolved?.href ??
           trigger.getAttribute('data-cite-href') ??
           trigger.getAttribute('href'),
       ) ?? null;
-    if (!heading && !snippet && !effective && !role) return null;
-    return { heading, snippet, effective, role, href };
+    if (!heading && !snippet && !effective && !tier) return null;
+    return { heading, snippet, effective, tier, role: tier, href };
   }
 
   function activate(trigger: PreviewTriggerElement, immediate: boolean) {
@@ -495,7 +522,7 @@ export function createCitationPreviewController({
     }
     const seq = ++requestSeq;
     const run = async () => {
-      const resolved = await loadResolvedPreview(cite, trigger, seq);
+      const resolved = await loadResolvedPreview(cite, seq);
       if (seq !== requestSeq) return;
       const merged = mergeTriggerPreview(resolved, trigger);
       if (!merged) {
@@ -621,7 +648,7 @@ export function CitationPreviewLayer({
     const controller = createCitationPreviewController({
       target: eventTarget,
       tooltipId,
-      resolvePreview: (cite, el) => resolveRef.current?.(cite, el) ?? null,
+      resolvePreview: (cite) => resolveRef.current?.(cite) ?? null,
       onCardChange: setCard,
       isInsideCard: (node) =>
         Boolean(cardRef.current && node instanceof Node && cardRef.current.contains(node)),
@@ -641,7 +668,7 @@ export function CitationPreviewLayer({
 
   if (!card) return null;
 
-  const roleInfo = card.role ? normalizeSemanticRole(card.role) : null;
+  const badgeTier = resolvePreviewTier(card.tier, card.role);
 
   return (
     <div
@@ -662,9 +689,9 @@ export function CitationPreviewLayer({
     >
       <p className="citation-preview-header">
         <span className="citation-preview-cite">{card.cite}</span>
-        {roleInfo?.explicit && (
-          <span className="connection-role-badge" data-semantic-role={roleInfo.role}>
-            {semanticRoleLabel(roleInfo.role)}
+        {badgeTier && (
+          <span className="connection-role-badge" data-semantic-role={badgeTier}>
+            {semanticRoleLabel(badgeTier)}
           </span>
         )}
       </p>

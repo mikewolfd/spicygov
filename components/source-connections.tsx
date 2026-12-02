@@ -14,7 +14,7 @@ import {
   type SemanticRankTier,
   type TextRange,
 } from '../lib/inline-citations';
-import { at, elements, sourceOccurrences, forwardLinks, fccDocumentOutcome, type Connection, type Navigation, type Target } from '../lib/navigation';
+import { at, readNavigationSource, forwardLinks, fccDocumentOutcome, type Connection, type Navigation, type Target } from '../lib/navigation';
 import { CitationPreviewLayer, RecordText, type CitationPreviewResolver } from './record-text';
 
 export type RankedIncomingConnection =
@@ -133,20 +133,27 @@ export function SourceConnections({
   if(!outgoing.length&&!rankedIncoming.length&&!hasPassage)return null;
   const current=row;
 
-  // Reuse caller-parsed occurrences or parse each outgoing spec once and share
-  // them between the occurrence list and passage inline citation extraction.
+  // Reuse caller-parsed navigation source or parse each outgoing spec ONCE for
+  // status display, forwardLinks, occurrences, and passage inline citations.
   const preParsedById = new Map(
-    (parsedOutgoingOccurrences ?? []).map((entry) => [entry.spec.id, entry.occurrences]),
+    (parsedOutgoingOccurrences ?? []).map((entry) => [entry.spec.id, entry]),
   );
-  const outgoingEntries = outgoing.map((s) => ({
-    spec: s,
-    links: forwardLinks(s, current),
-    state: elements(s, current).state,
-    occurrences: preParsedById.get(s.id) ?? sourceOccurrences(s, current),
-  }));
+  const outgoingEntries = outgoing.map((s) => {
+    const pre = preParsedById.get(s.id);
+    const source =
+      pre && pre.state !== undefined && pre.values !== undefined
+        ? { state: pre.state, values: pre.values, occurrences: pre.occurrences as unknown[] }
+        : readNavigationSource(s, current);
+    return {
+      spec: s,
+      links: forwardLinks(s, current, source),
+      state: source.state,
+      occurrences: pre ? pre.occurrences : source.occurrences,
+    };
+  });
 
   const passageCitations: InlineCitationSpan[] = hasPassage
-    ? inlineCitations && inlineCitations.length > 0
+    ? inlineCitations !== undefined
       ? [...inlineCitations]
       : extractFieldInlineCitations(current, 'record_entry_text', outgoingEntries)
     : [];
@@ -159,7 +166,7 @@ export function SourceConnections({
   const handleCiteClick = passageCitations.some((c) => c.targetTable && c.filters)
     ? (citation: InlineCitationSpan) => {
         if (citation.targetTable && citation.filters) {
-          onOpen(citation.targetTable, citation.filters);
+          onOpen(citation.targetTable, citation.filters, undefined, citation.completeKey === true);
           return true;
         }
         return false;

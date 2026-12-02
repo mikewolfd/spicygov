@@ -130,25 +130,44 @@ export function fccDocumentOutcome(url: string, row: Row, fieldAvailable = true)
   return {state:'recorded',message:`Reported extraction: ${label}.`,
     ...(digest ? {sourceSha256:digest} : {}), ...(d.page_count !== null ? {pageCount:d.page_count} : {}), ...(d.error ? {error:d.error} : {})};
 }
-export function sourceOccurrences(s: Navigation, row: Row): unknown[] {
-  if (s.mode === 'row') return [];
-  const field = s.field && s.field in row ? s.field : s.fields.find(f => f in row);
-  let value = decoded(field ? row[field] : undefined, true);
-  if (s.elementPath.length && field && s.receiptFields?.includes(field)) value = at(value, s.elementPath);
-  return Array.isArray(value) ? value : [];
-}
-export function elements(s: Navigation, row: Row): { state: string; values: unknown[] } {
-  if (s.mode === 'row') return { state: 'stated', values: [row] };
+export function readNavigationSource(
+  s: Navigation,
+  row: Row,
+): { state: string; values: unknown[]; occurrences: unknown[] } {
+  if (s.mode === 'row') return { state: 'stated', values: [row], occurrences: [] };
   const field = s.field && s.field in row ? s.field : s.fields.find(f => f in row);
   const raw = field ? row[field] : undefined;
-  if (raw == null) return {state: row.detail_read === 'false' ? 'unread' : row.detail_read === 'true' ? 'not stated' : 'unknown read state', values: []};
+  if (raw == null) {
+    return {
+      state: row.detail_read === 'false' ? 'unread' : row.detail_read === 'true' ? 'not stated' : 'unknown read state',
+      values: [],
+      occurrences: [],
+    };
+  }
   let value = decoded(raw, true);
   if (s.elementPath.length && field && s.receiptFields?.includes(field)) value = at(value, s.elementPath);
-  if (!Array.isArray(value)) return {state: 'unsupported shape', values: []};
-  const ambiguous = s.candidates && value.some(candidate => object(candidate) && candidate.target_status === 'ambiguous');
-  if (s.candidates) value = value.flatMap(candidate => object(candidate) && Array.isArray(candidate.candidate_keys) ? candidate.candidate_keys.filter(object).map(identity => ({...candidate, ...identity})) : []);
-  const values = value as unknown[];
-  return { state: values.length ? ambiguous ? 'ambiguous targets' : 'stated' : s.candidates ? 'unresolved targets' : 'empty', values };
+  if (!Array.isArray(value)) return { state: 'unsupported shape', values: [], occurrences: [] };
+  const occurrences = value as unknown[];
+  const ambiguous = s.candidates && occurrences.some(candidate => object(candidate) && candidate.target_status === 'ambiguous');
+  const values = s.candidates
+    ? occurrences.flatMap(candidate =>
+        object(candidate) && Array.isArray(candidate.candidate_keys)
+          ? candidate.candidate_keys.filter(object).map(identity => ({ ...candidate, ...identity }))
+          : [],
+      )
+    : occurrences;
+  return {
+    state: values.length ? (ambiguous ? 'ambiguous targets' : 'stated') : s.candidates ? 'unresolved targets' : 'empty',
+    values,
+    occurrences,
+  };
+}
+export function sourceOccurrences(s: Navigation, row: Row): unknown[] {
+  return readNavigationSource(s, row).occurrences;
+}
+export function elements(s: Navigation, row: Row): { state: string; values: unknown[] } {
+  const { state, values } = readNavigationSource(s, row);
+  return { state, values };
 }
 export function matchesConnection(row: Row, s: Navigation, c: Connection): boolean {
   const t = s.targets[c.target];
@@ -159,10 +178,14 @@ export function matchesConnection(row: Row, s: Navigation, c: Connection): boole
 export function navigationColumns(s: Navigation): string[] {
   return [...new Set([...(s.field ? [s.field] : []), ...s.targets.flatMap(t => [...t.guards, ...t.keys.flatMap(k => k.parts)].filter(p => p.from === 'row' && p.path.length).map(p => p.path[0]))])];
 }
-export function forwardLinks(s: Navigation, row: Row): {target: Target; values: string[]; filters: Filter[]; sourceElement?: unknown; sourceOrdinal?: number}[] {
+export function forwardLinks(
+  s: Navigation,
+  row: Row,
+  precomputed?: { state: string; values: unknown[] },
+): {target: Target; values: string[]; filters: Filter[]; sourceElement?: unknown; sourceOrdinal?: number}[] {
   const seen = new Set<string>();
   const fccDocuments = s.id === 'fcc_filing_documents' && s.source === 'fcc_filings';
-  return elements(s, row).values.flatMap((e, sourceOrdinal) => s.targets.flatMap(target => {
+  return (precomputed ?? elements(s, row)).values.flatMap((e, sourceOrdinal) => s.targets.flatMap(target => {
     const values = targetKeys(target, e, row);
     if (!values) return [];
     const id = JSON.stringify([target.table, values]);
