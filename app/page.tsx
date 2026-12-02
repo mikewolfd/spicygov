@@ -4,7 +4,9 @@ import { BillPrintingSource } from '../components/bill-printing-source';
 import { FinancialProfile } from '../components/financial-profile';
 import { FecResearchProfile } from '../components/fec-research-profile';
 import { LobbyingProfile } from '../components/lobbying-profile';
-import { CitationPreviewLayer, RecordText } from '../components/record-text';
+import { CitationPreviewLayer, RecordText, recordText } from '../components/record-text';
+import { extractFieldInlineCitations, selectMarkedField } from '../lib/inline-citations';
+import { sourceOccurrences } from '../lib/navigation';
 import { LOBBYING_TABLES, LOBBYING_BODY_NAVIGATION_ID } from '../lib/lobbying-navigation';
 import { connectionCountStatus } from '../lib/connection-counts';
 import { useEffect, useRef, useState } from "react";
@@ -114,6 +116,7 @@ export default function Explorer() {
   const lookupWorker=useRef<Worker|null>(null),lookupRunning=useRef(false);
   const listRef = useRef<HTMLDivElement>(null);
   const recordScrollRef = useRef<HTMLDivElement>(null);
+  const previewDismissRef = useRef<(() => boolean) | null>(null);
   const [lookup,setLookup]=useState<LookupResult|null>(null),[lookupProgress,setLookupProgress]=useState(0);
   const { tables: catalog, joins, navigation = [], metadata, error: catalogError, warnings: publicationWarnings = [], publicationsPending } = useCollection(retry);
   const table = catalog.find((t) => t.id === location.id),
@@ -983,7 +986,12 @@ export default function Explorer() {
           }
         }}
       >
-        <SheetContent className="record-sheet">
+        <SheetContent
+          className="record-sheet"
+          onEscapeKeyDown={(event) => {
+            if (previewDismissRef.current?.()) event.preventDefault();
+          }}
+        >
           <SheetHeader>
             <p className="eyebrow">PUBLIC RECORD</p>
             <SheetTitle>{table?.label}</SheetTitle>
@@ -1058,41 +1066,83 @@ export default function Explorer() {
             {table && record && !recordBusy && !recordError && <FinancialProfile table={table} row={record} />}
             {table && record && !recordBusy && !recordError && <FecResearchProfile table={table} row={record} />}
             {table && record && !recordBusy && !recordError && <LobbyingProfile table={table} row={record} catalog={catalog} bodyNavigation={navigation.find(s=>s.id===LOBBYING_BODY_NAVIGATION_ID)} onOpen={browse}/>}
-            {table && record && !recordBusy && <SourceConnections key={`source:${table.id}`} table={table} catalog={catalog} row={record} joins={joins} navigation={navigation} onOpen={browse} mark={location.mark && (!location.markField || location.markField === 'record_entry_text') ? location.mark : undefined} markText={location.markText} enablePreviewLayer={false}/> }
-            {table && record && !recordBusy && <SharedBrowse key={table.id} table={table} catalog={catalog} filters={location.filters} row={record} onOpen={browse} />}
-            <dl className="record-fields">
-              {table?.columns
-                .filter((c) => record && c.name in record)
-                .map((c) => (
-                  <div key={c.name}>
-                    <dt>
-                      {c.name}
-                      <span>{c.type}</span>
-                    </dt>
-                    <dd>
-                      {/^https?:\/\//.test(display(record![c.name])) ? (
-                        <a
-                          target="_blank"
-                          rel="noreferrer"
-                          href={display(record![c.name])}
-                        >
-                          {display(record![c.name])}
-                          <ExternalLink size={13} />
-                        </a>
-                      ) : (
-                        <RecordText
-                          column={c.name}
-                          value={record![c.name]}
-                          showOriginal
-                          mark={location.mark && (!location.markField || location.markField === c.name) ? location.mark : undefined}
-                          markText={location.markText}
-                        />
-                      )}
-                    </dd>
-                  </div>
-                ))}
-            </dl>
-            <CitationPreviewLayer containerRef={recordScrollRef} />
+            {(() => {
+              const markedTarget = table && record
+                ? selectMarkedField(record, table.columns, location.mark, location.markText, location.markField, recordText)
+                : null;
+              const parsedOutgoing = table && record && !recordBusy
+                ? navigation
+                    .filter((s) => s.source === table.id)
+                    .map((spec) => ({ spec, occurrences: sourceOccurrences(spec, record) }))
+                : [];
+              return <>
+                {table && record && !recordBusy && (
+                  <SourceConnections
+                    key={`source:${table.id}`}
+                    table={table}
+                    catalog={catalog}
+                    row={record}
+                    joins={joins}
+                    navigation={navigation}
+                    onOpen={browse}
+                    parsedOutgoingOccurrences={parsedOutgoing}
+                    mark={markedTarget?.target === 'passage' ? location.mark : undefined}
+                    markText={location.markText}
+                    enablePreviewLayer={false}
+                  />
+                )}
+                {table && record && !recordBusy && <SharedBrowse key={table.id} table={table} catalog={catalog} filters={location.filters} row={record} onOpen={browse} />}
+                <dl className="record-fields">
+                  {table?.columns
+                    .filter((c) => record && c.name in record)
+                    .map((c) => {
+                      const fieldCitations = record && !recordBusy
+                        ? extractFieldInlineCitations(record, c.name, parsedOutgoing)
+                        : [];
+                      const handleCiteClick = fieldCitations.some((item) => item.targetTable && item.filters)
+                        ? (citation: import('../lib/inline-citations').InlineCitationSpan) => {
+                            if (citation.targetTable && citation.filters) {
+                              browse(citation.targetTable, citation.filters);
+                              return true;
+                            }
+                            return false;
+                          }
+                        : undefined;
+                      return (
+                        <div key={c.name}>
+                          <dt>
+                            {c.name}
+                            <span>{c.type}</span>
+                          </dt>
+                          <dd>
+                            {/^https?:\/\//.test(display(record![c.name])) ? (
+                              <a
+                                target="_blank"
+                                rel="noreferrer"
+                                href={display(record![c.name])}
+                              >
+                                {display(record![c.name])}
+                                <ExternalLink size={13} />
+                              </a>
+                            ) : (
+                              <RecordText
+                                column={c.name}
+                                value={record![c.name]}
+                                showOriginal
+                                citations={fieldCitations.length ? fieldCitations : undefined}
+                                onCiteClick={handleCiteClick}
+                                mark={markedTarget?.target === 'field' && markedTarget.field === c.name ? location.mark : undefined}
+                                markText={location.markText}
+                              />
+                            )}
+                          </dd>
+                        </div>
+                      );
+                    })}
+                </dl>
+                <CitationPreviewLayer containerRef={recordScrollRef} dismissRef={previewDismissRef} />
+              </>;
+            })()}
           </div>
         </SheetContent>
       </Sheet>

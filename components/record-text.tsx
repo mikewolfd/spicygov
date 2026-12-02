@@ -16,6 +16,7 @@ import {
   snippetOf,
   type CitationPreviewData,
   type InlineCitationSpan,
+  type OffsetUnit,
   type SplicedSegment,
   type TextRange,
 } from '../lib/inline-citations';
@@ -36,8 +37,10 @@ export interface RecordTextProps {
   citations?: readonly InlineCitationSpan[];
   /** Optional `?mark=start-end` string or explicit range to highlight and scroll into view. */
   mark?: string | TextRange | null;
-  /** Optional cited text (`&mt=`) to verify or re-anchor stale mark offsets. */
+  /** Optional cited text (`&mt=`) to verify or unambiguously re-anchor stale mark offsets. */
   markText?: string | null;
+  /** Offset unit for `mark` (`unicode_code_points` by default). */
+  markUnit?: OffsetUnit;
   /** When true and `mark` is omitted, read `?mark=start-end` / `&mt=` from `window.location.search`. */
   readMarkFromUrl?: boolean;
   /** Optional click handler for inline spliced citations. Return `false` to allow default `href` navigation. */
@@ -91,8 +94,44 @@ function isExternalHttpUrl(href: string): boolean {
   return href.startsWith('http://') || href.startsWith('https://');
 }
 
+function renderCitationChildren(
+  seg: SplicedSegment,
+  firstMarkOffset: number | null,
+  firstMarkRef: { current: HTMLElement | null },
+): ReactNode {
+  if (!seg.marked || !seg.markRange) return seg.text;
+  const { start, end } = seg.markRange;
+  const pre = start > 0 ? seg.text.slice(0, start) : '';
+  const mid = seg.text.slice(start, end);
+  const post = end < seg.text.length ? seg.text.slice(end) : '';
+  const markAbsStart = seg.offset + start;
+  const markAbsEnd = seg.offset + end;
+  return (
+    <>
+      {pre}
+      <mark
+        ref={
+          markAbsStart === firstMarkOffset
+            ? (el) => {
+                firstMarkRef.current = el;
+              }
+            : undefined
+        }
+        className="record-text-mark"
+        data-mark-start={markAbsStart}
+        data-mark-end={markAbsEnd}
+      >
+        {mid}
+      </mark>
+      {post}
+    </>
+  );
+}
+
 function renderCitationNode(
   seg: SplicedSegment,
+  firstMarkOffset: number | null,
+  firstMarkRef: { current: HTMLElement | null },
   onCiteClick?: (citation: InlineCitationSpan) => boolean | void,
 ): ReactNode {
   const citation = seg.citation!;
@@ -111,6 +150,7 @@ function renderCitationNode(
     ...(effective ? { 'data-cite-effective': effective } : {}),
     ...(previewHref ? { 'data-cite-href': previewHref } : {}),
   };
+  const children = renderCitationChildren(seg, firstMarkOffset, firstMarkRef);
 
   if (safeHref) {
     const external = isExternalHttpUrl(safeHref);
@@ -130,7 +170,7 @@ function renderCitationNode(
         }
         {...dataAttrs}
       >
-        {seg.text}
+        {children}
       </a>
     );
   }
@@ -144,7 +184,7 @@ function renderCitationNode(
         onClick={() => onCiteClick(citation)}
         {...dataAttrs}
       >
-        {seg.text}
+        {children}
       </button>
     );
   }
@@ -156,7 +196,7 @@ function renderCitationNode(
       aria-label={citation.label}
       {...dataAttrs}
     >
-      {seg.text}
+      {children}
     </span>
   );
 }
@@ -168,6 +208,7 @@ export function RecordText({
   citations,
   mark,
   markText,
+  markUnit = 'unicode_code_points',
   readMarkFromUrl = false,
   onCiteClick,
   scrollToMark = true,
@@ -188,7 +229,7 @@ export function RecordText({
 
   const parsedRange =
     typeof effectiveMark === 'string' ? parseMarkParam(effectiveMark) : effectiveMark;
-  const resolvedMark = resolveMarkRange(parsedRange, text, effectiveMarkText);
+  const resolvedMark = resolveMarkRange(parsedRange, text, effectiveMarkText, markUnit);
   const markKey = resolvedMark ? `${resolvedMark.start}-${resolvedMark.end}` : null;
 
   useEffect(() => {
@@ -219,20 +260,28 @@ export function RecordText({
     );
   }
 
-  const segments = buildAnnotatedSegments(text, citations ?? [], resolvedMark, effectiveMarkText);
-  const firstMarkOffset = segments.find((seg) => seg.marked)?.offset ?? null;
+  const segments = buildAnnotatedSegments(text, citations ?? [], resolvedMark, effectiveMarkText, 'utf16');
+  const firstMarkSegment = segments.find((seg) => seg.marked);
+  const firstMarkOffset = firstMarkSegment
+    ? firstMarkSegment.kind === 'cite' && firstMarkSegment.markRange
+      ? firstMarkSegment.offset + firstMarkSegment.markRange.start
+      : firstMarkSegment.offset
+    : null;
 
   // Render strictly via React text and elements, never raw HTML injection.
   return (
     <>
       {segments.map((seg) => {
-        const inner =
-          seg.kind === 'cite' && seg.citation
-            ? renderCitationNode(seg, onCiteClick)
-            : seg.text;
         const key = `${seg.offset}-${seg.end}-${seg.kind}-${seg.marked ? 'm' : 'p'}`;
+        if (seg.kind === 'cite' && seg.citation) {
+          return (
+            <Fragment key={key}>
+              {renderCitationNode(seg, firstMarkOffset, firstMarkRef, onCiteClick)}
+            </Fragment>
+          );
+        }
         if (!seg.marked) {
-          return seg.kind === 'cite' ? <Fragment key={key}>{inner}</Fragment> : seg.text;
+          return seg.text;
         }
         return (
           <mark
@@ -248,7 +297,7 @@ export function RecordText({
             data-mark-start={seg.offset}
             data-mark-end={seg.end}
           >
-            {inner}
+            {seg.text}
           </mark>
         );
       })}
@@ -317,8 +366,14 @@ export interface CitationPreviewControllerOptions {
 
 /**
  * Delegated hover + keyboard (`focusin`/`focusout`/`Escape`) preview controller
- * for any element carrying `[data-cite]`. Caches resolved previews by `cite`
- * and drops stale async responses when focus/hover moves on.
+ * for any element carrying `[data-cite]`.
+ *
+ * - Keeps trigger-specific `data-cite-*` metadata out of the shared resolver
+ *   cache so two triggers sharing one `data-cite` ID never leak display fields.
+ * - Clears any visible preview when moving to a different trigger or to a
+ *   trigger with no preview data.
+ * - Drops superseded async responses before writing to cache or UI state.
+ * - Exposes `dismissIfOpen()` for Radix Sheet `onEscapeKeyDown` integration.
  */
 export function createCitationPreviewController({
   target,
@@ -335,10 +390,11 @@ export function createCitationPreviewController({
   setTimer = (fn, ms) => setTimeout(fn, ms),
   clearTimer = (handle) => clearTimeout(handle),
 }: CitationPreviewControllerOptions) {
-  const cache = new Map<string, CitationPreviewData | null>();
+  const resolverCache = new Map<string, CitationPreviewData | null>();
   let showTimer: ReturnType<typeof setTimeout> | null = null;
   let hideTimer: ReturnType<typeof setTimeout> | null = null;
   let activeTrigger: PreviewTriggerElement | null = null;
+  let isOpen = false;
   let requestSeq = 0;
 
   const clearTimers = () => {
@@ -359,7 +415,14 @@ export function createCitationPreviewController({
     requestSeq++;
     clearTimers();
     clearDescribedBy();
+    isOpen = false;
     onCardChange(null);
+  };
+
+  const dismissIfOpen = (): boolean => {
+    if (!isOpen) return false;
+    hideNow();
+    return true;
   };
 
   const scheduleHide = () => {
@@ -369,39 +432,78 @@ export function createCitationPreviewController({
     }, hideGraceMs);
   };
 
-  async function loadPreview(
+  async function loadResolvedPreview(
     cite: string,
     trigger: PreviewTriggerElement,
+    seq: number,
   ): Promise<CitationPreviewData | null> {
-    if (cache.has(cite)) return cache.get(cite) ?? null;
+    if (!resolvePreview) return null;
+    if (resolverCache.has(cite)) return resolverCache.get(cite) ?? null;
     try {
-      const resolved = resolvePreview ? await resolvePreview(cite, trigger) : null;
-      const data = resolved ?? previewFromElementAttributes(trigger);
+      const resolved = await resolvePreview(cite, trigger);
       const normalized =
-        data && (data.heading || data.snippet || data.effective || data.role)
+        resolved && (resolved.heading || resolved.snippet || resolved.effective || resolved.role)
           ? {
-              ...data,
-              snippet: snippetOf(data.snippet),
-              href: safeCitationHref(data.href ?? trigger.getAttribute('data-cite-href') ?? trigger.getAttribute('href')) ?? null,
+              heading: resolved.heading ?? null,
+              snippet: snippetOf(resolved.snippet),
+              effective: resolved.effective ?? null,
+              role: resolved.role ?? null,
+              label: resolved.label ?? null,
+              href: safeCitationHref(resolved.href) ?? null,
             }
           : null;
-      cache.set(cite, normalized);
+      if (seq === requestSeq) {
+        resolverCache.set(cite, normalized);
+      }
       return normalized;
     } catch {
-      cache.set(cite, null);
+      if (seq === requestSeq) {
+        resolverCache.set(cite, null);
+      }
       return null;
     }
+  }
+
+  function mergeTriggerPreview(
+    resolved: CitationPreviewData | null,
+    trigger: PreviewTriggerElement,
+  ): CitationPreviewData | null {
+    const local = previewFromElementAttributes(trigger);
+    const heading = resolved?.heading ?? local?.heading ?? null;
+    const snippet = resolved?.snippet ?? local?.snippet ?? null;
+    const effective = resolved?.effective ?? local?.effective ?? null;
+    const role = resolved?.role ?? local?.role ?? null;
+    const href =
+      safeCitationHref(
+        resolved?.href ??
+          local?.href ??
+          trigger.getAttribute('data-cite-href') ??
+          trigger.getAttribute('href'),
+      ) ?? null;
+    if (!heading && !snippet && !effective && !role) return null;
+    return { heading, snippet, effective, role, href };
   }
 
   function activate(trigger: PreviewTriggerElement, immediate: boolean) {
     const cite = trigger.getAttribute('data-cite');
     if (!cite) return;
     clearTimers();
+    if (activeTrigger && activeTrigger !== trigger) {
+      clearDescribedBy();
+      isOpen = false;
+      onCardChange(null);
+    }
     const seq = ++requestSeq;
     const run = async () => {
-      const data = await loadPreview(cite, trigger);
+      const resolved = await loadResolvedPreview(cite, trigger, seq);
       if (seq !== requestSeq) return;
-      if (!data) return;
+      const merged = mergeTriggerPreview(resolved, trigger);
+      if (!merged) {
+        clearDescribedBy();
+        isOpen = false;
+        onCardChange(null);
+        return;
+      }
       if (activeTrigger && activeTrigger !== trigger) clearDescribedBy();
       activeTrigger = trigger;
       trigger.setAttribute?.('aria-describedby', tooltipId);
@@ -410,7 +512,8 @@ export function createCitationPreviewController({
         getViewport(),
         PREVIEW_CARD_WIDTH,
       );
-      onCardChange({ cite, ...pos, ...data });
+      isOpen = true;
+      onCardChange({ cite, ...pos, ...merged });
     };
     if (immediate || showDelayMs <= 0) {
       void run();
@@ -452,9 +555,9 @@ export function createCitationPreviewController({
     hideNow();
   };
 
-  const onKeyDown = (event: { key?: string }) => {
-    if (event.key === 'Escape') {
-      hideNow();
+  const onKeyDown = (event: { key?: string; preventDefault?: () => void }) => {
+    if (event.key === 'Escape' && dismissIfOpen()) {
+      event.preventDefault?.();
     }
   };
 
@@ -471,6 +574,7 @@ export function createCitationPreviewController({
         hideTimer = null;
       }
     },
+    dismissIfOpen,
     hideNow,
     destroy: () => {
       hideNow();
@@ -486,17 +590,21 @@ export function createCitationPreviewController({
 export interface CitationPreviewLayerProps {
   resolvePreview?: CitationPreviewResolver;
   containerRef?: { current: HTMLElement | null };
+  /** Ref populated with a `() => boolean` handler for Sheet `onEscapeKeyDown` dismissal. */
+  dismissRef?: { current: (() => boolean) | null };
   showDelayMs?: number;
   hideGraceMs?: number;
 }
 
 /**
- * Pure-React event-delegating citation preview island.
- * Any `[data-cite]` element gets a keyboard- and mouse-accessible preview card.
+ * Pure-React event-delegating descriptive tooltip island (WAI-ARIA Tooltip Pattern).
+ * Navigation lives on the `[data-cite]` trigger itself so the tooltip contains no
+ * unreachable focusable elements and stays keyboard-accessible via Escape/focus.
  */
 export function CitationPreviewLayer({
   resolvePreview,
   containerRef,
+  dismissRef,
   showDelayMs = PREVIEW_SHOW_DELAY_MS,
   hideGraceMs = PREVIEW_HIDE_GRACE_MS,
 }: CitationPreviewLayerProps) {
@@ -521,15 +629,18 @@ export function CitationPreviewLayer({
       hideGraceMs,
     });
     controllerRef.current = controller;
+    if (dismissRef) dismissRef.current = controller.dismissIfOpen;
     return () => {
+      if (dismissRef && dismissRef.current === controller.dismissIfOpen) {
+        dismissRef.current = null;
+      }
       controller.destroy();
       controllerRef.current = null;
     };
-  }, [containerRef, tooltipId, showDelayMs, hideGraceMs]);
+  }, [containerRef, dismissRef, tooltipId, showDelayMs, hideGraceMs]);
 
   if (!card) return null;
 
-  const safeHref = safeCitationHref(card.href);
   const roleInfo = card.role ? normalizeSemanticRole(card.role) : null;
 
   return (
@@ -555,16 +666,6 @@ export function CitationPreviewLayer({
           <span className="connection-role-badge" data-semantic-role={roleInfo.role}>
             {semanticRoleLabel(roleInfo.role)}
           </span>
-        )}
-        {safeHref && (
-          <a
-            href={safeHref}
-            className="citation-preview-open"
-            target={isExternalHttpUrl(safeHref) ? '_blank' : undefined}
-            rel={isExternalHttpUrl(safeHref) ? 'noreferrer' : undefined}
-          >
-            Open →
-          </a>
         )}
       </p>
       {card.heading && <p className="citation-preview-heading">{card.heading}</p>}

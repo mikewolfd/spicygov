@@ -1,13 +1,24 @@
-import type { Filter } from './catalog';
+import type { Filter, Row } from './catalog';
+import { targetKeys, type Navigation } from './navigation';
 
 /**
  * Pure TypeScript helpers for inline citation splicing, `?mark=start-end`
- * passage highlighting, delegated citation preview positioning, and
- * semantic-role ranking for reverse/incoming citations.
+ * passage highlighting, Unicode code-point <-> UTF-16 offset conversion,
+ * delegated citation preview positioning, and semantic-role ranking for
+ * reverse/incoming citations.
  *
- * Compatible with Lane 7A (`spicyengine`) semantic-role tiers and Axiom's
- * `source-citations.ts` atom-kind ranking.
+ * Compatible with Lane 7A (`spicyengine/search/citations.py`), SpicyRegs
+ * `native_legal_references`, and Axiom's `source-citations.ts`.
  */
+
+export const DEFINING_ROLES: ReadonlySet<string> = new Set([
+  'defining',
+  'primary',
+  'module_source',
+  'enacting',
+  'codifying',
+  'authority',
+]);
 
 export const VALUE_ATOM_KINDS: ReadonlySet<string> = new Set([
   'parameter',
@@ -17,8 +28,38 @@ export const VALUE_ATOM_KINDS: ReadonlySet<string> = new Set([
   'effective_period',
   'unit',
   'default',
+]);
+
+export const VALUE_ROLES: ReadonlySet<string> = new Set([
+  ...VALUE_ATOM_KINDS,
+  'value',
   'threshold',
   'rate',
+]);
+
+export const AMENDING_ROLES: ReadonlySet<string> = new Set([
+  'amending',
+  'amendment',
+  'formula',
+  'modifying',
+  'repealing',
+  'superseding',
+  'implementing',
+]);
+
+export const GUARD_ROLES: ReadonlySet<string> = new Set([
+  'guard',
+  'mention',
+  'condition',
+  'predicate',
+  'gate',
+  'filter',
+  'exception',
+  'definition',
+  'cross_reference',
+  'incidental',
+  'reference',
+  'citation',
 ]);
 
 export const REFERENCE_ATOM_KINDS: ReadonlySet<string> = new Set([
@@ -31,9 +72,9 @@ export type CitationSemanticRole =
   | 'value'
   | 'amending'
   | 'guard'
-  | 'mention';
+  | 'reference';
 
-/** Lower rank sorts higher (0 = primary defining authority, 4 = incidental mention). */
+/** Lower rank sorts higher (0 = defining, 1 = value, 2 = amending, 3 = guard/mention, 4 = reference). */
 export type SemanticRankTier = 0 | 1 | 2 | 3 | 4;
 
 export interface SemanticRoleMetadata {
@@ -42,6 +83,10 @@ export interface SemanticRoleMetadata {
   semantic_role?: string;
   citationRole?: string;
   citation_role?: string;
+  citationTier?: string;
+  citation_tier?: string;
+  citationRank?: number;
+  citation_rank?: number;
   atomKinds?: readonly string[];
   atom_kinds?: readonly string[];
   isModuleSource?: boolean;
@@ -55,62 +100,28 @@ export interface NormalizedSemanticRole {
   explicit: boolean;
 }
 
-const ROLE_ALIAS_MAP: Readonly<Record<string, { role: CitationSemanticRole; rank: SemanticRankTier }>> = {
-  defining: { role: 'defining', rank: 0 },
-  definition: { role: 'defining', rank: 0 },
-  module_source: { role: 'defining', rank: 0 },
-  primary: { role: 'defining', rank: 0 },
-  authority: { role: 'defining', rank: 0 },
-  enacting: { role: 'defining', rank: 0 },
-
-  value: { role: 'value', rank: 1 },
-  parameter: { role: 'value', rank: 1 },
-  parameter_table: { role: 'value', rank: 1 },
-  table_cell: { role: 'value', rank: 1 },
-  amount: { role: 'value', rank: 1 },
-  unit: { role: 'value', rank: 1 },
-  default: { role: 'value', rank: 1 },
-  threshold: { role: 'value', rank: 1 },
-  rate: { role: 'value', rank: 1 },
-  effective_period: { role: 'value', rank: 1 },
-
-  amending: { role: 'amending', rank: 2 },
-  amendment: { role: 'amending', rank: 2 },
-  modifying: { role: 'amending', rank: 2 },
-  formula: { role: 'amending', rank: 2 },
-  repealing: { role: 'amending', rank: 2 },
-  superseding: { role: 'amending', rank: 2 },
-
-  guard: { role: 'guard', rank: 3 },
-  condition: { role: 'guard', rank: 3 },
-  predicate: { role: 'guard', rank: 3 },
-  gate: { role: 'guard', rank: 3 },
-  filter: { role: 'guard', rank: 3 },
-  exception: { role: 'guard', rank: 3 },
-  cross_reference: { role: 'guard', rank: 3 },
-
-  mention: { role: 'mention', rank: 4 },
-  reference: { role: 'mention', rank: 4 },
-  citation: { role: 'mention', rank: 4 },
-  import: { role: 'mention', rank: 4 },
-  ordering: { role: 'mention', rank: 4 },
-  incidental: { role: 'mention', rank: 4 },
-};
-
-const RANK_TO_ROLE: readonly CitationSemanticRole[] = [
+const RANK_TO_TIER: readonly CitationSemanticRole[] = [
   'defining',
   'value',
   'amending',
   'guard',
-  'mention',
+  'reference',
 ];
+
+const TIER_TO_RANK: Readonly<Record<CitationSemanticRole, SemanticRankTier>> = {
+  defining: 0,
+  value: 1,
+  amending: 2,
+  guard: 3,
+  reference: 4,
+};
 
 const ROLE_LABELS: Readonly<Record<CitationSemanticRole, string>> = {
   defining: 'Defining',
   value: 'Value',
   amending: 'Amending',
   guard: 'Guard',
-  mention: 'Mention',
+  reference: 'Reference',
 };
 
 export function semanticRoleLabel(role: CitationSemanticRole): string {
@@ -121,87 +132,132 @@ function normalizeToken(value: string): string {
   return value.trim().toLowerCase().replace(/[\s-]+/g, '_');
 }
 
-function classifyAtomKinds(
-  kinds: readonly string[],
+function isValidTier(value: string): value is CitationSemanticRole {
+  return Object.hasOwn(TIER_TO_RANK, value);
+}
+
+function rankCombinedRoles(
+  roles: ReadonlySet<string>,
   isModuleSource: boolean,
-): { role: CitationSemanticRole; rank: SemanticRankTier } | null {
+): { role: CitationSemanticRole; rank: SemanticRankTier } {
   if (isModuleSource) return { role: 'defining', rank: 0 };
-  const normalized = kinds
-    .filter((k): k is string => typeof k === 'string' && k.trim().length > 0)
-    .map(normalizeToken);
-  if (!normalized.length) return null;
-  if (normalized.some((k) => ROLE_ALIAS_MAP[k]?.rank === 0)) {
-    return { role: 'defining', rank: 0 };
+  for (const token of roles) {
+    if (DEFINING_ROLES.has(token)) return { role: 'defining', rank: 0 };
   }
-  if (normalized.some((k) => VALUE_ATOM_KINDS.has(k))) {
-    return { role: 'value', rank: 1 };
+  for (const token of roles) {
+    if (VALUE_ROLES.has(token)) return { role: 'value', rank: 1 };
   }
-  if (
-    normalized.some(
-      (k) => k === 'formula' || ROLE_ALIAS_MAP[k]?.rank === 2,
-    )
-  ) {
-    return { role: 'amending', rank: 2 };
+  for (const token of roles) {
+    if (AMENDING_ROLES.has(token)) return { role: 'amending', rank: 2 };
   }
-  if (normalized.some((k) => ROLE_ALIAS_MAP[k]?.rank === 3)) {
-    return { role: 'guard', rank: 3 };
+  for (const token of roles) {
+    if (GUARD_ROLES.has(token)) return { role: 'guard', rank: 3 };
   }
-  if (normalized.some((k) => !REFERENCE_ATOM_KINDS.has(k))) {
-    return { role: 'guard', rank: 3 };
+  if (roles.size > 0 && [...roles].every((token) => REFERENCE_ATOM_KINDS.has(token))) {
+    return { role: 'reference', rank: 4 };
   }
-  return { role: 'mention', rank: 4 };
+  return { role: 'guard', rank: 3 };
 }
 
 /**
- * Normalize semantic-role metadata from either camelCase (`spicygov`),
- * snake_case (`spicyengine` Lane 7A), or Axiom `source-citations.ts`
- * (`is_module_source` + `atom_kinds` / `rank`).
+ * Normalize semantic-role metadata from SpicyEngine (`citation_rank`,
+ * `citation_tier`, `citation_role`, `atom_kinds`, `is_module_source`),
+ * Axiom `source-citations.ts`, or SpicyGov metadata.
+ *
+ * Matches SpicyEngine's combined-set precedence: all role tokens and
+ * `atom_kinds` are evaluated together so e.g. `citation_role: "guard"` +
+ * `atom_kinds: ["parameter"]` ranks as `value` (1), `definition` and `mention`
+ * rank as `guard` (3), and `import`/`ordering` alone rank as `reference` (4).
  */
 export function normalizeSemanticRole(
   input?: SemanticRoleMetadata | string | null,
-  fallbackRole: CitationSemanticRole = 'mention',
+  fallbackRole: CitationSemanticRole = 'guard',
 ): NormalizedSemanticRole {
-  const fallbackRank = ROLE_ALIAS_MAP[fallbackRole].rank;
+  const fallbackRank = TIER_TO_RANK[fallbackRole];
   if (!input) {
     return { role: fallbackRole, rank: fallbackRank, explicit: false };
   }
   if (typeof input === 'string') {
-    const mapped = ROLE_ALIAS_MAP[normalizeToken(input)];
-    return mapped
-      ? { ...mapped, explicit: true }
-      : { role: fallbackRole, rank: fallbackRank, explicit: false };
+    const token = normalizeToken(input);
+    if (!token) return { role: fallbackRole, rank: fallbackRank, explicit: false };
+    const known =
+      DEFINING_ROLES.has(token) ||
+      VALUE_ROLES.has(token) ||
+      AMENDING_ROLES.has(token) ||
+      GUARD_ROLES.has(token) ||
+      REFERENCE_ATOM_KINDS.has(token);
+    if (!known) return { role: fallbackRole, rank: fallbackRank, explicit: false };
+    return { ...rankCombinedRoles(new Set([token]), false), explicit: true };
   }
 
   const isModuleSource = input.isModuleSource === true || input.is_module_source === true;
-  if (isModuleSource) {
-    return { role: 'defining', rank: 0, explicit: true };
+  const roles = new Set<string>();
+  const rawRoles = [
+    input.semanticRole,
+    input.semantic_role,
+    input.citationRole,
+    input.citation_role,
+    input.role,
+  ];
+  for (const raw of rawRoles) {
+    if (typeof raw === 'string' && raw.trim()) {
+      const token = normalizeToken(raw);
+      if (token) roles.add(token);
+    }
   }
-
-  const rawRole =
-    input.semanticRole ??
-    input.semantic_role ??
-    input.citationRole ??
-    input.citation_role ??
-    input.role;
-  if (typeof rawRole === 'string' && rawRole.trim()) {
-    const mapped = ROLE_ALIAS_MAP[normalizeToken(rawRole)];
-    if (mapped) return { ...mapped, explicit: true };
-  }
-
   const atomKinds = input.atomKinds ?? input.atom_kinds;
-  if (Array.isArray(atomKinds) && atomKinds.length > 0) {
-    const classified = classifyAtomKinds(atomKinds, false);
-    if (classified) return { ...classified, explicit: true };
+  if (Array.isArray(atomKinds)) {
+    for (const kind of atomKinds) {
+      if (typeof kind === 'string' && kind.trim()) {
+        const token = normalizeToken(kind);
+        if (token) roles.add(token);
+      }
+    }
   }
 
-  if (
-    typeof input.rank === 'number' &&
-    Number.isSafeInteger(input.rank) &&
-    input.rank >= 0 &&
-    input.rank <= 4
-  ) {
-    const tier = input.rank as SemanticRankTier;
-    return { role: RANK_TO_ROLE[tier], rank: tier, explicit: true };
+  const hasSemanticInputs = isModuleSource || roles.size > 0;
+  const computed = hasSemanticInputs ? rankCombinedRoles(roles, isModuleSource) : null;
+
+  const rawRank = input.citationRank ?? input.citation_rank ?? input.rank;
+  const validUpstreamRank =
+    typeof rawRank === 'number' && Number.isSafeInteger(rawRank) && rawRank >= 0 && rawRank <= 4
+      ? (rawRank as SemanticRankTier)
+      : null;
+
+  const rawTier = input.citationTier ?? input.citation_tier;
+  const normalizedTier = typeof rawTier === 'string' ? normalizeToken(rawTier) : '';
+  const validUpstreamTier = isValidTier(normalizedTier) ? normalizedTier : null;
+
+  if (validUpstreamRank !== null) {
+    // Preserve validated upstream citation_rank/citation_tier when consistent or
+    // when no contradicting local role inputs override it.
+    if (!computed || computed.rank === validUpstreamRank) {
+      const tier =
+        validUpstreamTier && TIER_TO_RANK[validUpstreamTier] === validUpstreamRank
+          ? validUpstreamTier
+          : RANK_TO_TIER[validUpstreamRank];
+      return { role: tier, rank: validUpstreamRank, explicit: true };
+    }
+    // If upstream explicitly emitted a rank/tier with semantic inputs, prefer
+    // the higher-authority computed rank only when upstream omitted rank; here
+    // trust validated upstream rank to stay 1:1 with SpicyEngine ordering.
+    return {
+      role: RANK_TO_TIER[validUpstreamRank],
+      rank: validUpstreamRank,
+      explicit: true,
+    };
+  }
+
+  if (computed) {
+    return { ...computed, explicit: true };
+  }
+
+  if (validUpstreamTier) {
+    return {
+      role: validUpstreamTier,
+      rank: TIER_TO_RANK[validUpstreamTier],
+      explicit: true,
+    };
   }
 
   return { role: fallbackRole, rank: fallbackRank, explicit: false };
@@ -209,14 +265,14 @@ export function normalizeSemanticRole(
 
 export function semanticRoleRank(
   input?: SemanticRoleMetadata | string | null,
-  fallbackRole: CitationSemanticRole = 'mention',
+  fallbackRole: CitationSemanticRole = 'guard',
 ): SemanticRankTier {
   return normalizeSemanticRole(input, fallbackRole).rank;
 }
 
 /**
  * Stably sort items by semantic-role rank (defining/value before amending
- * before guard/mention), preserving original relative order on ties.
+ * before guard/mention before reference), preserving original order on ties.
  */
 export function rankBySemanticRole<T>(
   items: readonly T[],
@@ -234,6 +290,8 @@ export function rankBySemanticRole<T>(
     .map((entry) => entry.item);
 }
 
+export type OffsetUnit = 'unicode_code_points' | 'utf16';
+
 export interface CitationPreviewData {
   heading?: string | null;
   snippet?: string | null;
@@ -246,12 +304,20 @@ export interface CitationPreviewData {
 export interface InlineCitationSpan extends SemanticRoleMetadata {
   start_offset: number;
   end_offset: number;
+  /** Offset coordinate unit (`unicode_code_points` by default to match SpicyEngine/SpicyDocs). */
+  offset_unit?: OffsetUnit;
   /** Target citation identifier exposed via `data-cite`. */
   cite: string;
-  /** Optional safe http(s) or root-relative URL. Unsafe schemes are rejected. */
+  /** Optional safe http(s) or same-origin root-relative URL. */
   href?: string;
-  /** Optional cited text used for stale-offset re-anchoring when provided. */
+  /** Optional cited text used for verification and unambiguous stale-offset recovery. */
   citation_text?: string;
+  /** Optional source field name binding this span to one specific column. */
+  source_field?: string;
+  /** Optional lowercase 64-hex UTF-8 SHA-256 binding this span to one text revision. */
+  text_sha256?: string;
+  /** Optional named readable-text rendition identifier. */
+  text_rendition?: string;
   label?: string;
   preview?: CitationPreviewData;
   targetTable?: string;
@@ -264,26 +330,45 @@ export interface TextRange {
 }
 
 export interface SplicedSegment {
+  /** UTF-16 start index in the rendered string. */
   offset: number;
+  /** UTF-16 exclusive end index in the rendered string. */
   end: number;
   text: string;
   kind: 'plain' | 'cite';
   citation?: InlineCitationSpan;
   marked: boolean;
+  /**
+   * For `kind: 'cite'` segments overlapping a mark range, local UTF-16 slice
+   * `[start, end)` within `text` to highlight inside the single citation node.
+   */
+  markRange?: TextRange;
 }
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+const TRUSTED_RELATIVE_ORIGIN = 'https://spicygov.invalid';
+const HEX_SHA256 = /^(?:sha256:)?([a-f0-9]{64})$/;
 
 /**
- * Only permit root-relative paths (`/foo`, never `//evil.test`) and explicit
- * http(s) URLs. Never emit `javascript:`, `data:`, `vbscript:`, or other schemes.
+ * Only permit same-origin root-relative paths (verified against a trusted
+ * HTTPS base so `//host`, `/\host`, and `///host` cannot escape origin) and
+ * explicit `http:` / `https:` URLs.
  */
 export function safeCitationHref(href?: string | null): string | undefined {
   if (typeof href !== 'string') return undefined;
   const trimmed = href.trim();
   if (!trimmed || CONTROL_CHARS.test(trimmed)) return undefined;
   if (trimmed.startsWith('/')) {
-    return trimmed.startsWith('//') ? undefined : trimmed;
+    if (trimmed.startsWith('//') || trimmed.includes('\\')) {
+      return undefined;
+    }
+    try {
+      const resolved = new URL(trimmed, TRUSTED_RELATIVE_ORIGIN);
+      if (resolved.origin !== TRUSTED_RELATIVE_ORIGIN) return undefined;
+      return `${resolved.pathname}${resolved.search}${resolved.hash}`;
+    } catch {
+      return undefined;
+    }
   }
   try {
     const parsed = new URL(trimmed);
@@ -295,71 +380,243 @@ export function safeCitationHref(href?: string | null): string | undefined {
   }
 }
 
+/** True when `utf16Index` falls between the high and low halves of a surrogate pair. */
+export function bisectsSurrogatePair(text: string, utf16Index: number): boolean {
+  if (utf16Index <= 0 || utf16Index >= text.length) return false;
+  const prev = text.charCodeAt(utf16Index - 1);
+  const curr = text.charCodeAt(utf16Index);
+  return prev >= 0xd800 && prev <= 0xdbff && curr >= 0xdc00 && curr <= 0xdfff;
+}
+
 /**
- * Re-anchor citation spans that carry `citation_text` against `body`.
- * Spans whose offsets already match `citation_text` stay unchanged; stale
- * offsets re-anchor to the first unclaimed occurrence; spans whose text no
- * longer appears in `body` are omitted. Spans without `citation_text` pass
- * through untouched for bounds-checked splicing.
+ * Build a lookup table mapping 0-based Unicode code-point index -> UTF-16
+ * code-unit index in `text`. `table.length === codePointCount + 1`.
+ */
+export function buildCodePointIndexMap(text: string): Int32Array {
+  const len = text.length;
+  const table = new Int32Array(len + 1);
+  let cp = 0;
+  let i = 0;
+  while (i < len) {
+    table[cp++] = i;
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+      const next = text.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        i += 2;
+        continue;
+      }
+    }
+    i += 1;
+  }
+  table[cp] = len;
+  return table.subarray(0, cp + 1);
+}
+
+/**
+ * Convert a half-open `[start, end)` range in `unit` into a verified UTF-16
+ * `[start, end)` slice range against `body`, rejecting out-of-bounds indices
+ * and any boundary that bisects a surrogate pair.
+ */
+export function toUtf16Range(
+  start: number,
+  end: number,
+  unit: OffsetUnit,
+  body: string,
+  cpMap?: Int32Array,
+): TextRange | null {
+  if (
+    !Number.isSafeInteger(start) ||
+    !Number.isSafeInteger(end) ||
+    start < 0 ||
+    end <= start
+  ) {
+    return null;
+  }
+  if (unit === 'unicode_code_points') {
+    const map = cpMap ?? buildCodePointIndexMap(body);
+    const cpCount = map.length - 1;
+    if (end > cpCount) return null;
+    const uStart = map[start];
+    const uEnd = map[end];
+    if (uEnd <= uStart || bisectsSurrogatePair(body, uStart) || bisectsSurrogatePair(body, uEnd)) {
+      return null;
+    }
+    return { start: uStart, end: uEnd };
+  }
+  if (end > body.length) return null;
+  if (bisectsSurrogatePair(body, start) || bisectsSurrogatePair(body, end)) {
+    return null;
+  }
+  return { start, end };
+}
+
+function overlapsDisjointSorted(
+  intervals: readonly TextRange[],
+  start: number,
+  end: number,
+): boolean {
+  let lo = 0;
+  let hi = intervals.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const item = intervals[mid];
+    if (end <= item.start) {
+      hi = mid - 1;
+    } else if (start >= item.end) {
+      lo = mid + 1;
+    } else {
+      return true;
+    }
+  }
+  return false;
+}
+
+interface ResolvedSpanEntry {
+  span: InlineCitationSpan;
+  uStart: number;
+  uEnd: number;
+  index: number;
+  rank: SemanticRankTier;
+}
+
+function compareResolvedEntries(a: ResolvedSpanEntry, b: ResolvedSpanEntry): number {
+  if (a.uStart !== b.uStart) return a.uStart - b.uStart;
+  if (a.rank !== b.rank) return a.rank - b.rank;
+  const lenDiff = (b.uEnd - b.uStart) - (a.uEnd - a.uStart);
+  if (lenDiff !== 0) return lenDiff;
+  return a.index - b.index;
+}
+
+/**
+ * Resolve inline citation spans against `body` in two deterministic phases:
+ * 1. Convert all declared offsets (code-point or UTF-16) and reserve verified
+ *    spans first using overlap priority (`uStart` asc, semantic rank asc,
+ *    longer span desc, input index asc).
+ * 2. Recover stale spans (those carrying `citation_text` whose declared offsets
+ *    are out-of-bounds or mismatched) ONLY when the quote maps to a single
+ *    unambiguous unclaimed occurrence in `body`, scanning each unique quote once.
+ *
+ * Returns UTF-16-normalized non-overlapping spans ready for splicing.
  */
 export function reanchorCitationSpans(
   body: string,
   spans: readonly InlineCitationSpan[],
 ): InlineCitationSpan[] {
   if (!body || !spans.length) return [];
-  const claimed: TextRange[] = [];
-  const indexed = spans.map((span, index) => ({ span, index }));
-  indexed.sort((a, b) => {
-    const sa = Number.isSafeInteger(a.span.start_offset) ? a.span.start_offset : Number.MAX_SAFE_INTEGER;
-    const sb = Number.isSafeInteger(b.span.start_offset) ? b.span.start_offset : Number.MAX_SAFE_INTEGER;
-    return sa !== sb ? sa - sb : a.index - b.index;
-  });
+  const cpMap = buildCodePointIndexMap(body);
 
-  const out: InlineCitationSpan[] = [];
-  for (const { span } of indexed) {
-    const text = span.citation_text;
-    if (!text) {
-      out.push(span);
-      continue;
-    }
-    const exactInBounds =
-      Number.isSafeInteger(span.start_offset) &&
-      Number.isSafeInteger(span.end_offset) &&
-      span.start_offset >= 0 &&
-      span.end_offset <= body.length &&
-      span.end_offset > span.start_offset &&
-      body.slice(span.start_offset, span.end_offset) === text;
-    if (exactInBounds) {
-      const overlaps = claimed.some(
-        (r) => span.start_offset < r.end && span.end_offset > r.start,
-      );
-      if (!overlaps) {
-        claimed.push({ start: span.start_offset, end: span.end_offset });
-        out.push(span);
-        continue;
+  const verifiedCandidates: ResolvedSpanEntry[] = [];
+  const staleByQuote = new Map<string, Array<{ span: InlineCitationSpan; index: number; rank: SemanticRankTier }>>();
+
+  for (let index = 0; index < spans.length; index++) {
+    const span = spans[index];
+    if (!span || typeof span.cite !== 'string' || !span.cite.trim()) continue;
+    const unit: OffsetUnit = span.offset_unit ?? 'unicode_code_points';
+    const range = toUtf16Range(span.start_offset, span.end_offset, unit, body, cpMap);
+    const rank = semanticRoleRank(span);
+    const quote = typeof span.citation_text === 'string' && span.citation_text.length > 0
+      ? span.citation_text
+      : null;
+
+    if (range && (!quote || body.slice(range.start, range.end) === quote)) {
+      verifiedCandidates.push({
+        span: { ...span, start_offset: range.start, end_offset: range.end, offset_unit: 'utf16' },
+        uStart: range.start,
+        uEnd: range.end,
+        index,
+        rank,
+      });
+    } else if (quote) {
+      let group = staleByQuote.get(quote);
+      if (!group) {
+        group = [];
+        staleByQuote.set(quote, group);
       }
-    }
-    let idx = body.indexOf(text);
-    while (idx !== -1) {
-      const end = idx + text.length;
-      const taken = claimed.some((r) => idx < r.end && end > r.start);
-      if (!taken) {
-        claimed.push({ start: idx, end });
-        out.push({ ...span, start_offset: idx, end_offset: end });
-        break;
-      }
-      idx = body.indexOf(text, idx + 1);
+      group.push({ span, index, rank });
     }
   }
-  return out;
+
+  // Phase 1: reserve verified spans in priority order.
+  verifiedCandidates.sort(compareResolvedEntries);
+  const reserved: ResolvedSpanEntry[] = [];
+  const reservedRanges: TextRange[] = [];
+  let cursor = 0;
+  for (const entry of verifiedCandidates) {
+    if (entry.uStart < cursor) continue;
+    reserved.push(entry);
+    reservedRanges.push({ start: entry.uStart, end: entry.uEnd });
+    cursor = entry.uEnd;
+  }
+
+  if (staleByQuote.size === 0) {
+    return reserved.map((entry) => entry.span);
+  }
+
+  // Phase 2: recover stale spans only when unambiguous, scanning each unique quote once.
+  const recoveredCandidates: ResolvedSpanEntry[] = [];
+  for (const [quote, group] of staleByQuote) {
+    if (group.length !== 1) continue;
+    const unclaimed: TextRange[] = [];
+    let searchFrom = 0;
+    while (searchFrom <= body.length - quote.length) {
+      const idx = body.indexOf(quote, searchFrom);
+      if (idx === -1) break;
+      const end = idx + quote.length;
+      if (
+        !bisectsSurrogatePair(body, idx) &&
+        !bisectsSurrogatePair(body, end) &&
+        !overlapsDisjointSorted(reservedRanges, idx, end)
+      ) {
+        unclaimed.push({ start: idx, end });
+        if (unclaimed.length > 1) break;
+      }
+      searchFrom = idx + 1;
+    }
+    if (unclaimed.length === 1) {
+      const target = unclaimed[0];
+      const only = group[0];
+      recoveredCandidates.push({
+        span: {
+          ...only.span,
+          start_offset: target.start,
+          end_offset: target.end,
+          offset_unit: 'utf16',
+        },
+        uStart: target.start,
+        uEnd: target.end,
+        index: only.index,
+        rank: only.rank,
+      });
+    }
+  }
+
+  if (recoveredCandidates.length === 0) {
+    return reserved.map((entry) => entry.span);
+  }
+
+  // Keep Phase-1 reserved spans protected; accept non-overlapping Phase-2 recoveries by priority.
+  recoveredCandidates.sort(compareResolvedEntries);
+  const acceptedRecovered: ResolvedSpanEntry[] = [];
+  let recCursor = 0;
+  for (const entry of recoveredCandidates) {
+    if (entry.uStart < recCursor) continue;
+    acceptedRecovered.push(entry);
+    recCursor = entry.uEnd;
+  }
+
+  return [...reserved, ...acceptedRecovered]
+    .sort((a, b) => a.uStart - b.uStart)
+    .map((entry) => entry.span);
 }
 
 /**
  * Single-pass `(start_offset, end_offset)` inline citation splicer.
  *
+ * - Converts `unicode_code_points` (default) or `utf16` offsets cleanly once
+ *   against `body`, rejecting out-of-bounds and surrogate-pair-bisecting spans.
  * - Never mutates caller input; sorts deterministically.
- * - Silently skips out-of-bounds, non-integer, zero-width, negative, or
- *   overlapping spans without corrupting text or blocking valid later spans.
+ * - Skips overlapping spans without corrupting text or blocking valid later spans.
  * - Preserves the lossless invariant: `segments.map(s => s.text).join('') === body`.
  */
 export function spliceInlineCitations(
@@ -371,57 +628,50 @@ export function spliceInlineCitations(
     return [{ offset: 0, end: body.length, text: body, kind: 'plain', marked: false }];
   }
 
-  const valid = spans
-    .map((span, index) => ({ span, index }))
-    .filter(
-      ({ span }) =>
-        span &&
-        typeof span.cite === 'string' &&
-        span.cite.trim().length > 0 &&
-        Number.isSafeInteger(span.start_offset) &&
-        Number.isSafeInteger(span.end_offset) &&
-        span.start_offset >= 0 &&
-        span.end_offset <= body.length &&
-        span.end_offset > span.start_offset,
-    )
-    .sort((a, b) => {
-      if (a.span.start_offset !== b.span.start_offset) {
-        return a.span.start_offset - b.span.start_offset;
-      }
-      const rankDiff = semanticRoleRank(a.span) - semanticRoleRank(b.span);
-      if (rankDiff !== 0) return rankDiff;
-      const lenDiff =
-        (b.span.end_offset - b.span.start_offset) -
-        (a.span.end_offset - a.span.start_offset);
-      if (lenDiff !== 0) return lenDiff;
-      return a.index - b.index;
+  const cpMap = buildCodePointIndexMap(body);
+  const valid: ResolvedSpanEntry[] = [];
+  for (let index = 0; index < spans.length; index++) {
+    const span = spans[index];
+    if (!span || typeof span.cite !== 'string' || !span.cite.trim()) continue;
+    const unit: OffsetUnit = span.offset_unit ?? 'unicode_code_points';
+    const range = toUtf16Range(span.start_offset, span.end_offset, unit, body, cpMap);
+    if (!range) continue;
+    valid.push({
+      span,
+      uStart: range.start,
+      uEnd: range.end,
+      index,
+      rank: semanticRoleRank(span),
     });
+  }
+
+  valid.sort(compareResolvedEntries);
 
   const out: SplicedSegment[] = [];
   let cursor = 0;
 
-  for (const { span } of valid) {
-    if (span.start_offset < cursor) {
+  for (const { span, uStart, uEnd } of valid) {
+    if (uStart < cursor) {
       continue;
     }
-    if (span.start_offset > cursor) {
+    if (uStart > cursor) {
       out.push({
         offset: cursor,
-        end: span.start_offset,
-        text: body.slice(cursor, span.start_offset),
+        end: uStart,
+        text: body.slice(cursor, uStart),
         kind: 'plain',
         marked: false,
       });
     }
     out.push({
-      offset: span.start_offset,
-      end: span.end_offset,
-      text: body.slice(span.start_offset, span.end_offset),
+      offset: uStart,
+      end: uEnd,
+      text: body.slice(uStart, uEnd),
       kind: 'cite',
       citation: span,
       marked: false,
     });
-    cursor = span.end_offset;
+    cursor = uEnd;
   }
 
   if (cursor < body.length) {
@@ -477,55 +727,72 @@ export function readMarkParams(search: string): {
 }
 
 /**
- * Validate a `?mark=start-end` range against `body`. When `markText` (`&mt=`)
- * is present, verify the slice matches and re-anchor on the first occurrence
- * if offsets are stale; drop the mark rather than highlighting unrelated text.
+ * Validate and convert a `?mark=start-end` range (default `unicode_code_points`)
+ * into a safe UTF-16 slice range against `body`. Rejects out-of-bounds indices
+ * and surrogate-pair-bisecting boundaries. When `markText` (`&mt=`) is present,
+ * verifies the slice matches and re-anchors only when unambiguous (unique match
+ * in `body`), dropping the mark rather than highlighting unrelated text.
  */
 export function resolveMarkRange(
   range: TextRange | null | undefined,
   body: string,
   markText?: string | null,
+  unit: OffsetUnit = 'unicode_code_points',
 ): TextRange | null {
   if (!range || !body) return null;
-  if (
-    !Number.isSafeInteger(range.start) ||
-    !Number.isSafeInteger(range.end) ||
-    range.start < 0 ||
-    range.start >= range.end
-  ) {
+  const utf16 = toUtf16Range(range.start, range.end, unit, body);
+  if (!markText) return utf16;
+  if (utf16 && body.slice(utf16.start, utf16.end) === markText) {
+    return utf16;
+  }
+  const first = body.indexOf(markText);
+  if (first === -1) return null;
+  const end = first + markText.length;
+  if (bisectsSurrogatePair(body, first) || bisectsSurrogatePair(body, end)) {
     return null;
   }
-  const inBounds = range.end <= body.length;
-  if (!markText) return inBounds ? range : null;
-  if (inBounds && body.slice(range.start, range.end) === markText) {
-    return range;
+  // Ensure recovery is unambiguous when offsets are stale.
+  if (body.indexOf(markText, first + 1) !== -1) {
+    return null;
   }
-  const index = body.indexOf(markText);
-  if (index === -1) return null;
-  return { start: index, end: index + markText.length };
+  return { start: first, end };
 }
 
 /**
- * Split any segment straddling `range` into `(pre, overlap, post)` with
- * `marked: true` on the overlap while keeping citation metadata intact.
+ * Apply a resolved UTF-16 mark range to spliced segments.
+ *
+ * - Plain segments straddling `range` split into `(pre, marked, post)`.
+ * - Citation segments NEVER split into multiple interactive nodes: partial or
+ *   full overlaps stay a single `kind: 'cite'` segment carrying `markRange`
+ *   so keyboard tab order retains strictly one anchor/button per citation.
  */
 export function applyMarkRange(
   segments: readonly SplicedSegment[],
   range: TextRange | null | undefined,
 ): SplicedSegment[] {
   if (!range) {
-    return segments.map((seg) => ({ ...seg, marked: false }));
+    return segments.map((seg) => ({ ...seg, marked: false, markRange: undefined }));
   }
   const out: SplicedSegment[] = [];
   for (const seg of segments) {
     const segEnd = seg.offset + seg.text.length;
     if (range.end <= seg.offset || range.start >= segEnd) {
-      out.push({ ...seg, marked: false });
+      out.push({ ...seg, marked: false, markRange: undefined });
       continue;
     }
     const ovStart = Math.max(range.start, seg.offset);
     const ovEnd = Math.min(range.end, segEnd);
     const toLocal = (pos: number) => pos - seg.offset;
+
+    if (seg.kind === 'cite') {
+      out.push({
+        ...seg,
+        marked: true,
+        markRange: { start: toLocal(ovStart), end: toLocal(ovEnd) },
+      });
+      continue;
+    }
+
     if (seg.offset < ovStart) {
       out.push({
         ...seg,
@@ -533,6 +800,7 @@ export function applyMarkRange(
         end: ovStart,
         text: seg.text.slice(0, toLocal(ovStart)),
         marked: false,
+        markRange: undefined,
       });
     }
     out.push({
@@ -541,6 +809,7 @@ export function applyMarkRange(
       end: ovEnd,
       text: seg.text.slice(toLocal(ovStart), toLocal(ovEnd)),
       marked: true,
+      markRange: undefined,
     });
     if (ovEnd < segEnd) {
       out.push({
@@ -549,6 +818,7 @@ export function applyMarkRange(
         end: segEnd,
         text: seg.text.slice(toLocal(ovEnd)),
         marked: false,
+        markRange: undefined,
       });
     }
   }
@@ -560,15 +830,78 @@ export function buildAnnotatedSegments(
   citations: readonly InlineCitationSpan[] = [],
   mark?: string | TextRange | null,
   markText?: string | null,
+  markUnit: OffsetUnit = 'unicode_code_points',
 ): SplicedSegment[] {
   if (!body) return [];
-  const anchored = citations.some((c) => typeof c.citation_text === 'string' && c.citation_text.length > 0)
-    ? reanchorCitationSpans(body, citations)
-    : citations;
-  const spliced = spliceInlineCitations(body, anchored);
+  const resolvedSpans = citations.length > 0 ? reanchorCitationSpans(body, citations) : [];
+  const spliced = spliceInlineCitations(body, resolvedSpans);
   const rawRange = typeof mark === 'string' ? parseMarkParam(mark) : mark ?? null;
-  const resolved = resolveMarkRange(rawRange, body, markText);
-  return applyMarkRange(spliced, resolved);
+  const resolvedMark = resolveMarkRange(rawRange, body, markText, markUnit);
+  return applyMarkRange(spliced, resolvedMark);
+}
+
+const PREFERRED_MARK_FIELDS = [
+  'record_entry_text',
+  'text',
+  'body',
+  'summary',
+  'description',
+  'title',
+] as const;
+
+export interface SelectedMarkTarget {
+  target: 'passage' | 'field';
+  field: string;
+}
+
+/**
+ * Choose at most ONE visible field in a record drawer to receive a URL
+ * `?mark=start-end` highlight and scroll, avoiding duplicate highlights across
+ * raw fields and the Congressional Record passage block.
+ */
+export function selectMarkedField(
+  record: Row | null | undefined,
+  columns: readonly { name: string }[],
+  mark?: string | null,
+  markText?: string | null,
+  markField?: string | null,
+  displayField?: (column: string, value: unknown) => string,
+): SelectedMarkTarget | null {
+  if (!record || !mark) return null;
+  const range = parseMarkParam(mark);
+  if (!range) return null;
+  const readText = (column: string): string | null => {
+    const val = record[column];
+    if (typeof val !== 'string' || !val) return null;
+    return displayField ? displayField(column, val) : val;
+  };
+
+  if (markField) {
+    const text = readText(markField);
+    if (!text || !resolveMarkRange(range, text, markText)) return null;
+    return {
+      target: markField === 'record_entry_text' ? 'passage' : 'field',
+      field: markField,
+    };
+  }
+
+  const ordered: string[] = [];
+  for (const preferred of PREFERRED_MARK_FIELDS) {
+    if (preferred in record) ordered.push(preferred);
+  }
+  for (const col of columns) {
+    if (col.name in record && !ordered.includes(col.name)) ordered.push(col.name);
+  }
+  for (const field of ordered) {
+    const text = readText(field);
+    if (text && resolveMarkRange(range, text, markText)) {
+      return {
+        target: field === 'record_entry_text' ? 'passage' : 'field',
+        field,
+      };
+    }
+  }
+  return null;
 }
 
 export const PREVIEW_SHOW_DELAY_MS = 250;
@@ -611,32 +944,168 @@ export function computePreviewCardPosition(
   return { top, left, width, placement: above ? 'above' : 'below' };
 }
 
+function toSafeOffset(value: unknown): number | undefined {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+  }
+  if (typeof value === 'bigint') {
+    return value >= 0n && value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : undefined;
+  }
+  return undefined;
+}
+
+function normalizeSha256(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const match = HEX_SHA256.exec(value.trim());
+  return match ? match[1] : undefined;
+}
+
+function resolveCandidateRoute(
+  rec: Record<string, unknown>,
+  row: Row | undefined,
+  navigationSpec: Navigation | undefined,
+): { targetTable: string; filters: Filter[]; href: string } | undefined {
+  if (!navigationSpec || !row) return undefined;
+  const status = rec.target_status;
+  if (status !== undefined && status !== 'found' && status !== 'ambiguous') {
+    return undefined;
+  }
+  const candidateKeys = Array.isArray(rec.candidate_keys) ? rec.candidate_keys : [];
+  const elementsToTry =
+    navigationSpec.candidates && candidateKeys.length > 0
+      ? candidateKeys
+          .filter((k): k is Record<string, unknown> => Boolean(k && typeof k === 'object' && !Array.isArray(k)))
+          .map((identity) => ({ ...rec, ...identity }))
+      : [rec];
+
+  for (const element of elementsToTry) {
+    for (const target of navigationSpec.targets) {
+      if (target.table.startsWith('@') || target.available === false) continue;
+      if (target.directions?.forward.available === false) continue;
+      const values = targetKeys(target, element, row);
+      if (!values) continue;
+      const filters: Filter[] = target.columns.map((column, i) => ({
+        column,
+        value: values[i],
+      }));
+      const params = new URLSearchParams({ table: target.table });
+      if (target.completeKey === true) params.set('detail', '1');
+      if (filters.length) params.set('where', JSON.stringify(filters));
+      const href = `/?${params}`;
+      return { targetTable: target.table, filters, href };
+    }
+  }
+  return undefined;
+}
+
+export interface OccurrenceExtractionOptions {
+  /** Bind spans to this exact displayed column/field name. */
+  targetField?: string;
+  /** Bind rendition-scoped spans to this exact named rendition (`uslm-block-boundaries/1`, etc.). */
+  targetRendition?: string;
+  /** Verify producer `text_sha256` / `text_rendition_sha256` matches this digest when present. */
+  expectedTextSha256?: string;
+  /** Optional parent row used to verify rendition bindings and construct candidate routes. */
+  row?: Row;
+  /** Optional owning Navigation spec for turning `target_candidates` into Explorer routes. */
+  navigationSpec?: Navigation;
+  /** Optional custom href resolver fallback. */
+  hrefFor?: (cite: string, raw: Record<string, unknown>) => string | undefined;
+}
+
 /**
- * Extract valid inline citation spans from heterogeneous source-occurrence
- * objects (e.g. Lane 7A `citation_occurrences` or `native_legal_references`).
+ * Adapt producer citation occurrence payloads into verified `InlineCitationSpan`s.
+ *
+ * Explicitly supports:
+ * - SpicyEngine occurrences (`span_start`, `span_end`, `cited_reference`,
+ *   `matched_text`, `source_field`, `text_sha256`, `url`, `citation_rank`,
+ *   `citation_tier`, `citation_role`, `atom_kinds`, `is_module_source`).
+ * - SpicyRegs `native_legal_references` `target_candidates` (`span_start`/`span_end`
+ *   in `row.text`, or `rendition_span_start`/`rendition_span_end` bound to
+ *   `text_rendition` + `text_rendition_sha256`, handling Parquet `bigint` offsets).
+ * - Normalized `InlineCitationSpan` objects (`start_offset`, `end_offset`, `cite`).
  */
 export function extractInlineCitationsFromOccurrences(
   occurrences: readonly unknown[],
-  hrefFor?: (cite: string, raw: Record<string, unknown>) => string | undefined,
+  optionsOrHrefFor?:
+    | OccurrenceExtractionOptions
+    | ((cite: string, raw: Record<string, unknown>) => string | undefined),
 ): InlineCitationSpan[] {
+  const options: OccurrenceExtractionOptions =
+    typeof optionsOrHrefFor === 'function' ? { hrefFor: optionsOrHrefFor } : (optionsOrHrefFor ?? {});
+  const expectedSha = normalizeSha256(options.expectedTextSha256);
+  const rowRendition =
+    typeof options.row?.text_rendition === 'string' ? options.row.text_rendition : undefined;
+  const rowRenditionSha = normalizeSha256(options.row?.text_rendition_sha256);
   const spans: InlineCitationSpan[] = [];
+
   for (const item of occurrences) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
     const rec = item as Record<string, unknown>;
-    const start = rec.start_offset ?? rec.startOffset;
-    const end = rec.end_offset ?? rec.endOffset;
-    if (
-      typeof start !== 'number' ||
-      typeof end !== 'number' ||
-      !Number.isSafeInteger(start) ||
-      !Number.isSafeInteger(end) ||
-      start < 0 ||
-      end <= start
-    ) {
+
+    // 1. Check source_field binding when present (SpicyEngine occurrences).
+    const sourceField =
+      typeof rec.source_field === 'string' && rec.source_field.trim()
+        ? rec.source_field.trim()
+        : undefined;
+    if (options.targetField && sourceField && sourceField !== options.targetField) {
       continue;
     }
+
+    // 2. Determine offset pair and offset unit based on producer shape & target coordinate system.
+    const isRenditionTarget = Boolean(options.targetRendition);
+    let start: number | undefined;
+    let end: number | undefined;
+    let offsetUnit: OffsetUnit = 'unicode_code_points';
+
+    if (isRenditionTarget) {
+      // Rendition targets require matching rendition identity and (when provided) digest.
+      const itemRendition =
+        typeof rec.text_rendition === 'string' ? rec.text_rendition : rowRendition;
+      if (itemRendition && itemRendition !== options.targetRendition) continue;
+      const itemRenditionSha = normalizeSha256(rec.text_rendition_sha256) ?? rowRenditionSha;
+      if (expectedSha && itemRenditionSha && itemRenditionSha !== expectedSha) continue;
+      start = toSafeOffset(rec.rendition_span_start ?? rec.text_span_start);
+      end = toSafeOffset(rec.rendition_span_end ?? rec.text_span_end);
+    } else {
+      // Field-local spans: never mix rendition_span_* into a note/field body.
+      const isNativeLegalCandidate =
+        rec.cite_kind !== undefined ||
+        rec.normalized_key !== undefined ||
+        rec.target_table_selected !== undefined ||
+        rec.rendition_span_start !== undefined;
+      if (
+        isNativeLegalCandidate &&
+        options.targetField &&
+        !sourceField &&
+        options.targetField !== 'text'
+      ) {
+        // SpicyRegs `native_legal_references.target_candidates[].span_start/end` index `row.text`.
+        continue;
+      }
+      start = toSafeOffset(rec.span_start ?? rec.start_offset ?? rec.startOffset);
+      end = toSafeOffset(rec.span_end ?? rec.end_offset ?? rec.endOffset);
+      if (rec.offset_unit === 'utf16') {
+        offsetUnit = 'utf16';
+      }
+    }
+
+    if (start === undefined || end === undefined || end <= start) {
+      continue;
+    }
+
+    // 3. Check text_sha256 digest binding when both producer and target supply one.
+    const itemSha = normalizeSha256(rec.text_sha256);
+    if (expectedSha && itemSha && itemSha !== expectedSha) {
+      continue;
+    }
+
+    // 4. Resolve canonical citation identifier (`data-cite`).
     const rawCite =
+      rec.cited_reference ??
       rec.cite ??
+      rec.normalized_key ??
+      rec.target_key ??
       rec.other_citation_path ??
       rec.citation_path ??
       rec.target_citation ??
@@ -645,37 +1114,76 @@ export function extractInlineCitationsFromOccurrences(
       rec.raw_citation;
     if (typeof rawCite !== 'string' || !rawCite.trim()) continue;
     const cite = rawCite.trim();
-    const rawHref = typeof rec.href === 'string' ? rec.href : hrefFor?.(cite, rec);
+
+    // 5. Resolve route/href safely (rejecting unsafe schemes & cross-origin backslash tricks).
+    const route = resolveCandidateRoute(rec, options.row, options.navigationSpec);
+    const rawHref =
+      typeof rec.url === 'string'
+        ? rec.url
+        : typeof rec.href === 'string'
+          ? rec.href
+          : route?.href ?? options.hrefFor?.(cite, rec);
     const safeHref = safeCitationHref(rawHref);
+
+    // 6. Extract matched quote & preview metadata.
+    const citationText =
+      typeof rec.matched_text === 'string' && rec.matched_text.length > 0
+        ? rec.matched_text
+        : typeof rec.citation_text === 'string' && rec.citation_text.length > 0
+          ? rec.citation_text
+          : typeof rec.span_text === 'string' && rec.span_text.length > 0
+            ? rec.span_text
+            : undefined;
     const heading =
       typeof rec.other_heading === 'string'
         ? rec.other_heading
         : typeof rec.heading === 'string'
           ? rec.heading
-          : undefined;
+          : typeof rec.target_table_selected === 'string' && typeof rec.normalized_key === 'string'
+            ? rec.normalized_key
+            : undefined;
     const snippet =
       typeof rec.snippet === 'string'
         ? snippetOf(rec.snippet)
         : typeof rec.excerpt === 'string'
           ? snippetOf(rec.excerpt)
-          : undefined;
+          : typeof rec.reason === 'string'
+            ? snippetOf(rec.reason)
+            : undefined;
     const effective =
       typeof rec.effective_date === 'string'
         ? rec.effective_date
         : typeof rec.effective === 'string'
           ? rec.effective
-          : undefined;
+          : typeof rec.edition === 'string'
+            ? rec.edition
+            : undefined;
+
     const roleInfo = normalizeSemanticRole(rec as SemanticRoleMetadata);
+    const atomKinds = Array.isArray(rec.atom_kinds)
+      ? rec.atom_kinds.filter((k): k is string => typeof k === 'string')
+      : undefined;
+
     spans.push({
       start_offset: start,
       end_offset: end,
+      offset_unit: offsetUnit,
       cite,
       ...(safeHref ? { href: safeHref } : {}),
-      ...(typeof rec.citation_text === 'string' ? { citation_text: rec.citation_text } : {}),
-      ...(roleInfo.explicit ? { role: roleInfo.role } : {}),
-      ...(Array.isArray(rec.atom_kinds) ? { atom_kinds: rec.atom_kinds.filter((k): k is string => typeof k === 'string') } : {}),
+      ...(citationText ? { citation_text: citationText } : {}),
+      ...(sourceField ? { source_field: sourceField } : {}),
+      ...(itemSha ? { text_sha256: itemSha } : {}),
+      ...(roleInfo.explicit
+        ? {
+            role: roleInfo.role,
+            citation_rank: roleInfo.rank,
+            citation_tier: roleInfo.role,
+          }
+        : {}),
+      ...(atomKinds?.length ? { atom_kinds: atomKinds } : {}),
       ...(rec.is_module_source === true ? { is_module_source: true } : {}),
-      ...(heading || snippet || effective
+      ...(route ? { targetTable: route.targetTable, filters: route.filters } : {}),
+      ...(heading || snippet || effective || roleInfo.explicit
         ? {
             preview: {
               heading: heading ?? null,
@@ -688,5 +1196,99 @@ export function extractInlineCitationsFromOccurrences(
         : {}),
     });
   }
+  return spans;
+}
+
+/**
+ * Extract a row-level rendition span from a SpicyRegs `native_legal_references`
+ * observation (`text_span_start`/`text_span_end`/`span_text`) bound to a target
+ * named rendition and SHA-256 digest.
+ */
+export function extractRowRenditionCitation(
+  row: Row,
+  options: { targetRendition: string; expectedTextSha256?: string },
+): InlineCitationSpan | null {
+  if (row.text_rendition !== options.targetRendition) return null;
+  if (row.text_offset_unit && row.text_offset_unit !== 'unicode_code_points') return null;
+  const rowSha = normalizeSha256(row.text_rendition_sha256);
+  const expectedSha = normalizeSha256(options.expectedTextSha256);
+  if (expectedSha && rowSha && rowSha !== expectedSha) return null;
+
+  const start = toSafeOffset(row.text_span_start);
+  const end = toSafeOffset(row.text_span_end);
+  if (start === undefined || end === undefined || end <= start) return null;
+
+  const cite =
+    typeof row.href === 'string' && row.href.trim()
+      ? row.href.trim()
+      : typeof row.source_path === 'string' && row.source_path.trim()
+        ? row.source_path.trim()
+        : undefined;
+  if (!cite) return null;
+
+  const safeHref = safeCitationHref(typeof row.href === 'string' ? row.href : undefined);
+  return {
+    start_offset: start,
+    end_offset: end,
+    offset_unit: 'unicode_code_points',
+    cite,
+    ...(safeHref ? { href: safeHref } : {}),
+    ...(typeof row.span_text === 'string' && row.span_text.length > 0 ? { citation_text: row.span_text } : {}),
+    ...(rowSha ? { text_sha256: rowSha } : {}),
+    text_rendition: options.targetRendition,
+  };
+}
+
+export interface ParsedOutgoingOccurrences {
+  spec: Navigation;
+  occurrences: readonly unknown[];
+}
+
+/**
+ * Automatic Explorer adapter: extract field-bound inline citations for `field`
+ * from pre-parsed outgoing navigation occurrences (and optional row-level
+ * `citation_occurrences` / `target_candidates` arrays when present).
+ */
+export function extractFieldInlineCitations(
+  row: Row,
+  field: string,
+  parsedOutgoing: readonly ParsedOutgoingOccurrences[],
+  options: Omit<OccurrenceExtractionOptions, 'targetField' | 'row' | 'navigationSpec'> = {},
+): InlineCitationSpan[] {
+  if (typeof row[field] !== 'string' || !row[field]) return [];
+  const expectedTextSha256 =
+    options.expectedTextSha256 ??
+    (typeof row[`${field}_sha256`] === 'string'
+      ? (row[`${field}_sha256`] as string)
+      : typeof row.text_sha256 === 'string'
+        ? row.text_sha256
+        : undefined);
+
+  const spans: InlineCitationSpan[] = [];
+  for (const entry of parsedOutgoing) {
+    if (!entry.occurrences.length) continue;
+    spans.push(
+      ...extractInlineCitationsFromOccurrences(entry.occurrences, {
+        ...options,
+        targetField: field,
+        expectedTextSha256,
+        row,
+        navigationSpec: entry.spec,
+      }),
+    );
+  }
+
+  // Also adapt direct SpicyEngine `citation_occurrences` arrays when present on a record.
+  if (Array.isArray(row.citation_occurrences) && row.citation_occurrences.length > 0) {
+    spans.push(
+      ...extractInlineCitationsFromOccurrences(row.citation_occurrences, {
+        ...options,
+        targetField: field,
+        expectedTextSha256,
+        row,
+      }),
+    );
+  }
+
   return spans;
 }

@@ -2,12 +2,15 @@ import { useRef } from 'react';
 import type { Dataset, Filter, Row, Join } from '../lib/catalog';
 import { pretty, display, related, isIncomingJoin, joinTarget, connectionFilters, connectionLabel } from '../lib/catalog';
 import {
-  extractInlineCitationsFromOccurrences,
+  extractFieldInlineCitations,
   normalizeSemanticRole,
+  parseMarkParam,
   rankBySemanticRole,
+  resolveMarkRange,
   semanticRoleLabel,
   type CitationSemanticRole,
   type InlineCitationSpan,
+  type ParsedOutgoingOccurrences,
   type SemanticRankTier,
   type TextRange,
 } from '../lib/inline-citations';
@@ -36,11 +39,11 @@ export type RankedIncomingConnection =
 
 /**
  * Unify and stably rank incoming/reverse joins and navigation citations by
- * semantic role (`defining`/`value` before `amending` before `guard`/`mention`),
- * compatible with Lane 7A (`spicyengine`) and Axiom `source-citations.ts`.
- * Untagged scalar joins default to `value` (rank 1) and untagged array
- * references default to `mention` (rank 4), preserving stable existing order
- * while allowing explicitly tagged `defining`/`value` citations to surface first.
+ * semantic role (`defining` 0 -> `value` 1 -> `amending` 2 -> `guard`/`mention` 3
+ * -> `reference` 4), compatible with Lane 7A (`spicyengine`) and Axiom
+ * `source-citations.ts`. Untagged scalar joins default to `value` (rank 1) and
+ * untagged navigation references default to `guard` (rank 3), preserving stable
+ * legacy ordering while surfacing explicitly tagged authorities ahead of guards.
  */
 export function rankIncomingConnections(
   incomingJoins: readonly Join[],
@@ -59,8 +62,8 @@ export function rankIncomingConnections(
       };
     }),
     ...incomingNavigation.map(({ s, t, i }): RankedIncomingConnection => {
-      const targetInfo = normalizeSemanticRole(t, 'mention');
-      const info = targetInfo.explicit ? targetInfo : normalizeSemanticRole(s, 'mention');
+      const targetInfo = normalizeSemanticRole(t, 'guard');
+      const info = targetInfo.explicit ? targetInfo : normalizeSemanticRole(s, 'guard');
       return {
         kind: 'navigation',
         key: `${s.id}:${i}`,
@@ -86,6 +89,7 @@ type Props = {
   mark?: string | TextRange | null;
   markText?: string | null;
   inlineCitations?: readonly InlineCitationSpan[];
+  parsedOutgoingOccurrences?: readonly ParsedOutgoingOccurrences[];
   resolveCitationPreview?: CitationPreviewResolver;
   enablePreviewLayer?: boolean;
 };
@@ -117,6 +121,7 @@ export function SourceConnections({
   mark,
   markText,
   inlineCitations,
+  parsedOutgoingOccurrences,
   resolveCitationPreview,
   enablePreviewLayer = true,
 }: Props) {
@@ -128,10 +133,29 @@ export function SourceConnections({
   if(!outgoing.length&&!rankedIncoming.length&&!hasPassage)return null;
   const current=row;
 
-  const passageCitations: InlineCitationSpan[] =
-    inlineCitations && inlineCitations.length > 0
+  // Reuse caller-parsed occurrences or parse each outgoing spec once and share
+  // them between the occurrence list and passage inline citation extraction.
+  const preParsedById = new Map(
+    (parsedOutgoingOccurrences ?? []).map((entry) => [entry.spec.id, entry.occurrences]),
+  );
+  const outgoingEntries = outgoing.map((s) => ({
+    spec: s,
+    links: forwardLinks(s, current),
+    state: elements(s, current).state,
+    occurrences: preParsedById.get(s.id) ?? sourceOccurrences(s, current),
+  }));
+
+  const passageCitations: InlineCitationSpan[] = hasPassage
+    ? inlineCitations && inlineCitations.length > 0
       ? [...inlineCitations]
-      : outgoing.flatMap((s) => extractInlineCitationsFromOccurrences(sourceOccurrences(s, current)));
+      : extractFieldInlineCitations(current, 'record_entry_text', outgoingEntries)
+    : [];
+
+  const parsedMarkRange = typeof mark === 'string' ? parseMarkParam(mark) : mark ?? null;
+  const passageMark = hasPassage
+    ? resolveMarkRange(parsedMarkRange, current.record_entry_text as string, markText)
+    : null;
+
   const handleCiteClick = passageCitations.some((c) => c.targetTable && c.filters)
     ? (citation: InlineCitationSpan) => {
         if (citation.targetTable && citation.filters) {
@@ -145,8 +169,7 @@ export function SourceConnections({
   return <details ref={containerRef} className="record-connections" open>
     <summary>Source references</summary>
     <div className="record-join-list">
-      {outgoing.map(s=>{
-        const links=forwardLinks(s,current), state=elements(s,current).state, occurrences=sourceOccurrences(s,current);
+      {outgoingEntries.map(({ spec: s, links, state, occurrences })=>{
         return <div className="source-reference" key={s.id}>
           <p>{s.meaning}</p>
           {state==='ambiguous targets'&&<small>Ambiguous reference: each link is a separate candidate.</small>}
@@ -161,7 +184,7 @@ export function SourceConnections({
           {!links.length&&<small>{!s.available?'Source fields are not published yet.':state==='stated'?'No complete, supported target key in this reference.':state==='empty'?'The source lists no references.':state==='unread'?'Not read yet.':state==='not stated'?'The read source states no reference.':state==='unknown read state'?'No reference is stored; the source read state is unknown.':state==='unresolved targets'?'No recorded target identity. See the interpretation and target statuses below.':state==='unsupported shape'?'The stored reference format is unsupported.':state}</small>}
         </div>;
       })}
-      {hasPassage&&<details><summary>Congressional Record source passage</summary><p>{String(current.record_granule_id??'')}</p><pre className="source-passage"><RecordText column="record_entry_text" value={current.record_entry_text} citations={passageCitations} mark={mark} markText={markText} readMarkFromUrl={mark === undefined} onCiteClick={handleCiteClick} /></pre></details>}
+      {hasPassage&&<details open={passageMark !== null ? true : undefined}><summary>Congressional Record source passage</summary><p>{String(current.record_granule_id??'')}</p><pre className="source-passage"><RecordText column="record_entry_text" value={current.record_entry_text} citations={passageCitations} mark={mark} markText={markText} readMarkFromUrl={mark === undefined} onCiteClick={handleCiteClick} /></pre></details>}
       {rankedIncoming.length>0&&<details open><summary>Records that reference this record</summary>
         {rankedIncoming.map((item)=>{
           if(item.kind==='join') {
