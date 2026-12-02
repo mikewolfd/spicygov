@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { build } from 'esbuild';
 import ts from 'typescript';
@@ -27,6 +28,9 @@ async function loadCjs(path) {
 const webmcp = await loadCjs('lib/webmcp.ts');
 const explorerActions = await loadCjs('lib/explorer-actions.ts');
 const filterValues = await loadCjs('lib/filter-values.ts');
+const { mergePendingCatalog } = await loadCjs('lib/use-collection.ts');
+const { subjectBinding } = await loadCjs('lib/reader-binding.ts');
+const { readPage, FILE_IDENTITY_CHANGED_MESSAGE, requiresCatalogReload } = await loadCjs('lib/reader.ts');
 
 const sampleCatalog = [
   {
@@ -128,17 +132,65 @@ const DIRECT_INLINE_MUTATION_NAMES = new Set([
   'restartListScan',
 ]);
 
+function auditTableProvenancePublisherAnchor(provenanceSource) {
+  const provAst = ts.createSourceFile(
+    'components/table-provenance.tsx',
+    provenanceSource,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  let hasSourceUrlAnchor = false;
+  function walkProv(node) {
+    if (
+      (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+      ts.isIdentifier(node.tagName) &&
+      node.tagName.text === 'a'
+    ) {
+      const attrs = new Map();
+      for (const prop of node.attributes.properties) {
+        if (ts.isJsxAttribute(prop) && ts.isIdentifier(prop.name)) {
+          attrs.set(prop.name.text, prop.initializer);
+        }
+      }
+      const hrefInit = attrs.get('href');
+      const targetInit = attrs.get('target');
+      const isBlankTarget =
+        targetInit && ts.isStringLiteral(targetInit) && targetInit.text === '_blank';
+      if (
+        isBlankTarget &&
+        hrefInit &&
+        ts.isJsxExpression(hrefInit) &&
+        hrefInit.expression &&
+        ts.isPropertyAccessExpression(hrefInit.expression) &&
+        ts.isIdentifier(hrefInit.expression.expression) &&
+        hrefInit.expression.expression.text === 'source' &&
+        hrefInit.expression.name.text === 'url'
+      ) {
+        hasSourceUrlAnchor = true;
+      }
+    }
+    ts.forEachChild(node, walkProv);
+  }
+  walkProv(provAst);
+  return hasSourceUrlAnchor;
+}
+
 /**
- * Inspect `app/page.tsx` using the TypeScript Compiler AST to verify that:
+ * Inspect `app/page.tsx` and `components/table-provenance.tsx` using the
+ * TypeScript Compiler AST to verify that:
  * 1. Every interactive JSX event binding (including `onCiteClick`, conditional
- *    references like `cond ? fnA : fnB`, and local variable aliases) only
- *    invokes inventoried Explorer commands or explicitly ephemeral local-input
- *    setters — never uninventoried handlers or inline state/history mutations.
- * 2. Every `app/page.tsx` command in `commands` corresponds to a real wired
- *    AST node (function/arrow declaration, tool hook call, or concrete anchor
- *    navigation for parquet downloads & external publisher links).
+ *    references like `cond ? fnA : fnB`, and local variable aliases resolved
+ *    strictly in lexical scope) only invokes top-level inventoried Explorer
+ *    commands or explicitly ephemeral local-input setters — never uninventoried
+ *    handlers, shadowed nested handlers, or inline state/history mutations.
+ * 2. Every `app/page.tsx` command in `commands` corresponds to its specific
+ *    wired AST node (function/arrow declaration, tool hook call, Parquet
+ *    `<a href={m.url} target="_blank">` anchor, or third-party publisher
+ *    navigation via `<a href={display(record...)} target="_blank">` AND
+ *    `<TableProvenance>` backed by `<a href={source.url} target="_blank">`).
  */
-function auditExplorerAstSurface(source, commands) {
+function auditExplorerAstSurface(source, commands, provenanceSource) {
   const ast = ts.createSourceFile('app/page.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let explorerNode = null;
   function findExplorer(node) {
@@ -151,55 +203,139 @@ function auditExplorerAstSurface(source, commands) {
   findExplorer(ast);
   assert.ok(explorerNode?.body, 'Explorer component declaration must exist in app/page.tsx');
 
-  // Collect ALL callable declarations and local handler aliases anywhere inside Explorer.
-  const declaredHandlers = new Set();
-  const localAliases = new Map();
-  function collectDeclarations(node) {
-    if (ts.isFunctionDeclaration(node) && node.name && node !== explorerNode) {
-      declaredHandlers.add(node.name.text);
-    } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
-      const name = node.name.text;
-      if (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer)) {
-        declaredHandlers.add(name);
-      } else {
-        localAliases.set(name, node.initializer);
+  function createsScope(node) {
+    return (
+      ts.isBlock(node) ||
+      ts.isFunctionDeclaration(node) ||
+      ts.isFunctionExpression(node) ||
+      ts.isArrowFunction(node) ||
+      ts.isForStatement(node) ||
+      ts.isForInStatement(node) ||
+      ts.isForOfStatement(node) ||
+      ts.isCatchClause(node) ||
+      ts.isCaseBlock(node)
+    );
+  }
+
+  // Build a proper lexical scope tree so nested declarations cannot clobber
+  // outer aliases and every identifier resolves in its enclosing lexical scope.
+  const nodeScope = new Map();
+  const explorerBodyScope = { parent: null, bindings: new Map(), isExplorerBody: true };
+  const topLevelDeclaredHandlers = new Set();
+
+  function addBindingNames(bindingName, scope, kind, declNode, init) {
+    if (ts.isIdentifier(bindingName)) {
+      scope.bindings.set(bindingName.text, { kind, node: declNode, init, scope });
+    } else if (ts.isObjectBindingPattern(bindingName) || ts.isArrayBindingPattern(bindingName)) {
+      for (const el of bindingName.elements) {
+        if (ts.isBindingElement(el)) {
+          addBindingNames(el.name, scope, kind, declNode, undefined);
+        }
       }
     }
-    ts.forEachChild(node, collectDeclarations);
   }
-  collectDeclarations(explorerNode.body);
+
+  function buildScopes(node, currentScope) {
+    let scope = currentScope;
+    if (node === explorerNode.body) {
+      scope = explorerBodyScope;
+    } else if (createsScope(node)) {
+      scope = { parent: currentScope, bindings: new Map(), isExplorerBody: false };
+    }
+    nodeScope.set(node, scope);
+
+    if (ts.isFunctionDeclaration(node) && node.name && node !== explorerNode) {
+      currentScope.bindings.set(node.name.text, { kind: 'handler', node, scope: currentScope });
+      if (currentScope.isExplorerBody) topLevelDeclaredHandlers.add(node.name.text);
+      for (const param of node.parameters) {
+        addBindingNames(param.name, scope, 'param', param, undefined);
+      }
+    } else if (ts.isFunctionExpression(node) || ts.isArrowFunction(node)) {
+      if (ts.isFunctionExpression(node) && node.name) {
+        scope.bindings.set(node.name.text, { kind: 'handler', node, scope });
+      }
+      for (const param of node.parameters) {
+        addBindingNames(param.name, scope, 'param', param, undefined);
+      }
+    } else if (ts.isVariableDeclaration(node)) {
+      const init = node.initializer;
+      if (ts.isIdentifier(node.name) && init) {
+        const isFn = ts.isArrowFunction(init) || ts.isFunctionExpression(init);
+        scope.bindings.set(node.name.text, {
+          kind: isFn ? 'handler' : 'alias',
+          node,
+          init,
+          scope,
+        });
+        if (isFn && scope.isExplorerBody) topLevelDeclaredHandlers.add(node.name.text);
+      } else {
+        addBindingNames(node.name, scope, 'other', node, undefined);
+      }
+    } else if (ts.isCatchClause(node) && node.variableDeclaration) {
+      addBindingNames(node.variableDeclaration.name, scope, 'param', node.variableDeclaration, undefined);
+    }
+
+    ts.forEachChild(node, (child) => buildScopes(child, scope));
+  }
+  buildScopes(explorerNode.body, explorerBodyScope);
+
+  function resolveLexical(name, startScope) {
+    let cur = startScope;
+    while (cur) {
+      if (cur.bindings.has(name)) return cur.bindings.get(name);
+      cur = cur.parent;
+    }
+    return null;
+  }
 
   const wiredHandlers = new Set();
+  const nestedWiredHandlers = new Set();
   const calledHooks = new Set();
   let hasParquetDownloadAnchor = false;
-  let hasExternalSourceAnchor = false;
+  let hasRecordFieldExternalAnchor = false;
+  let hasTableProvenanceElement = false;
   const inlineMutations = [];
 
-  function inspectEventExpr(expr, seenAliases = new Set()) {
+  function inspectEventExpr(expr, seenAliasNodes = new Set()) {
     function visit(node) {
       if (ts.isIdentifier(node)) {
         const parent = node.parent;
-        // Skip property names (`obj.foo`), object literal keys (`{ foo: 1 }`), parameter names, and type refs.
+        // Skip property names (`obj.foo`), object literal keys (`{ foo: 1 }`), parameter names, declaration names, and type refs.
         if (
           (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
           (ts.isPropertyAssignment(parent) && parent.name === node) ||
           (ts.isParameter(parent) && parent.name === node) ||
           (ts.isVariableDeclaration(parent) && parent.name === node) ||
+          (ts.isFunctionDeclaration(parent) && parent.name === node) ||
+          (ts.isFunctionExpression(parent) && parent.name === node) ||
           ts.isTypeReferenceNode(parent)
         ) {
           return;
         }
         const name = node.text;
-        if (DIRECT_INLINE_MUTATION_NAMES.has(name)) {
+        const binding = resolveLexical(name, nodeScope.get(node));
+        if (DIRECT_INLINE_MUTATION_NAMES.has(name) && (!binding || binding.scope.isExplorerBody)) {
           inlineMutations.push(name);
-        } else if (!EPHEMERAL_UI_SETTERS.has(name)) {
-          if (declaredHandlers.has(name)) {
+          return;
+        }
+        if (EPHEMERAL_UI_SETTERS.has(name) && (!binding || (binding.scope.isExplorerBody && binding.kind !== 'handler'))) {
+          return;
+        }
+        if (!binding || binding.kind === 'param' || binding.kind === 'other') {
+          return;
+        }
+        if (binding.kind === 'handler') {
+          if (binding.scope.isExplorerBody) {
             wiredHandlers.add(name);
-          } else if (localAliases.has(name) && !seenAliases.has(name)) {
-            const nextSeen = new Set(seenAliases);
-            nextSeen.add(name);
-            inspectEventExpr(localAliases.get(name), nextSeen);
+          } else {
+            nestedWiredHandlers.add(name);
           }
+          return;
+        }
+        if (binding.kind === 'alias' && binding.init && !seenAliasNodes.has(binding.node)) {
+          const nextSeen = new Set(seenAliasNodes);
+          nextSeen.add(binding.node);
+          inspectEventExpr(binding.init, nextSeen);
         }
         return;
       }
@@ -228,16 +364,27 @@ function auditExplorerAstSurface(source, commands) {
     }
     const hrefInit = attrs.get('href');
     const targetInit = attrs.get('target');
-    const hrefText = hrefInit ? hrefInit.getText(ast) : '';
     const isBlankTarget = targetInit && ts.isStringLiteral(targetInit) && targetInit.text === '_blank';
-    if (isBlankTarget && /\bm\.url\b/.test(hrefText)) {
+    if (!isBlankTarget || !hrefInit || !ts.isJsxExpression(hrefInit) || !hrefInit.expression) {
+      return;
+    }
+    const expr = hrefInit.expression;
+    if (
+      ts.isPropertyAccessExpression(expr) &&
+      ts.isIdentifier(expr.expression) &&
+      expr.expression.text === 'm' &&
+      expr.name.text === 'url'
+    ) {
       hasParquetDownloadAnchor = true;
     }
     if (
-      isBlankTarget &&
-      (hrefText.includes('https://') || hrefText.includes('display(record'))
+      ts.isCallExpression(expr) &&
+      ts.isIdentifier(expr.expression) &&
+      expr.expression.text === 'display' &&
+      expr.arguments.length === 1 &&
+      /\brecord\b/.test(expr.arguments[0].getText(ast))
     ) {
-      hasExternalSourceAnchor = true;
+      hasRecordFieldExternalAnchor = true;
     }
   }
 
@@ -248,6 +395,8 @@ function auditExplorerAstSurface(source, commands) {
     if ((ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) && ts.isIdentifier(node.tagName)) {
       if (node.tagName.text === 'a') {
         inspectAnchorElement(node);
+      } else if (node.tagName.text === 'TableProvenance') {
+        hasTableProvenanceElement = true;
       }
     }
     if (ts.isJsxAttribute(node) && ts.isIdentifier(node.name) && INTERACTIVE_JSX_PROPS.has(node.name.text)) {
@@ -259,6 +408,11 @@ function auditExplorerAstSurface(source, commands) {
   }
   walkExplorer(explorerNode.body);
 
+  const hasExternalSourceAnchor =
+    hasRecordFieldExternalAnchor &&
+    hasTableProvenanceElement &&
+    auditTableProvenancePublisherAnchor(provenanceSource);
+
   const inventoriedNames = new Set();
   const unwiredInAst = [];
   for (const [id, entry] of Object.entries(commands)) {
@@ -267,7 +421,7 @@ function auditExplorerAstSurface(source, commands) {
     if (fnMatch) {
       const fnName = fnMatch[1];
       inventoriedNames.add(fnName);
-      if (!declaredHandlers.has(fnName) || !wiredHandlers.has(fnName)) {
+      if (!topLevelDeclaredHandlers.has(fnName) || !wiredHandlers.has(fnName)) {
         unwiredInAst.push(`${id} (${fnName})`);
       }
     } else if (entry.symbol === 'useExplorerTools') {
@@ -279,9 +433,10 @@ function auditExplorerAstSurface(source, commands) {
     }
   }
 
-  const missingFromInventory = [...wiredHandlers]
-    .filter((name) => !inventoriedNames.has(name))
-    .sort();
+  const missingFromInventory = [
+    ...[...wiredHandlers].filter((name) => !inventoriedNames.has(name)),
+    ...nestedWiredHandlers,
+  ].sort();
 
   return {
     wiredHandlers,
@@ -346,7 +501,8 @@ test('F5 & F7: closed-world WebMCP surface manifest reconciles against TypeScrip
     );
   }
   const pageSource = readSource('app/page.tsx');
-  const audit = auditExplorerAstSurface(pageSource, explorerActions.EXPLORER_COMMANDS);
+  const provenanceSource = readSource('components/table-provenance.tsx');
+  const audit = auditExplorerAstSurface(pageSource, explorerActions.EXPLORER_COMMANDS, provenanceSource);
   assert.ok(audit.wiredHandlers.size >= 17, `expected all wired Explorer commands, got ${audit.wiredHandlers.size}`);
   assert.deepEqual(audit.missingFromInventory, [], 'every JSX-wired Explorer handler must be inventoried');
   assert.deepEqual(audit.unwiredInAst, [], 'every inventoried app/page.tsx command must be wired in AST');
@@ -357,13 +513,13 @@ test('F5 & F7: closed-world WebMCP surface manifest reconciles against TypeScrip
   const withoutCloseDrawer = { ...explorerActions.EXPLORER_COMMANDS };
   delete withoutCloseDrawer['explorer.close_record_drawer'];
   assert.deepEqual(
-    auditExplorerAstSurface(pageSource, withoutCloseDrawer).missingFromInventory,
+    auditExplorerAstSurface(pageSource, withoutCloseDrawer, provenanceSource).missingFromInventory,
     ['closeRecordDrawer'],
   );
   const withoutApplyFilter = { ...explorerActions.EXPLORER_COMMANDS };
   delete withoutApplyFilter['explorer.apply_filter'];
   assert.deepEqual(
-    auditExplorerAstSurface(pageSource, withoutApplyFilter).missingFromInventory,
+    auditExplorerAstSurface(pageSource, withoutApplyFilter, provenanceSource).missingFromInventory,
     ['applyFilter'],
   );
 
@@ -372,7 +528,7 @@ test('F5 & F7: closed-world WebMCP surface manifest reconciles against TypeScrip
     .replace('  function choose(', '  const exportCsv = () => setRetry(1);\n  function choose(')
     .replace('<ChevronRight />', '<button onClick={exportCsv} /><ChevronRight />');
   assert.deepEqual(
-    auditExplorerAstSurface(withArrowCommand, explorerActions.EXPLORER_COMMANDS).missingFromInventory,
+    auditExplorerAstSurface(withArrowCommand, explorerActions.EXPLORER_COMMANDS, provenanceSource).missingFromInventory,
     ['exportCsv'],
   );
 
@@ -381,7 +537,7 @@ test('F5 & F7: closed-world WebMCP surface manifest reconciles against TypeScrip
     .replace('  function choose(', '  function sneakyConditional() {}\n  function choose(')
     .replace('<ChevronRight />', '<button onClick={busy ? sneakyConditional : retryRead} /><ChevronRight />');
   assert.deepEqual(
-    auditExplorerAstSurface(withConditionalRef, explorerActions.EXPLORER_COMMANDS).missingFromInventory,
+    auditExplorerAstSurface(withConditionalRef, explorerActions.EXPLORER_COMMANDS, provenanceSource).missingFromInventory,
     ['sneakyConditional'],
   );
 
@@ -394,11 +550,33 @@ test('F5 & F7: closed-world WebMCP surface manifest reconciles against TypeScrip
     '? onInlineCiteClick : undefined; void _orig;',
   );
   assert.deepEqual(
-    auditExplorerAstSurface(withSneakyCiteClick, explorerActions.EXPLORER_COMMANDS).missingFromInventory,
+    auditExplorerAstSurface(withSneakyCiteClick, explorerActions.EXPLORER_COMMANDS, provenanceSource).missingFromInventory,
     ['sneakyCiteHandler'],
   );
 
-  // 5. F3: Removing the Parquet download `<a href={m.url}>` anchor while leaving `<Download />` icon fails AST audit!
+  // 5. F4: Lexical scoping — an unrelated nested block declaring `const handleCiteClick = () => false;`
+  //    MUST NOT clobber the sibling RecordText's lexical `handleCiteClick`, while a nested handler
+  //    shadowing an inventoried command name (`retryRead`) in JSX scope IS caught!
+  const withUnrelatedInnerShadow = pageSource.replace(
+    '  function choose(',
+    '  { const handleCiteClick = () => false; void handleCiteClick; }\n  function choose(',
+  );
+  assert.deepEqual(
+    auditExplorerAstSurface(withUnrelatedInnerShadow, explorerActions.EXPLORER_COMMANDS, provenanceSource).missingFromInventory,
+    [],
+    'unrelated inner block shadowing a local alias must not corrupt outer lexical resolution',
+  );
+  const withShadowedNestedHandler = pageSource.replace(
+    '<ChevronRight />',
+    '{(() => { const retryRead = () => {}; return <button onClick={retryRead} />; })()}<ChevronRight />',
+  );
+  assert.deepEqual(
+    auditExplorerAstSurface(withShadowedNestedHandler, explorerActions.EXPLORER_COMMANDS, provenanceSource).missingFromInventory,
+    ['retryRead'],
+    'nested arrow handler shadowing an inventoried command name must be flagged as uninventoried',
+  );
+
+  // 6. F3: Removing the Parquet download `<a href={m.url}>` anchor while leaving `<Download />` icon fails AST audit!
   const withoutDownloadAnchor = pageSource.replace(
     '<a href={m.url} target="_blank" rel="noreferrer">',
     '<span>',
@@ -407,17 +585,54 @@ test('F5 & F7: closed-world WebMCP surface manifest reconciles against TypeScrip
     '<ExternalLink size={13} />\n                      </span>',
   );
   assert.deepEqual(
-    auditExplorerAstSurface(withoutDownloadAnchor, explorerActions.EXPLORER_COMMANDS).unwiredInAst,
+    auditExplorerAstSurface(withoutDownloadAnchor, explorerActions.EXPLORER_COMMANDS, provenanceSource).unwiredInAst,
     ['explorer.download_parquet'],
   );
 
-  // 6. Direct inline state/history mutations in JSX (e.g. window.history.back() or setDone()) are caught!
+  // 7. F4: Removing publisher links (`display(record...)` and/or `<TableProvenance>` or `source.url` in TableProvenance)
+  //    MUST fail AST audit with `explorer.open_external_source` even while the header Data docs link (`https://docs.spicygov.ai`) stays intact!
+  assert.ok(pageSource.includes('href="https://docs.spicygov.ai"'), 'header Data docs link remains present in negative cases');
+  const withoutRecordPublisherAnchor = pageSource.replace(
+    'href={display(record![c.name])}',
+    'data-href={display(record![c.name])}',
+  );
+  assert.deepEqual(
+    auditExplorerAstSurface(withoutRecordPublisherAnchor, explorerActions.EXPLORER_COMMANDS, provenanceSource).unwiredInAst,
+    ['explorer.open_external_source'],
+  );
+  const withoutTableProvenanceUsage = pageSource.replace(
+    '<TableProvenance table={table} catalog={catalog} />',
+    '<div />',
+  );
+  assert.deepEqual(
+    auditExplorerAstSurface(withoutTableProvenanceUsage, explorerActions.EXPLORER_COMMANDS, provenanceSource).unwiredInAst,
+    ['explorer.open_external_source'],
+  );
+  const withoutBothPublisherControls = withoutRecordPublisherAnchor.replace(
+    '<TableProvenance table={table} catalog={catalog} />',
+    '<div />',
+  );
+  assert.deepEqual(
+    auditExplorerAstSurface(withoutBothPublisherControls, explorerActions.EXPLORER_COMMANDS, provenanceSource).unwiredInAst,
+    ['explorer.open_external_source'],
+    'header Data docs https:// link must never stand in for third-party publisher controls',
+  );
+  const withoutProvenanceSourceUrl = provenanceSource.replace(
+    '<a href={source.url} target="_blank" rel="noreferrer">{source.name} ↗</a>',
+    '<span>{source.name}</span>',
+  );
+  assert.deepEqual(
+    auditExplorerAstSurface(pageSource, explorerActions.EXPLORER_COMMANDS, withoutProvenanceSourceUrl).unwiredInAst,
+    ['explorer.open_external_source'],
+  );
+
+  // 8. Direct inline state/history mutations in JSX (e.g. window.history.back() or setDone()) are caught!
   const withInlineHistory = pageSource.replace(
     '<ChevronRight />',
     '<button onClick={() => { window.history.back(); setDone(true); }} /><ChevronRight />',
   );
   assert.deepEqual(
-    auditExplorerAstSurface(withInlineHistory, explorerActions.EXPLORER_COMMANDS).inlineMutations,
+    auditExplorerAstSurface(withInlineHistory, explorerActions.EXPLORER_COMMANDS, provenanceSource).inlineMutations,
     ['setDone', 'window.history.back()'],
   );
 
@@ -756,9 +971,9 @@ test('F11: open_dataset collects all per-filter issues, validates typed values a
   });
 });
 
-test('F1 & F2: batched B-then-A scans, matching pendingRequestedScan tokens, catalog-error isolation, and separate-table retries behave strictly', async () => {
+test('F1 & F2: committed scanIntent survives delayed passive effects & batched B-then-A, isolates catalog errors, and preserves separate-table binding across refresh', async () => {
   const filtersA = [{ column: 'congress', value: '119' }];
-  // Committed React state vs synchronous locationRef (mirroring React 18/19 batching in app/page.tsx!).
+  // Committed React state vs synchronous locationRef (mirroring React 18/19 batching + passive effects in app/page.tsx!).
   let committedLoc = {
     id: 'congress_bills',
     filters: filtersA,
@@ -767,13 +982,24 @@ test('F1 & F2: batched B-then-A scans, matching pendingRequestedScan tokens, cat
   };
   let locationRef = { current: committedLoc };
   let queuedLoc = committedLoc;
+  let committedScanIntent = { id: 1, table: 'congress_bills', filters: filtersA, isTool: false };
+  let queuedScanIntent = committedScanIntent;
   let committedScanRetry = 0;
   let queuedScanRetry = 0;
+  let catalogState = {
+    tables: sampleCatalog.map((t) => ({
+      ...t,
+      members: [{ url: `https://data.spicygov.ai/${t.id}.parquet`, byteSize: 1024, rows: t.rows, etag: `"${t.id}-v1"` }],
+    })),
+    joins: [],
+    metadata: { state: 'current' },
+    publicationsPending: false,
+  };
+  let committedTableBinding = subjectBinding(catalogState.tables.find((t) => t.id === committedLoc.id));
   let catalogReloadCalls = 0;
   let commitScheduled = false;
 
   let activeScanSeq = 1;
-  let pendingRequestedScan = null;
   let activeTimer = null;
   let retryCalls = 0;
   let navigateCalls = 0;
@@ -797,22 +1023,21 @@ test('F1 & F2: batched B-then-A scans, matching pendingRequestedScan tokens, cat
     delayMs: 5,
   });
 
-  function launchAsyncScan(renderLoc) {
+  // Mirrors app/page.tsx list useEffect: binds strictly to its own render's committed `renderIntent`!
+  function runListEffect(renderLoc, renderIntent) {
     if (activeTimer) {
       clearTimeout(activeTimer);
       activeTimer = null;
     }
-    const pending = pendingRequestedScan;
-    const matchesPending =
-      pending !== null &&
-      pending.table === renderLoc.id &&
-      JSON.stringify(pending.filters) === JSON.stringify(renderLoc.filters) &&
-      renderLoc.cursor === 0 &&
-      !renderLoc.sort &&
-      !renderLoc.connection &&
-      !renderLoc.detail;
-    const seq = matchesPending ? pending.id : ++activeScanSeq;
-    if (pending !== null) pendingRequestedScan = null;
+    const toolMatchesRender =
+      !renderIntent.isTool ||
+      (renderIntent.table === renderLoc.id &&
+        JSON.stringify(renderIntent.filters) === JSON.stringify(renderLoc.filters) &&
+        renderLoc.cursor === 0 &&
+        !renderLoc.sort &&
+        !renderLoc.connection &&
+        !renderLoc.detail);
+    const seq = toolMatchesRender ? renderIntent.id : ++activeScanSeq;
 
     const outcome = nextScanOutcome(renderLoc);
     liveState = {
@@ -842,23 +1067,54 @@ test('F1 & F2: batched B-then-A scans, matching pendingRequestedScan tokens, cat
     }, outcome.delayMs ?? 5);
   }
 
-  // Simulate React batched render commit + list useEffect dependency check (`id`, `filters`, `sort`, `cursor`, `scanRetry`).
+  let pendingDelayedEffect = null;
+
+  function applyCatalogSnapshot(nextCollection) {
+    catalogState = nextCollection;
+    const table = catalogState.tables.find((t) => t.id === committedLoc.id);
+    const nextBinding = table ? subjectBinding(table) : undefined;
+    const bindingChanged = nextBinding !== committedTableBinding;
+    committedTableBinding = nextBinding;
+    if (bindingChanged) {
+      if (activeTimer) {
+        clearTimeout(activeTimer);
+        activeTimer = null;
+      }
+      if (table) {
+        runListEffect(committedLoc, committedScanIntent);
+      }
+    }
+  }
+
+  // Simulate React batched render commit + pre-render flush of any pending passive effect + list useEffect deps.
   function scheduleReactCommit() {
     if (commitScheduled) return;
     commitScheduled = true;
     queueMicrotask(() => {
       commitScheduled = false;
+      // React flushes pending passive effects from an earlier committed render BEFORE processing newer render work!
+      if (pendingDelayedEffect) {
+        const delayed = pendingDelayedEffect;
+        pendingDelayedEffect = null;
+        delayed();
+      }
+      const table = catalogState.tables.find((t) => t.id === queuedLoc.id);
+      const nextBinding = table ? subjectBinding(table) : undefined;
       const depsChanged =
+        nextBinding !== committedTableBinding ||
         queuedLoc.id !== committedLoc.id ||
         JSON.stringify(queuedLoc.filters) !== JSON.stringify(committedLoc.filters) ||
         queuedLoc.cursor !== committedLoc.cursor ||
         JSON.stringify(queuedLoc.sort) !== JSON.stringify(committedLoc.sort) ||
-        queuedScanRetry !== committedScanRetry;
+        queuedScanRetry !== committedScanRetry ||
+        queuedScanIntent.id !== committedScanIntent.id;
       committedLoc = queuedLoc;
+      committedScanIntent = queuedScanIntent;
       committedScanRetry = queuedScanRetry;
+      committedTableBinding = nextBinding;
       locationRef.current = committedLoc;
       if (depsChanged) {
-        launchAsyncScan(committedLoc);
+        runListEffect(committedLoc, committedScanIntent);
       }
     });
   }
@@ -867,7 +1123,7 @@ test('F1 & F2: batched B-then-A scans, matching pendingRequestedScan tokens, cat
     getLocation: () => locationRef.current,
     allocateScanId: (table, filters) => {
       const id = ++activeScanSeq;
-      pendingRequestedScan = { id, table, filters };
+      queuedScanIntent = { id, table, filters, isTool: true };
       liveState = { ...liveState, activeScanId: id };
       return id;
     },
@@ -923,8 +1179,6 @@ test('F1 & F2: batched B-then-A scans, matching pendingRequestedScan tokens, cat
   assert.equal('activeScanId' in retryRecovery, false);
 
   // 3. F1 (BLOCKER): Batched B-then-A from one committed A view before React commits!
-  //    Call 1 opens B (`federal_register`), Call 2 immediately opens A (`congress_bills`, filtersA) in the SAME tick.
-  //    Call 1 MUST return `superseded`; Call 2 MUST launch A (NOT B!) under Call 2's exact token and return A's rows!
   const launchedTables = [];
   nextScanOutcome = (renderLoc) => {
     launchedTables.push(renderLoc.id);
@@ -944,17 +1198,49 @@ test('F1 & F2: batched B-then-A scans, matching pendingRequestedScan tokens, cat
   assert.equal(resA.rows[0].bill_id, 'fresh-congress_bills');
   assert.equal(resA.complete, true);
 
-  // 4. Same scan deps from `view: 'about'` switches view to 'records' AND returns incomplete bounded `complete: false`.
-  committedLoc = { ...committedLoc, view: 'about' };
+  // 4. F1 (BLOCKER): Delayed older passive effect flushing BEFORE a newer tool open's render commits!
+  //    An older Render 1 for A (`congress_bills`) committed and its passive effect is still pending.
+  //    WebMCP opens B (`federal_register`) in that interval. React flushes A's pending passive effect first,
+  //    then commits B. A's effect MUST use Render 1's own committed scanIntent (never discarding or advancing B's ID!),
+  //    so B launches with its exact requested scanId and returns B's rows (NOT `superseded`)!
+  const delayedEffectTrace = [];
+  const staleRender1Loc = { ...committedLoc };
+  const staleRender1Intent = { ...committedScanIntent, isTool: false };
+  nextScanOutcome = (renderLoc) => {
+    delayedEffectTrace.push(renderLoc.id);
+    return {
+      rows: [{ document_number: `doc-${renderLoc.id}` }],
+      error: '',
+      complete: true,
+      delayMs: 5,
+    };
+  };
+  pendingDelayedEffect = () => {
+    runListEffect(staleRender1Loc, staleRender1Intent);
+  };
+  const delayedRaceResult = await openTool.execute({ table: 'federal_register', filters: [] });
+  assert.deepEqual(
+    delayedEffectTrace,
+    ['congress_bills', 'federal_register'],
+    'older delayed passive effect flushes first, then newer tool render runs B cleanly',
+  );
+  assert.equal(delayedRaceResult.kind, undefined, 'delayed older effect must never supersede newer tool request B');
+  assert.equal(delayedRaceResult.id, 'federal_register');
+  assert.equal(delayedRaceResult.rows[0].document_number, 'doc-federal_register');
+  assert.equal(delayedRaceResult.complete, true);
+
+  // 5. Same scan deps from `view: 'about'` switches view to 'records' AND returns incomplete bounded `complete: false`.
+  committedLoc = { id: 'congress_bills', filters: filtersA, cursor: 0, view: 'about' };
   queuedLoc = committedLoc;
   locationRef.current = committedLoc;
+  committedTableBinding = subjectBinding(catalogState.tables.find((t) => t.id === 'congress_bills'));
   nextScanOutcome = () => ({ rows: [], error: '', complete: false });
   const incompleteBounded = await openTool.execute({ table: 'congress_bills', filters: filtersA });
   assert.equal(committedLoc.view, 'records');
   assert.deepEqual(incompleteBounded.rows, []);
   assert.equal(incompleteBounded.complete, false);
 
-  // 5. Concurrent UI sort on the SAME table & filters supersedes pending open_dataset call.
+  // 6. Concurrent UI sort on the SAME table & filters supersedes pending open_dataset call.
   const sortOutcomes = [
     { rows: [{ bill_id: 'unsorted-1' }], error: '', complete: true, delayMs: 25 },
     { rows: [{ bill_id: 'sorted-by-title-99' }], error: '', complete: true, delayMs: 4 },
@@ -963,14 +1249,16 @@ test('F1 & F2: batched B-then-A scans, matching pendingRequestedScan tokens, cat
   const pendingOpenPromise = openTool.execute({ table: 'congress_bills', filters: filtersA });
   setTimeout(() => {
     queuedLoc = { ...committedLoc, sort: { column: 'title', direction: 'asc' } };
+    queuedScanIntent = { id: ++activeScanSeq, table: queuedLoc.id, filters: queuedLoc.filters, isTool: false };
     locationRef.current = queuedLoc;
+    liveState = { ...liveState, activeScanId: activeScanSeq };
     scheduleReactCommit();
   }, 3);
   const sortRaceResult = await pendingOpenPromise;
   assert.equal(sortRaceResult.kind, 'superseded');
   await new Promise((r) => setTimeout(r, 15));
 
-  // 6. F2: Catalog reload error preceding worker success NEVER turns a successful worker read into `reader_error`!
+  // 7. F2: Catalog reload error preceding worker success NEVER turns a successful worker read into `reader_error`!
   nextScanOutcome = () => ({
     rows: [{ bill_id: '119-hr-77' }],
     error: '',
@@ -979,7 +1267,6 @@ test('F1 & F2: batched B-then-A scans, matching pendingRequestedScan tokens, cat
   });
   const catalogRacePromise = openTool.execute({ table: 'congress_bills', filters: filtersA });
   setTimeout(() => {
-    // Mirror app/page.tsx: catalogError stays isolated in `catalogError` and never mutates worker `error`/`busy`/`done`/`scanId`.
     liveState = { ...liveState, catalogError: 'Metadata refresh failed.' };
   }, 2);
   const catalogRaceResult = await catalogRacePromise;
@@ -988,16 +1275,105 @@ test('F1 & F2: batched B-then-A scans, matching pendingRequestedScan tokens, cat
   assert.equal(catalogRaceResult.catalogError, 'Metadata refresh failed.');
   assert.equal(catalogRaceResult.complete, true);
 
-  // 7. F2: Retrying an unchanged query on a separately published table keeps its binding (0 catalog reloads).
-  nextScanOutcome = () => ({
-    rows: [{ report_id: 'GAO-26-100' }],
-    error: '',
-    complete: true,
-    delayMs: 4,
-  });
-  const sepOpen = await openTool.execute({ table: 'gao_recommendations', filters: [] });
+  // 8. F2: An in-flight scan on a separately published table (`gao_recommendations`) survives a catalog
+  //    refresh whose intermediate main-only snapshot (`publicationsPending: true`) omits separate tables!
+  let sepScanStarts = 0;
+  nextScanOutcome = () => {
+    sepScanStarts++;
+    return {
+      rows: [{ report_id: 'GAO-26-100' }],
+      error: '',
+      complete: true,
+      delayMs: 14,
+    };
+  };
+  const sepRefreshPromise = openTool.execute({ table: 'gao_recommendations', filters: [] });
+  setTimeout(() => {
+    // Intermediate main-only snapshot from loadCollection omits `gao_recommendations`.
+    const mainOnlyPartial = {
+      tables: catalogState.tables.filter((t) => t.id !== 'gao_recommendations'),
+      joins: [],
+      metadata: { state: 'loading' },
+      publicationsPending: true,
+    };
+    const merged = mergePendingCatalog(catalogState, mainOnlyPartial);
+    assert.ok(merged.tables.some((t) => t.id === 'gao_recommendations'));
+    applyCatalogSnapshot(merged);
+  }, 4);
+  setTimeout(() => {
+    // Final refreshed catalog resolves with `gao_recommendations` intact.
+    applyCatalogSnapshot({
+      tables: catalogState.tables.map((t) => ({ ...t })),
+      joins: [],
+      metadata: { state: 'current' },
+      publicationsPending: false,
+    });
+  }, 9);
+  const sepOpen = await sepRefreshPromise;
+  assert.equal(sepOpen.kind, undefined, 'catalog refresh intermediate snapshot must not supersede separate-table scan');
   assert.equal(sepOpen.rows[0].report_id, 'GAO-26-100');
+  assert.equal(sepScanStarts, 1, 'separate-table worker ran once without interruption across refresh');
   const sepRetry = await openTool.execute({ table: 'gao_recommendations', filters: [] });
   assert.equal(sepRetry.rows[0].report_id, 'GAO-26-100');
   assert.equal(catalogReloadCalls, 0, 'retrying a separately published table must never reload catalog');
+});
+
+test('F3: real readPage stale-ETag refusal triggers manual catalog reload recovery and subsequent read succeeds', async () => {
+  const fixtureBytes = readFileSync(new URL('./fixtures/part0.parquet', import.meta.url));
+  let activeEtag = '"pub-v2"';
+  const server = createServer((req, res) => {
+    if (req.headers['if-match'] && req.headers['if-match'] !== activeEtag) {
+      res.writeHead(412).end();
+      return;
+    }
+    res.setHeader('ETag', activeEtag);
+    const match = /bytes=(\d+)-(\d+)/.exec(req.headers.range ?? '');
+    if (match) {
+      const start = Number(match[1]);
+      const end = Number(match[2]);
+      res.writeHead(206, {
+        'Content-Range': `bytes ${start}-${end}/${fixtureBytes.length}`,
+        'Content-Length': end - start + 1,
+      });
+      res.end(fixtureBytes.subarray(start, end + 1));
+    } else {
+      res.writeHead(200, { 'Content-Length': fixtureBytes.length });
+      res.end(fixtureBytes);
+    }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const memberUrl = `http://127.0.0.1:${server.address().port}/part0.parquet`;
+    const makeTable = (etag) => ({
+      id: 'etag_fixture',
+      rows: 70,
+      columns: [{ name: 'id', type: 'VARCHAR' }],
+      members: [{ url: memberUrl, byteSize: fixtureBytes.length, rows: 70, etag }],
+    });
+
+    // 1. Catalog still points at stale ETag `"pub-v1"` while publisher rotated to `"pub-v2"`.
+    let staleErr = null;
+    try {
+      await readPage({ table: makeTable('"pub-v1"'), columns: ['id'], filters: [], cursor: 0, limit: 1 });
+    } catch (err) {
+      staleErr = err;
+    }
+    assert.ok(staleErr, 'readPage must refuse stale ETag');
+    assert.equal(staleErr.message, FILE_IDENTITY_CHANGED_MESSAGE);
+    const uiError = `We couldn’t read this file. ${staleErr.message}`;
+    assert.equal(requiresCatalogReload(uiError), true, 'manual retry path must recognize stale file-identity error');
+    assert.equal(requiresCatalogReload('We couldn’t read this file. Network timeout.'), false);
+
+    // 2. Manual retry reloads catalog, receives updated ETag `"pub-v2"`, and subsequent read succeeds!
+    const refreshed = await readPage({
+      table: makeTable(activeEtag),
+      columns: ['id'],
+      filters: [],
+      cursor: 0,
+      limit: 1,
+    });
+    assert.equal(refreshed.rows[0].id, '0');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

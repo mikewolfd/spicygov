@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { build } from 'esbuild';
+import ts from 'typescript';
 
 async function loadCjs(path) {
   const { outputFiles } = await build({
@@ -532,36 +533,135 @@ test('F1, F3, F4 & F7: producer shapes enforce verified digest/slice bounds, Eng
   const expectedHref = explorerLocation.makeHref(expectedLocation);
   assert.equal(singleSpan.href, expectedHref, 'inline anchor href must match Explorer browse location including detail=1 and from');
 
-  // F4 & F5: Exercise the actual production click handler (`createCitationClickHandler(browse)`) + modifier clicks!
-  const navigatedLocations = [];
-  const productionBrowse = (id, filters, connection, detail) => {
-    navigatedLocations.push({
-      id,
-      filters,
-      connection,
-      cursor: 0,
-      view: 'records',
-      from: fromLabel,
-      detail: detail && !connection || undefined,
-    });
-  };
-  const citeClickHandler = inline.createCitationClickHandler(productionBrowse);
+  // F4 & F5: Exercise the REAL Explorer `navigate`, `browse`, `showRelatedRecords`, and `closeRecordDrawer`
+  // bodies extracted from `app/page.tsx` alongside `createCitationClickHandler` + modifier clicks!
+  const pageSource = readFileSync(new URL('../app/page.tsx', import.meta.url), 'utf8');
+  const pageAst = ts.createSourceFile('app/page.tsx', pageSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const pageFns = new Map();
+  function collectPageFns(node) {
+    if (ts.isFunctionDeclaration(node) && node.name && ['navigate', 'browse', 'showRelatedRecords', 'closeRecordDrawer'].includes(node.name.text)) {
+      pageFns.set(node.name.text, node.getText(pageAst));
+    }
+    ts.forEachChild(node, collectPageFns);
+  }
+  collectPageFns(pageAst);
+  assert.equal(pageFns.size, 4, 'app/page.tsx must define navigate, browse, showRelatedRecords, and closeRecordDrawer');
+
+  function makeExplorerNavHarness(initialLocation, initialHistoryStack) {
+    let location = initialLocation;
+    const locationRef = { current: initialLocation };
+    const historyStack = initialHistoryStack.map((entry) => ({ ...entry }));
+    let historyIndex = historyStack.length - 1;
+    let backCalls = 0;
+    let clearMarkCalls = 0;
+    const windowMock = {
+      history: {
+        get length() { return historyStack.length; },
+        get state() { return historyStack[historyIndex]?.state ?? null; },
+        pushState(state, _title, url) {
+          historyStack.splice(historyIndex + 1);
+          historyStack.push({ state, url });
+          historyIndex = historyStack.length - 1;
+        },
+        back() {
+          backCalls++;
+          if (historyIndex > 0) historyIndex--;
+        },
+      },
+    };
+    const noop = () => {};
+    const transpiled = ts.transpileModule(
+      [
+        pageFns.get('navigate'),
+        pageFns.get('browse'),
+        pageFns.get('showRelatedRecords'),
+        pageFns.get('closeRecordDrawer'),
+        'return { navigate, browse, showRelatedRecords, closeRecordDrawer };',
+      ].join('\n'),
+      { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } },
+    ).outputText;
+    const env = {
+      locationRef,
+      window: windowMock,
+      makeHref: explorerLocation.makeHref,
+      canReturnInHistory: explorerLocation.canReturnInHistory,
+      setLocation: (next) => { location = next; },
+      activeScanSeq: { current: 1 },
+      setScanIntent: noop,
+      setColumns: noop,
+      setSearch: noop,
+      listRef: { current: null },
+      setRecord: noop,
+      setLookup: noop,
+      recordWorker: { current: null },
+      stopLookup: noop,
+      setMobile: noop,
+      setError: noop,
+      table: { label: fromLabel },
+      clearMarkLocation: () => { clearMarkCalls++; },
+    };
+    // Bind `location` dynamically via getter inside an enclosing scope so `showRelatedRecords`/`closeRecordDrawer` read latest committed state.
+    const fns = new Function(
+      'getLocation',
+      ...Object.keys(env),
+      `let location; const sync = () => { location = getLocation(); };\n${transpiled.replace('return {', 'return { __sync: sync,')}`,
+    )(() => location, ...Object.values(env));
+    return {
+      browse: (...args) => { fns.__sync(); return fns.browse(...args); },
+      closeRecordDrawer: () => { fns.__sync(); return fns.closeRecordDrawer(); },
+      get location() { return location; },
+      get historyStack() { return historyStack; },
+      get historyIndex() { return historyIndex; },
+      get backCalls() { return backCalls; },
+      get clearMarkCalls() { return clearMarkCalls; },
+    };
+  }
+
+  // Case A (Intercepted plain click): pushes `{ explorerReturn: true }` and exact anchor URL; Close calls `history.back()`.
+  const interceptedHarness = makeExplorerNavHarness(
+    { id: 'native_legal_references', filters: [], cursor: 0, view: 'records' },
+    [{ url: '/?table=native_legal_references', state: {} }],
+  );
+  const citeClickHandler = inline.createCitationClickHandler(interceptedHarness.browse);
   let prevented = false;
   assert.equal(
     handleInlineCitationClick({ button: 0, preventDefault: () => { prevented = true; } }, singleSpan, citeClickHandler),
     true,
   );
   assert.equal(prevented, true);
-  assert.equal(navigatedLocations.length, 1);
+  assert.equal(interceptedHarness.historyStack.length, 2);
   assert.equal(
-    explorerLocation.makeHref(navigatedLocations[0]),
+    interceptedHarness.historyStack[1].url,
     singleSpan.href,
-    'plain left-click via createCitationClickHandler(browse) must produce the exact same URL as anchor href',
+    'plain left-click via real Explorer browse/navigate must push the exact same URL as anchor href',
   );
-  // Both plain click and direct/modified open parse to identical LocationState (detail=true, from=fromLabel).
+  assert.deepEqual(interceptedHarness.historyStack[1].state, { explorerReturn: true });
+  interceptedHarness.closeRecordDrawer();
+  assert.equal(interceptedHarness.backCalls, 1, 'closing an Explorer-pushed citation drawer returns via history.back()');
+  assert.equal(interceptedHarness.historyIndex, 0);
+
+  // Case B (Direct / copied citation URL opened in a tab with unrelated prior browser history):
+  // URL preserves `from` for breadcrumb, but `history.state` lacks `explorerReturn: true`,
+  // so Close MUST fall back to `showRelatedRecords()` instead of calling `history.back()` to an unrelated site!
   const parsedFromAnchor = explorerLocation.readLocation(singleSpan.href.slice(1));
   assert.equal(parsedFromAnchor.detail, true);
   assert.equal(parsedFromAnchor.from, fromLabel);
+  const directOpenHarness = makeExplorerNavHarness(
+    parsedFromAnchor,
+    [
+      { url: 'https://unrelated-site.example/article', state: null },
+      { url: singleSpan.href, state: null },
+    ],
+  );
+  directOpenHarness.closeRecordDrawer();
+  assert.equal(directOpenHarness.backCalls, 0, 'closing a pasted/shared citation URL must NEVER navigate back to unrelated prior history');
+  assert.equal(directOpenHarness.location.detail, undefined, 'direct-open Close falls back to related records inside Explorer');
+  assert.equal(directOpenHarness.location.id, singleSpan.targetTable);
+
+  // Case C (Duplicated tab where history.state carried `explorerReturn: true` but `history.length === 1`):
+  assert.equal(explorerLocation.canReturnInHistory(parsedFromAnchor, { explorerReturn: true }, 1), false);
+  assert.equal(explorerLocation.canReturnInHistory(parsedFromAnchor, { explorerReturn: true }, 2), true);
+
   for (const modEvent of [
     { button: 0, metaKey: true },
     { button: 0, ctrlKey: true },
@@ -577,7 +677,7 @@ test('F1, F3, F4 & F7: producer shapes enforce verified digest/slice bounds, Eng
     );
     assert.equal(modPrevented, false);
   }
-  assert.equal(navigatedLocations.length, 1, 'modifier clicks must not invoke SPA browse handler');
+  assert.equal(interceptedHarness.historyStack.length, 2, 'modifier clicks must not invoke SPA browse handler');
 
   // F4: When RecordText receives onCiteClick for a field with BOTH a routed citation and an ambiguous sibling,
   //     the routed citation renders <a> and the ambiguous sibling renders descriptive <span tabindex="0"> (NEVER <button>!).
@@ -686,7 +786,8 @@ test('F1, F3, F4 & F7: producer shapes enforce verified digest/slice bounds, Eng
     [],
     'rendition extraction without full targetText bytes must fail closed',
   );
-  // F6: Even if caller passes a matching digest override without targetText, rendition extraction MUST still fail closed!
+  // F6: Even if caller passes a matching digest override without targetText OR with wrong non-empty targetText,
+  // rendition extraction MUST hash targetText directly and fail closed!
   assert.deepEqual(
     inline.extractInlineCitationsFromOccurrences(nlrNoteRow.target_candidates, {
       targetRendition: 'uslm-block-boundaries/1',
@@ -697,6 +798,18 @@ test('F1, F3, F4 & F7: producer shapes enforce verified digest/slice bounds, Eng
     }),
     [],
     'rendition extraction must reject caller-supplied digest override when targetText is omitted',
+  );
+  assert.deepEqual(
+    inline.extractInlineCitationsFromOccurrences(nlrNoteRow.target_candidates, {
+      targetRendition: 'uslm-block-boundaries/1',
+      expectedTextSha256: renditionSha,
+      targetText: 'Tampered rendition text',
+      bodySha256: renditionSha,
+      getBodySha256: () => renditionSha,
+      row: nlrNoteRow,
+    }),
+    [],
+    'rendition extraction must reject caller-supplied digest override paired with wrong non-empty targetText',
   );
   assert.deepEqual(
     inline.extractInlineCitationsFromOccurrences(nlrNoteRow.target_candidates, {

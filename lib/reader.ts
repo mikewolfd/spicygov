@@ -49,6 +49,17 @@ export async function readColumnBatches(table: Dataset, columns: string[], maxRo
   return {rows, complete:startRow + rows === table.rows};
 }
 
+export const FILE_IDENTITY_CHANGED_MESSAGE =
+  'This published file changed or its identity could not be checked. Reload the catalog before reading records.';
+
+export function requiresCatalogReload(errorMessage: string | null | undefined): boolean {
+  if (!errorMessage) return false;
+  return (
+    errorMessage.includes(FILE_IDENTITY_CHANGED_MESSAGE) ||
+    errorMessage.includes('Reload the catalog')
+  );
+}
+
 async function remoteFile(member: Dataset['members'][number]) {
   const expectedEtag = member.etag?.replace(/^"|"$/g, '');
   const remote = await asyncBufferFromUrl({ url: member.url, byteLength: member.byteSize,
@@ -60,7 +71,7 @@ async function remoteFile(member: Dataset['members'][number]) {
       if (response.status !== 206 || received !== expectedEtag || !range || !requested || Number(range[3]) !== member.byteSize
           || Number(range[1]) !== Number(requested[1]) || Number(range[2]) !== (requested[2] ? Number(requested[2]) : member.byteSize - 1)) {
         await response.body?.cancel();
-        throw new Error('This published file changed or its identity could not be checked. Reload the catalog before reading records.');
+        throw new Error(FILE_IDENTITY_CHANGED_MESSAGE);
       }
       return response;
     }} : {}),

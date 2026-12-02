@@ -1,11 +1,13 @@
 import type { Dataset, Filter, Row } from './catalog';
 import type { ParquetQueryFilter } from 'hyparquet';
+/** Maximum number of literal alternatives permitted in one filter's `values` array. */
+export const MAX_FILTER_VALUES = 8;
 /** Optional literal alternatives belong to one reviewed field; stored rows stay unchanged. */
 export function validFilter(value: unknown): value is Filter {
   if (!value || typeof value !== 'object') return false;
   const f = value as Filter;
   return typeof f.column === 'string' && typeof f.value === 'string' &&
-    (f.values === undefined || Array.isArray(f.values) && f.values.length > 0 && f.values.length <= 8 && f.values.every(v => typeof v === 'string'));
+    (f.values === undefined || Array.isArray(f.values) && f.values.length > 0 && f.values.length <= MAX_FILTER_VALUES && f.values.every(v => typeof v === 'string'));
 }
 /** Return the exact literal list the reader matches (`values` overrides `value` when present). */
 export function effectiveFilterValues(filter: Pick<Filter, 'value' | 'values'>): string[] {

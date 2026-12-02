@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef } from "react";
 import {
+  MAX_FILTER_VALUES,
   effectiveFilterValues,
   validFilter,
   validateFilterValue,
@@ -651,7 +652,7 @@ export function buildExplorerTools({
                   type: "array",
                   items: { type: "string" },
                   minItems: 1,
-                  maxItems: 8,
+                  maxItems: MAX_FILTER_VALUES,
                 },
               },
               required: ["column", "value"],
@@ -785,7 +786,7 @@ export function buildExplorerTools({
               reason:
                 extraFilterKeys.length > 0
                   ? `Unexpected filter field${extraFilterKeys.length > 1 ? "s" : ""}: ${extraFilterKeys.map((k) => `"${k}"`).join(", ")} (allowed: column, value, values).`
-                  : "Filter must be an object with string `column`, string `value`, and optional `values` (1–8 strings).",
+                  : `Filter must be an object with string \`column\`, string \`value\`, and optional \`values\` (1–${MAX_FILTER_VALUES} strings).`,
               ...(rawColumn !== undefined ? { column: rawColumn } : {}),
               ...(colSuggestions?.length ? { suggestions: colSuggestions } : {}),
             });
@@ -809,8 +810,7 @@ export function buildExplorerTools({
           }
 
           // Determine independently readable effective literals even when another field failed shape validation,
-          // enforcing the 8-alternative bound BEFORE scanning so oversized malformed arrays fail in O(1).
-          const MAX_FILTER_VALUES = 8;
+          // enforcing MAX_FILTER_VALUES BEFORE scanning so oversized malformed arrays fail in O(1).
           let readableValues: string[] = [];
           if (shapeValid) {
             readableValues = effectiveFilterValues(candidate);

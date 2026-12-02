@@ -1,8 +1,64 @@
 import { validConnection, type Connection } from './navigation';
 import { validFilter } from './filter-values';
-import { formatMarkParam, parseMarkParam } from './inline-citations';
 import type { Filter } from './catalog';
 import type { RecordSort } from './record-sort';
+
+export interface TextRange {
+  start: number;
+  end: number;
+}
+
+/** Parse a `?mark=start-end` query parameter into a strictly valid range. */
+export function parseMarkParam(raw: string | null | undefined): TextRange | null {
+  if (!raw) return null;
+  const match = /^(\d+)-(\d+)$/.exec(raw.trim());
+  if (!match) return null;
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= end) {
+    return null;
+  }
+  return { start, end };
+}
+
+export function formatMarkParam(range: TextRange | null | undefined): string | null {
+  if (
+    !range ||
+    !Number.isSafeInteger(range.start) ||
+    !Number.isSafeInteger(range.end) ||
+    range.start < 0 ||
+    range.start >= range.end
+  ) {
+    return null;
+  }
+  return `${range.start}-${range.end}`;
+}
+
+export interface ExplorerHistoryState {
+  explorerReturn?: boolean;
+}
+
+/**
+ * Only return via `window.history.back()` when Explorer itself pushed this
+ * detail view from a source record (`history.state.explorerReturn === true`),
+ * keeping `from` in the URL purely for breadcrumb display so closing a pasted
+ * or shared link never navigates back to an unrelated page.
+ */
+export function canReturnInHistory(
+  location: Pick<LocationState, 'detail' | 'from'>,
+  historyState: unknown,
+  historyLength?: number,
+): boolean {
+  return Boolean(
+    location.detail &&
+      location.from &&
+      (historyLength === undefined || historyLength > 1) &&
+      historyState &&
+      typeof historyState === 'object' &&
+      (historyState as ExplorerHistoryState).explorerReturn === true,
+  );
+}
+
 export type View = 'records' | 'connections' | 'about';
 export type LocationState = {
   id: string; filters: Filter[]; cursor: number; view: View;

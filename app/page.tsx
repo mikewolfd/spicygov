@@ -34,7 +34,16 @@ import { useCollection } from "@/lib/use-collection";
 import { SharedBrowse } from "@/components/shared-browse";
 import { TableProvenance } from "@/components/table-provenance";
 import { createExplorerOpenHandler, useExplorerTools } from "@/lib/webmcp";
-import { initial, readLocation, makeHref, type LocationState, type View } from '@/lib/explorer-location';
+import {
+  canReturnInHistory,
+  initial,
+  makeHref,
+  readLocation,
+  type ExplorerHistoryState,
+  type LocationState,
+  type View,
+} from '@/lib/explorer-location';
+import { requiresCatalogReload } from '@/lib/reader';
 import type { RecordSort } from '@/lib/record-sort';
 import {completeIdentity,type LookupResult} from '@/lib/record-lookup';
 import {subjectBinding} from '@/lib/reader-binding';
@@ -114,8 +123,13 @@ export default function Explorer() {
   const worker = useRef<Worker | null>(null),
     recordWorker = useRef<Worker | null>(null);
   const listRunning = useRef(false);
-  const activeScanSeq = useRef(0);
-  const pendingRequestedScan = useRef<{ id: number; table: string; filters: Filter[] } | null>(null);
+  const activeScanSeq = useRef(1);
+  const [scanIntent, setScanIntent] = useState<{
+    id: number;
+    table: string;
+    filters: Filter[];
+    isTool: boolean;
+  }>({ id: 1, table: initial.id, filters: initial.filters, isTool: false });
   const [settledScanId, setSettledScanId] = useState(0);
   const locationRef = useRef(location);
   locationRef.current = location;
@@ -136,13 +150,17 @@ export default function Explorer() {
     : table
       ? defaultColumns(table)
       : [];
-  function navigate(state: LocationState) {
+  function navigate(state: LocationState, preserveScanIntent = false) {
     const prev = locationRef.current;
     const scopeChanged =
       state.id !== prev.id ||
       JSON.stringify(state.filters) !== JSON.stringify(prev.filters) ||
       JSON.stringify(state.sort) !== JSON.stringify(prev.sort) ||
       JSON.stringify(state.connection) !== JSON.stringify(prev.connection);
+    const scanDepsChanged =
+      scopeChanged ||
+      state.cursor !== prev.cursor ||
+      Boolean(state.detail) !== Boolean(prev.detail);
     if (scopeChanged) state = { ...state, trail: [] };
     if (
       (state.mark || state.markText || state.markField) &&
@@ -152,8 +170,13 @@ export default function Explorer() {
       state = { ...state, mark: undefined, markText: undefined, markField: undefined };
     }
     locationRef.current = state;
-    window.history.pushState({}, "", makeHref(state));
+    const historyState: ExplorerHistoryState = state.detail && state.from ? { explorerReturn: true } : {};
+    window.history.pushState(historyState, "", makeHref(state));
     setLocation(state);
+    if (!preserveScanIntent && scanDepsChanged) {
+      const nextId = ++activeScanSeq.current;
+      setScanIntent({ id: nextId, table: state.id, filters: state.filters, isTool: false });
+    }
     if (state.id !== prev.id) {
       setColumns([]);
       setSearch("");
@@ -201,6 +224,13 @@ export default function Explorer() {
     });
   }
   function toggleColumn(column: string, checked: boolean) {
+    const nextId = ++activeScanSeq.current;
+    setScanIntent({
+      id: nextId,
+      table: locationRef.current.id,
+      filters: locationRef.current.filters,
+      isTool: false,
+    });
     setColumns(
       checked
         ? [...activeColumns, column]
@@ -239,28 +269,40 @@ export default function Explorer() {
     stopLookup();
     setRecord(null);
     if (location.detail) {
-      if (location.from && window.history.length > 1) window.history.back();
+      if (canReturnInHistory(location, window.history.state, window.history.length)) window.history.back();
       else showRelatedRecords();
     } else {
       clearMarkLocation();
     }
   }
-  function restartListScan() {
+  function restartListScan(advanceIntent = false) {
+    if (advanceIntent) {
+      const nextId = ++activeScanSeq.current;
+      setScanIntent({
+        id: nextId,
+        table: locationRef.current.id,
+        filters: locationRef.current.filters,
+        isTool: false,
+      });
+    }
     setBusy(true);
     setError("");
     setDone(false);
     setScanRetry((n) => n + 1);
   }
   function retryRead() {
-    restartListScan();
-    if (
-      catalogError ||
+    const needsCatalogReload =
+      Boolean(catalogError) ||
       !table ||
       table.recordsAvailable === false ||
       table.metadataState === "unavailable" ||
-      publicationWarnings.length > 0
-    ) {
+      publicationWarnings.length > 0 ||
+      requiresCatalogReload(error);
+    if (needsCatalogReload) {
       setRetry((n) => n + 1);
+    }
+    if (!needsCatalogReload || !listRunning.current || Boolean(error)) {
+      restartListScan(true);
     }
   }
   useEffect(() => {
@@ -270,6 +312,8 @@ export default function Explorer() {
     const pop = () => {
       const nextLoc = readLocation();
       locationRef.current = nextLoc;
+      const nextId = ++activeScanSeq.current;
+      setScanIntent({ id: nextId, table: nextLoc.id, filters: nextLoc.filters, isTool: false });
       setLocation(nextLoc);
       setColumns([]);
       setRecord(null);
@@ -281,22 +325,18 @@ export default function Explorer() {
     if (!table && (!catalog.length || publicationsPending)) {
       return;
     }
-    // Claim a pending WebMCP scan token ONLY when this effect runs the exact requested
-    // first-page unsorted records query; otherwise allocate a fresh ID so any displaced
-    // tool request observes `activeScanId > requestedScanId` and settles as `superseded`.
-    const pending = pendingRequestedScan.current;
-    const matchesPending =
-      pending !== null &&
-      pending.table === location.id &&
-      JSON.stringify(pending.filters) === JSON.stringify(location.filters) &&
-      location.cursor === 0 &&
-      !location.sort &&
-      !location.connection &&
-      !location.detail;
-    const scanSeq = matchesPending ? pending.id : ++activeScanSeq.current;
-    if (pending !== null) {
-      pendingRequestedScan.current = null;
-    }
+    // Bind this effect strictly to its own committed render's `scanIntent` state so
+    // an older delayed passive effect can never discard or supersede a newer WebMCP
+    // request before the newer render commits.
+    const toolMatchesRender =
+      !scanIntent.isTool ||
+      (scanIntent.table === location.id &&
+        JSON.stringify(scanIntent.filters) === JSON.stringify(location.filters) &&
+        location.cursor === 0 &&
+        !location.sort &&
+        !location.connection &&
+        !location.detail);
+    const scanSeq = toolMatchesRender ? scanIntent.id : ++activeScanSeq.current;
     if (!table) {
       setBusy(false);
       setDone(false);
@@ -398,6 +438,7 @@ export default function Explorer() {
     location.sort?.direction,
     JSON.stringify(activeColumns),
     scanRetry,
+    scanIntent.id,
   ]);
   useEffect(() => () => {worker.current?.terminate();worker.current=null;listRunning.current=false;recordWorker.current?.terminate();lookupWorker.current?.terminate();}, []);
   function stopLookup(){if(lookupRunning.current){lookupWorker.current?.terminate();lookupWorker.current=null;lookupRunning.current=false;}}
@@ -430,7 +471,7 @@ export default function Explorer() {
       markField: undefined,
     };
     locationRef.current = nextLoc;
-    window.history.replaceState({}, "", makeHref(nextLoc));
+    window.history.replaceState(window.history.state, "", makeHref(nextLoc));
     setLocation(nextLoc);
   }
   function openRecord(row: Row, index: number, field?: string) {
@@ -500,7 +541,7 @@ export default function Explorer() {
     setBusy(false);
     setError("Reading stopped. Retry to finish checking this dataset.");
     setDone(false);
-    setSettledScanId(activeScanSeq.current);
+    setSettledScanId(scanIntent.id);
   }
   useExplorerTools(
     catalog,
@@ -521,11 +562,11 @@ export default function Explorer() {
       getLocation: () => locationRef.current,
       allocateScanId: (id, filters) => {
         const nextId = ++activeScanSeq.current;
-        pendingRequestedScan.current = { id: nextId, table: id, filters };
+        setScanIntent({ id: nextId, table: id, filters, isTool: true });
         return nextId;
       },
-      navigate,
-      restartScan: restartListScan,
+      navigate: (next) => navigate(next, true),
+      restartScan: () => restartListScan(false),
     }),
   );
   const datasets = recordDatasets(catalog);

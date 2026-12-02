@@ -1,6 +1,14 @@
 import type { Filter, Row } from './catalog';
 import { parseExact } from './exact-json';
+import {
+  formatMarkParam,
+  makeHref,
+  parseMarkParam,
+  type TextRange,
+} from './explorer-location';
 import { targetKeys, type Navigation } from './navigation';
+
+export { formatMarkParam, parseMarkParam, type TextRange };
 
 /**
  * Pure TypeScript helpers for inline citation splicing, `?mark=start-end`
@@ -384,11 +392,6 @@ export interface InlineCitationSpan extends SemanticRoleMetadata {
   completeKey?: boolean;
 }
 
-export interface TextRange {
-  start: number;
-  end: number;
-}
-
 export interface SplicedSegment {
   /** UTF-16 start index in the rendered string. */
   offset: number;
@@ -753,32 +756,6 @@ export function spliceInlineCitations(
   return out;
 }
 
-/** Parse a `?mark=start-end` query parameter into a strictly valid range. */
-export function parseMarkParam(raw: string | null | undefined): TextRange | null {
-  if (!raw) return null;
-  const match = /^(\d+)-(\d+)$/.exec(raw.trim());
-  if (!match) return null;
-  const start = Number(match[1]);
-  const end = Number(match[2]);
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= end) {
-    return null;
-  }
-  return { start, end };
-}
-
-export function formatMarkParam(range: TextRange | null | undefined): string | null {
-  if (
-    !range ||
-    !Number.isSafeInteger(range.start) ||
-    !Number.isSafeInteger(range.end) ||
-    range.start < 0 ||
-    range.start >= range.end
-  ) {
-    return null;
-  }
-  return `${range.start}-${range.end}`;
-}
-
 export function readMarkParams(search: string): {
   range: TextRange | null;
   markText: string | null;
@@ -1062,9 +1039,9 @@ interface CandidateRouteResolution {
 
 /**
  * Build the canonical Explorer route URL for an inline citation destination
- * (matching `makeHref` parameter order, including `detail=1` and optional
- * `from` breadcrumb context so plain clicks and modified/direct anchor opens
- * reach the exact same location state).
+ * using the shared `makeHref` serializer (`detail=1` + optional `from`
+ * breadcrumb context) so plain clicks and modified/direct anchor opens share
+ * one serializer and reach identical location parameters.
  */
 export function buildCitationRouteHref(
   targetTable: string,
@@ -1072,11 +1049,14 @@ export function buildCitationRouteHref(
   completeKey?: boolean,
   fromLabel?: string,
 ): string {
-  const params = new URLSearchParams({ table: targetTable });
-  if (completeKey) params.set('detail', '1');
-  if (filters.length) params.set('where', JSON.stringify(filters));
-  if (fromLabel) params.set('from', fromLabel);
-  return `/?${params}`;
+  return makeHref({
+    id: targetTable,
+    filters: [...filters],
+    cursor: 0,
+    view: 'records',
+    ...(completeKey ? { detail: true } : {}),
+    ...(fromLabel ? { from: fromLabel } : {}),
+  });
 }
 
 /**
