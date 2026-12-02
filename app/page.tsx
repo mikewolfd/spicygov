@@ -5,7 +5,7 @@ import { FinancialProfile } from '../components/financial-profile';
 import { FecResearchProfile } from '../components/fec-research-profile';
 import { LobbyingProfile } from '../components/lobbying-profile';
 import { CitationPreviewLayer, RecordText, recordText } from '../components/record-text';
-import { indexRecordInlineCitations, selectMarkedField } from '../lib/inline-citations';
+import { createCitationClickHandler, indexRecordInlineCitations, selectMarkedField } from '../lib/inline-citations';
 import { readNavigationSource } from '../lib/navigation';
 import { LOBBYING_TABLES, LOBBYING_BODY_NAVIGATION_ID } from '../lib/lobbying-navigation';
 import { connectionCountStatus } from '../lib/connection-counts';
@@ -234,7 +234,7 @@ export default function Explorer() {
     stopLookup();
     setRecord(null);
     if (location.detail) {
-      if (location.from) window.history.back();
+      if (location.from && window.history.length > 1) window.history.back();
       else showRelatedRecords();
     } else {
       clearMarkLocation();
@@ -1170,9 +1170,10 @@ export default function Explorer() {
                     .map((spec) => ({ spec, ...readNavigationSource(spec, record) }))
                 : [];
               const citationsByField = table && record && !recordBusy
-                ? indexRecordInlineCitations(record, table.columns, parsedOutgoing, recordText)
+                ? indexRecordInlineCitations(record, table.columns, parsedOutgoing, recordText, { fromLabel: table.label })
                 : new Map<string, import('../lib/inline-citations').InlineCitationSpan[]>();
               const passageCitations = citationsByField.get('record_entry_text') ?? [];
+              const onInlineCiteClick = createCitationClickHandler(browse);
               return <>
                 {table && record && !recordBusy && (
                   <SourceConnections
@@ -1197,13 +1198,7 @@ export default function Explorer() {
                     .map((c) => {
                       const fieldCitations = citationsByField.get(c.name) ?? [];
                       const handleCiteClick = fieldCitations.some((item) => item.targetTable && item.filters)
-                        ? (citation: import('../lib/inline-citations').InlineCitationSpan) => {
-                            if (citation.targetTable && citation.filters) {
-                              browse(citation.targetTable, citation.filters, undefined, citation.completeKey === true);
-                              return true;
-                            }
-                            return false;
-                          }
+                        ? onInlineCiteClick
                         : undefined;
                       return (
                         <div key={c.name}>

@@ -1060,10 +1060,52 @@ interface CandidateRouteResolution {
   completeKey?: boolean;
 }
 
+/**
+ * Build the canonical Explorer route URL for an inline citation destination
+ * (matching `makeHref` parameter order, including `detail=1` and optional
+ * `from` breadcrumb context so plain clicks and modified/direct anchor opens
+ * reach the exact same location state).
+ */
+export function buildCitationRouteHref(
+  targetTable: string,
+  filters: readonly Filter[],
+  completeKey?: boolean,
+  fromLabel?: string,
+): string {
+  const params = new URLSearchParams({ table: targetTable });
+  if (completeKey) params.set('detail', '1');
+  if (filters.length) params.set('where', JSON.stringify(filters));
+  if (fromLabel) params.set('from', fromLabel);
+  return `/?${params}`;
+}
+
+/**
+ * Shared click callback for Explorer and SourceConnections inline citations so
+ * plain primary clicks forward the exact `(targetTable, filters, detail)` route
+ * encoded in the anchor `href`.
+ */
+export function createCitationClickHandler(
+  onOpen: (
+    id: string,
+    filters: Filter[],
+    connection?: import('./navigation').Connection,
+    detail?: boolean,
+  ) => void,
+): (citation: InlineCitationSpan) => boolean {
+  return (citation) => {
+    if (citation.targetTable && citation.filters) {
+      onOpen(citation.targetTable, citation.filters, undefined, citation.completeKey === true);
+      return true;
+    }
+    return false;
+  };
+}
+
 function resolveCandidateRoute(
   rec: Record<string, unknown>,
   row: Row | undefined,
   navigationSpec: Navigation | undefined,
+  fromLabel?: string,
 ): CandidateRouteResolution {
   if (!navigationSpec || !row) return { status: 'none', candidateCount: 0 };
   const status = rec.target_status;
@@ -1095,13 +1137,10 @@ function resolveCandidateRoute(
         value: values[i],
       }));
       const completeKey = target.completeKey === true;
-      const params = new URLSearchParams({ table: target.table });
-      if (completeKey) params.set('detail', '1');
-      if (filters.length) params.set('where', JSON.stringify(filters));
       matches.push({
         targetTable: target.table,
         filters,
-        href: `/?${params}`,
+        href: buildCitationRouteHref(target.table, filters, completeKey, fromLabel),
         completeKey,
       });
     }
@@ -1175,12 +1214,8 @@ export function resolveOccurrenceHref(
 export interface OccurrenceExtractionOptions {
   /** Bind spans to this exact displayed column/field name. */
   targetField?: string;
-  /** Exact displayed body string for `targetField` or `targetRendition` (enables fail-closed UTF-8 SHA-256 verification). */
+  /** Exact displayed body string for `targetField` or `targetRendition` (required for rendition SHA-256 verification). */
   targetText?: string;
-  /** Precomputed lowercase 64-hex SHA-256 digest of `targetText` (avoids re-hashing the same field across groups). */
-  bodySha256?: string;
-  /** Lazy provider for the lowercase 64-hex SHA-256 digest of `targetText`. */
-  getBodySha256?: () => string | undefined;
   /** Bind rendition-scoped spans to this exact named rendition (`uslm-block-boundaries/1`, etc.). */
   targetRendition?: string;
   /** Verify producer `text_sha256` / `text_rendition_sha256` matches this digest when present. */
@@ -1189,6 +1224,8 @@ export interface OccurrenceExtractionOptions {
   requireTextSha256?: boolean;
   /** Optional configured SpicyEngine origin (`https://...`) for resolving Engine-relative `/passage` and `/page` URLs. */
   engineOrigin?: string;
+  /** Optional source dataset label carried in both anchor `from` URL param and SPA `browse` navigation. */
+  fromLabel?: string;
   /** Optional parent row used to verify rendition bindings and construct candidate routes. */
   row?: Row;
   /** Optional owning Navigation spec for turning `target_candidates` into Explorer routes. */
@@ -1201,9 +1238,9 @@ export interface OccurrenceExtractionOptions {
  * Adapt producer citation occurrence payloads into verified `InlineCitationSpan`s.
  *
  * - Fails closed on missing, malformed, or mismatched `text_sha256` /
- *   `text_rendition_sha256` digests for producer records (verifying against
- *   `expectedTextSha256` and, when `targetText` or `row[targetField]` is
- *   supplied, against synchronous `sha256Hex(targetText)`).
+ *   `text_rendition_sha256` digests for producer records (always hashing
+ *   verified `targetText` bytes for rendition targets, never accepting caller-supplied
+ *   digest overrides in place of rendition text).
  * - Never silently picks candidate 0 for ambiguous legal targets (defers them
  *   to `SourceConnections`'s full candidate list).
  * - Chooses ONE destination per citation so `href` and click behavior match,
@@ -1218,7 +1255,14 @@ export function extractInlineCitationsFromOccurrences(
 ): InlineCitationSpan[] {
   const options: OccurrenceExtractionOptions =
     typeof optionsOrHrefFor === 'function' ? { hrefFor: optionsOrHrefFor } : (optionsOrHrefFor ?? {});
+  return extractOccurrencesInternal(occurrences, options);
+}
 
+function extractOccurrencesInternal(
+  occurrences: readonly unknown[],
+  options: OccurrenceExtractionOptions,
+  internalGetBodySha?: () => string | undefined,
+): InlineCitationSpan[] {
   // If caller supplied a non-empty expectedTextSha256 that is malformed, fail closed immediately.
   const hasExpectedShaInput =
     options.expectedTextSha256 !== undefined && options.expectedTextSha256 !== null && options.expectedTextSha256 !== '';
@@ -1227,15 +1271,20 @@ export function extractInlineCitationsFromOccurrences(
     return [];
   }
 
-  let computedBodySha: string | undefined = options.bodySha256
-    ? normalizeSha256(options.bodySha256)
-    : undefined;
-  let bodyShaComputed = computedBodySha !== undefined;
+  const isRenditionTarget = Boolean(options.targetRendition);
+  // Rendition verification MUST hash non-empty supplied `targetText` bytes directly;
+  // never trust a cached/override digest without actual rendition text.
+  if (isRenditionTarget && (typeof options.targetText !== 'string' || options.targetText.length === 0)) {
+    return [];
+  }
+
+  let computedBodySha: string | undefined;
+  let bodyShaComputed = false;
   const getBodySha = (): string | undefined => {
     if (bodyShaComputed) return computedBodySha;
     bodyShaComputed = true;
-    if (options.getBodySha256) {
-      const provided = options.getBodySha256();
+    if (!isRenditionTarget && internalGetBodySha) {
+      const provided = internalGetBodySha();
       computedBodySha = provided ? normalizeSha256(provided) : undefined;
       return computedBodySha;
     }
@@ -1281,7 +1330,6 @@ export function extractInlineCitationsFromOccurrences(
     }
 
     // 2. Determine offset pair and offset unit based on producer shape & target coordinate system.
-    const isRenditionTarget = Boolean(options.targetRendition);
     const isNativeLegalCandidate =
       rec.cite_kind !== undefined ||
       rec.normalized_key !== undefined ||
@@ -1365,7 +1413,7 @@ export function extractInlineCitationsFromOccurrences(
 
     // 5. Choose ONE navigation destination per citation so anchor href and click
     //    behavior can never diverge; preserve ambiguity without selecting candidate 0.
-    const route = resolveCandidateRoute(rec, options.row, options.navigationSpec);
+    const route = resolveCandidateRoute(rec, options.row, options.navigationSpec, options.fromLabel);
     let safeHref: string | undefined;
     let internalRoute:
       | { targetTable: string; filters: Filter[]; completeKey: boolean }
@@ -1575,39 +1623,43 @@ export function extractFieldInlineCitations(
   const expectedTextSha256 = options.expectedTextSha256 ?? rowDigestForField(row, field);
   const targetText = options.targetText ?? rawFieldVal;
   let cachedSha: string | undefined;
-  const getBodySha256 =
-    options.getBodySha256 ??
-    (() => (cachedSha ??= options.bodySha256 ? normalizeSha256(options.bodySha256) : sha256Hex(targetText)));
+  const getBodySha256 = () => (cachedSha ??= sha256Hex(targetText));
 
   const spans: InlineCitationSpan[] = [];
   for (const entry of parsedOutgoing) {
     if (!entry.occurrences.length) continue;
     spans.push(
-      ...extractInlineCitationsFromOccurrences(entry.occurrences, {
-        ...options,
-        targetField: field,
-        targetText,
+      ...extractOccurrencesInternal(
+        entry.occurrences,
+        {
+          ...options,
+          targetField: field,
+          targetText,
+          expectedTextSha256,
+          requireTextSha256: options.requireTextSha256 ?? true,
+          row,
+          navigationSpec: entry.spec,
+        },
         getBodySha256,
-        expectedTextSha256,
-        requireTextSha256: options.requireTextSha256 ?? true,
-        row,
-        navigationSpec: entry.spec,
-      }),
+      ),
     );
   }
 
   const directOccurrences = parseRowCitationOccurrences(row.citation_occurrences);
   if (directOccurrences.length > 0) {
     spans.push(
-      ...extractInlineCitationsFromOccurrences(directOccurrences, {
-        ...options,
-        targetField: field,
-        targetText,
+      ...extractOccurrencesInternal(
+        directOccurrences,
+        {
+          ...options,
+          targetField: field,
+          targetText,
+          expectedTextSha256,
+          requireTextSha256: options.requireTextSha256 ?? true,
+          row,
+        },
         getBodySha256,
-        expectedTextSha256,
-        requireTextSha256: options.requireTextSha256 ?? true,
-        row,
-      }),
+      ),
     );
   }
 
@@ -1625,7 +1677,7 @@ export function indexRecordInlineCitations(
   columns: readonly { name: string }[],
   parsedOutgoing: readonly ParsedOutgoingOccurrences[],
   displayField?: (column: string, value: unknown) => string,
-  options: { engineOrigin?: string } = {},
+  options: { engineOrigin?: string; fromLabel?: string } = {},
 ): Map<string, InlineCitationSpan[]> {
   const byField = new Map<string, InlineCitationSpan[]>();
   const stringFields = new Set<string>();
@@ -1713,30 +1765,38 @@ export function indexRecordInlineCitations(
     if (outgoingGroups) {
       for (const group of outgoingGroups) {
         spans.push(
-          ...extractInlineCitationsFromOccurrences(group.items, {
-            targetField: field,
-            targetText: rawText,
+          ...extractOccurrencesInternal(
+            group.items,
+            {
+              targetField: field,
+              targetText: rawText,
+              expectedTextSha256,
+              requireTextSha256: true,
+              engineOrigin: options.engineOrigin,
+              fromLabel: options.fromLabel,
+              row,
+              navigationSpec: group.spec,
+            },
             getBodySha256,
-            expectedTextSha256,
-            requireTextSha256: true,
-            engineOrigin: options.engineOrigin,
-            row,
-            navigationSpec: group.spec,
-          }),
+          ),
         );
       }
     }
     if (fieldDirect?.length) {
       spans.push(
-        ...extractInlineCitationsFromOccurrences(fieldDirect, {
-          targetField: field,
-          targetText: rawText,
+        ...extractOccurrencesInternal(
+          fieldDirect,
+          {
+            targetField: field,
+            targetText: rawText,
+            expectedTextSha256,
+            requireTextSha256: true,
+            engineOrigin: options.engineOrigin,
+            fromLabel: options.fromLabel,
+            row,
+          },
           getBodySha256,
-          expectedTextSha256,
-          requireTextSha256: true,
-          engineOrigin: options.engineOrigin,
-          row,
-        }),
+        ),
       );
     }
     if (spans.length > 0) {

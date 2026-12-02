@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import type { Dataset, Filter, Row, Join } from '../lib/catalog';
 import { pretty, display, related, isIncomingJoin, joinTarget, connectionFilters, connectionLabel } from '../lib/catalog';
 import {
+  createCitationClickHandler,
   extractFieldInlineCitations,
   normalizeSemanticRole,
   parseMarkParam,
@@ -155,7 +156,7 @@ export function SourceConnections({
   const passageCitations: InlineCitationSpan[] = hasPassage
     ? inlineCitations !== undefined
       ? [...inlineCitations]
-      : extractFieldInlineCitations(current, 'record_entry_text', outgoingEntries)
+      : extractFieldInlineCitations(current, 'record_entry_text', outgoingEntries, { fromLabel: table.label })
     : [];
 
   const parsedMarkRange = typeof mark === 'string' ? parseMarkParam(mark) : mark ?? null;
@@ -164,13 +165,7 @@ export function SourceConnections({
     : null;
 
   const handleCiteClick = passageCitations.some((c) => c.targetTable && c.filters)
-    ? (citation: InlineCitationSpan) => {
-        if (citation.targetTable && citation.filters) {
-          onOpen(citation.targetTable, citation.filters, undefined, citation.completeKey === true);
-          return true;
-        }
-        return false;
-      }
+    ? createCitationClickHandler(onOpen)
     : undefined;
 
   return <details ref={containerRef} className="record-connections" open>

@@ -503,55 +503,65 @@ test('F1, F3, F4 & F7: producer shapes enforce verified digest/slice bounds, Eng
     ],
   };
   const parsedOutgoing = [{ spec: nlrSpec, ...readNavigationSource(nlrSpec, nlrNoteRow) }];
+  const fromLabel = 'Native legal references';
   const textSpans = inline.indexRecordInlineCitations(
     nlrNoteRow,
     [{ name: 'text' }, { name: 'source_path' }],
     parsedOutgoing,
     recordText,
+    { fromLabel },
   ).get('text') ?? [];
   assert.equal(textSpans.length, 2);
 
-  // F4: Single destination owns BOTH href and click behavior (conflicting `url` never overrides Explorer href).
+  // F4 & F5: Single destination owns BOTH href and click behavior (including `from` context so
+  // plain clicks and modified/direct opens reach identical URL & LocationState!).
   const singleSpan = textSpans[0];
   assert.equal(singleSpan.start_offset, 11);
   assert.equal(singleSpan.end_offset, 27);
   assert.equal(singleSpan.cite, '26 USC 152(c)');
   assert.equal(singleSpan.completeKey, true);
   assert.doesNotMatch(singleSpan.href ?? '', /conflicting\.example/);
-  const expectedHref = explorerLocation.makeHref({
+  const expectedLocation = {
     id: singleSpan.targetTable,
     filters: singleSpan.filters,
     cursor: 0,
     view: 'records',
     detail: singleSpan.completeKey,
-  });
-  assert.equal(singleSpan.href, expectedHref, 'inline anchor href must match normal click destination with detail=1');
-
-  // F4: Exercise actual click handler parity + modifier-click preservation!
-  const browseCalls = [];
-  const citeClickHandler = (citation) => {
-    if (citation.targetTable && citation.filters) {
-      browseCalls.push({
-        id: citation.targetTable,
-        filters: citation.filters,
-        detail: citation.completeKey === true,
-      });
-      return true;
-    }
-    return false;
+    from: fromLabel,
   };
+  const expectedHref = explorerLocation.makeHref(expectedLocation);
+  assert.equal(singleSpan.href, expectedHref, 'inline anchor href must match Explorer browse location including detail=1 and from');
+
+  // F4 & F5: Exercise the actual production click handler (`createCitationClickHandler(browse)`) + modifier clicks!
+  const navigatedLocations = [];
+  const productionBrowse = (id, filters, connection, detail) => {
+    navigatedLocations.push({
+      id,
+      filters,
+      connection,
+      cursor: 0,
+      view: 'records',
+      from: fromLabel,
+      detail: detail && !connection || undefined,
+    });
+  };
+  const citeClickHandler = inline.createCitationClickHandler(productionBrowse);
   let prevented = false;
   assert.equal(
     handleInlineCitationClick({ button: 0, preventDefault: () => { prevented = true; } }, singleSpan, citeClickHandler),
     true,
   );
   assert.equal(prevented, true);
-  assert.equal(browseCalls.length, 1);
+  assert.equal(navigatedLocations.length, 1);
   assert.equal(
-    explorerLocation.makeHref({ id: browseCalls[0].id, filters: browseCalls[0].filters, cursor: 0, view: 'records', detail: browseCalls[0].detail }),
+    explorerLocation.makeHref(navigatedLocations[0]),
     singleSpan.href,
-    'plain left-click destination must equal anchor href',
+    'plain left-click via createCitationClickHandler(browse) must produce the exact same URL as anchor href',
   );
+  // Both plain click and direct/modified open parse to identical LocationState (detail=true, from=fromLabel).
+  const parsedFromAnchor = explorerLocation.readLocation(singleSpan.href.slice(1));
+  assert.equal(parsedFromAnchor.detail, true);
+  assert.equal(parsedFromAnchor.from, fromLabel);
   for (const modEvent of [
     { button: 0, metaKey: true },
     { button: 0, ctrlKey: true },
@@ -567,7 +577,7 @@ test('F1, F3, F4 & F7: producer shapes enforce verified digest/slice bounds, Eng
     );
     assert.equal(modPrevented, false);
   }
-  assert.equal(browseCalls.length, 1, 'modifier clicks must not invoke SPA browse handler');
+  assert.equal(navigatedLocations.length, 1, 'modifier clicks must not invoke SPA browse handler');
 
   // F4: When RecordText receives onCiteClick for a field with BOTH a routed citation and an ambiguous sibling,
   //     the routed citation renders <a> and the ambiguous sibling renders descriptive <span tabindex="0"> (NEVER <button>!).
@@ -675,6 +685,18 @@ test('F1, F3, F4 & F7: producer shapes enforce verified digest/slice bounds, Eng
     }),
     [],
     'rendition extraction without full targetText bytes must fail closed',
+  );
+  // F6: Even if caller passes a matching digest override without targetText, rendition extraction MUST still fail closed!
+  assert.deepEqual(
+    inline.extractInlineCitationsFromOccurrences(nlrNoteRow.target_candidates, {
+      targetRendition: 'uslm-block-boundaries/1',
+      expectedTextSha256: renditionSha,
+      bodySha256: renditionSha,
+      getBodySha256: () => renditionSha,
+      row: nlrNoteRow,
+    }),
+    [],
+    'rendition extraction must reject caller-supplied digest override when targetText is omitted',
   );
   assert.deepEqual(
     inline.extractInlineCitationsFromOccurrences(nlrNoteRow.target_candidates, {
