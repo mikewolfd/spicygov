@@ -355,15 +355,6 @@
         "The source lacks unpublished D.C. Circuit decisions from April 2001 through July 2020."
       ]
     },
-    "court_opinion_pdf_extractions": {
-      "label": "Selected court opinion PDF text",
-      "summary": "Extracts text from selected court opinion PDFs, checking each downloaded file against CourtListener\u2019s recorded file.",
-      "scope": "Covers one selected group of PDFs, not the full opinion index. Different file versions remain separate.",
-      "gaps": [
-        "This extracted text is separate from CourtListener\u2019s own text fields.",
-        "An absent opinion does not mean its PDF or text is unavailable elsewhere."
-      ]
-    },
     "court_opinions": {
       "label": "Court opinion index",
       "summary": "Indexes CourtListener opinions by decision, opinion type and author, using its bulk export.",

@@ -52,20 +52,6 @@
       "reason": "Matches the publisher identity and the exact source snapshot used for resolution. A newer source snapshot is not interchangeable."
     },
     {
-      "child": "court_opinion_pdf_extractions",
-      "child_columns": [
-        "opinion_id",
-        "native_sha1"
-      ],
-      "parent": "court_opinions",
-      "parent_columns": [
-        "opinion_id",
-        "sha1"
-      ],
-      "kind": "complete",
-      "reason": "The original opinion ID and its held native body digest identify the input. Preserve both fields so a later changed source body cannot be presented as the extraction input. Parent keys were unique in the complete selected inputs checked on 2026-10-03; this is a dated observation, not a coverage or future-uniqueness guarantee."
-    },
-    {
       "child": "court_citation_map",
       "child_columns": [
         "citing_opinion_id",

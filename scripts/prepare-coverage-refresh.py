@@ -22,7 +22,7 @@ from publication_census import census_digest, load, path as publication_path
 ROOT = Path(__file__).resolve().parents[1]
 HELD_UNCHANGED = ('comments', 'comments_index', 'court_opinions', 'court_citation_map',
                   'court_citations', 'court_parentheticals', 'court_opinion_clusters',
-                  'court_docket_groups', 'court_opinion_pdf_extractions',
+                  'court_docket_groups',
                   'fec_receipts', 'fec_source_records', 'fec_intercommittee_transactions',
                   'uscode_edition_sections', 'comment_attributes', 'document_attributes', 'documents')
 spec = importlib.util.spec_from_file_location('coverage_builder', ROOT / 'scripts/build-coverage-maps.py')

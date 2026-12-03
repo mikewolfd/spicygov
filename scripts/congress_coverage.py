@@ -400,7 +400,8 @@ class _Unresolved(ValueError):
     """A retained source occurrence cannot be found; the rows stay unplaced. args[0] names the reason."""
 
 
-_ABSENT_KEY_REASON = {'court_opinion_derived_pdf': 'court PDF extraction without body id'}
+_ABSENT_KEY_REASON = {}
+_RETIRED_CITATION_KINDS = frozenset({'court_opinion_derived_pdf'})
 
 
 def _citation_scope(conn, table_id, table, dim, inputs):
@@ -453,11 +454,12 @@ def _citation_scope(conn, table_id, table, dim, inputs):
             date,=one(source,['package_id','text_sha256'],[key,text_sha],['date_issued'])
             result={'date':date,'source':source['recordUrl'],'attribution':'retained print issue date'}
         else:
+            if kind in _RETIRED_CITATION_KINDS:raise _Unresolved('retired citation source')
             state=state_by_key.get(cache_key)
             if not state:raise _Unresolved('no retained input receipt')
             _,_,_,family,generation,input_sha=state
             if not re.fullmatch(r'sha256:[a-f0-9]{64}',generation or ''):raise ValueError('Citation source generation is unpinned')
-            names_by_kind={'bill_section':'bill_sections','report_section':'report_sections','lobbying_activity':'lobbying_activities','communication_authority':'house_communications','communication_report_nature':'house_communications','communication_record_entry':'house_communications','court_opinion_derived_pdf':'court_opinion_pdf_extractions'}
+            names_by_kind={'bill_section':'bill_sections','report_section':'report_sections','lobbying_activity':'lobbying_activities','communication_authority':'house_communications','communication_report_nature':'house_communications','communication_record_entry':'house_communications'}
             if kind not in names_by_kind:raise ValueError('Unsupported retained citation source kind: '+str(kind))
             source=retained(family,generation,names_by_kind[kind],published=kind=='bill_section')
             if len(source['members'])!=1 or source['members'][0]['sha256']!=input_sha:
@@ -468,8 +470,7 @@ def _citation_scope(conn, table_id, table, dim, inputs):
             if kind=='bill_section':keys=['bill_id','version_code','source' if 'source' in columns else 'printing_id','seq'];body='body'
             elif kind=='report_section':keys=['package_id','part_id','seq','last_modified'] if len(values)==4 else ['package_id','part_id','seq'];body='body'
             elif kind=='lobbying_activity':keys=['filing_uuid','activity_index'];body='description'
-            elif kind.startswith('communication_'):keys=['congress','communication_type','number'];body={'communication_authority':'legal_authority','communication_report_nature':'report_nature','communication_record_entry':'record_entry_text'}[kind]
-            else:keys=['opinion_id','source_sha256'] if len(values)==2 else ['opinion_body_id'];body='text_content'
+            else:keys=['congress','communication_type','number'];body={'communication_authority':'legal_authority','communication_report_nature':'report_nature','communication_record_entry':'record_entry_text'}[kind]
             if kind=='bill_section' and len(values)==4 and str(values[2]).startswith('printing:') and 'printing_id' not in columns:raise _Unresolved('bill section without printing_id')
             if len(keys)!=len(values):raise ValueError('Citation key does not match its retained source schema')
             text,=one(source,keys,values,[body])
@@ -484,12 +485,6 @@ def _citation_scope(conn, table_id, table, dim, inputs):
                 result['date']=date
             elif kind=='lobbying_activity':
                 filing=one(source,keys,values,['filing_uuid'])[0];filings=retained(family,generation,'lobbying_filings');year,period=one(filings,['filing_uuid'],[filing],['filing_year','filing_period']);result.update(year=str(year),period=period,attribution='exact retained lobbying reporting period')
-            else:
-                cluster=one(source,keys,values,['cluster_id'])[0];snap=source['artifact']['spec'].get('readSnapshot',{}).get('families',{}).get('court-opinion-clusters')
-                if not snap:raise ValueError('Court text input lacks original cluster context snapshot')
-                clusters=retained('court-opinion-clusters',snap['artifactDigest'],'court_opinion_clusters');descriptor=snap['tables']['court_opinion_clusters.parquet']
-                if (len(clusters['members'])!=1 or clusters['members'][0]['sha256']!=descriptor['sha256'] or clusters['rows']!=descriptor['rows']):raise ValueError('Court context table differs from its saved snapshot')
-                date,approximate=one(clusters,['cluster_id'],[cluster],['date_filed','date_filed_is_approximate']);result.update(date=date,approximate=str(approximate).lower() not in ('false','f','0'),attribution='contextual filing date from original saved read snapshot; not a declared acquisition parent',context=clusters['recordUrl'])
         context_cache[cache_key]=result;return result
     buckets,years,placed,coarse,unresolved=defaultdict(int),defaultdict(int),0,0,defaultdict(int)
     overlapping=False
