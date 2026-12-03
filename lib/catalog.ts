@@ -11,6 +11,7 @@ export { DATA_BASE } from './publication-evidence';
 export type Row = Record<string, unknown>;
 export type Filter = { column: string; value: string; values?: string[] };
 export type Member = { url: string; rows: number; byteSize: number; sha256?: string; etag?: string };
+export type MemberManifestRef = { key: string; sha256: string; byteSize: number };
 export type CoverageInput = { id: string; url: string; rows: number; byteSize: number; sha256: string; etag: string };
 export type RulemakingSnapshot = {
   pointer: Record<string, unknown>; manifestDefinitionDigest: string; generationId: string;
@@ -31,6 +32,10 @@ export type Dataset = {
   bytes: number;
   columns: { name: string; type: string; description: string }[];
   members: Member[];
+  partitionColumns?: string[];
+  memberCount?: number;
+  memberManifest?: MemberManifestRef;
+  prefix?: string;
   coverageInputs?: CoverageInput[];
   rulemakingSnapshot?: RulemakingSnapshot;
   published?: string;
@@ -122,6 +127,186 @@ export function groupFor(id: string) {
     return "Law & courts";
   return "Regulation";
 }
+const MANIFEST_KEY_RE = /^[a-z][a-z0-9_.-]*\.json$/;
+const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
+const PARTITION_COL_RE = /^[a-z][a-z0-9_-]*$/;
+const PARTITION_VAL_RE = /^[A-Za-z0-9_.-]+$/;
+const PART_FILE_RE = /^part-\d{6}\.parquet$/;
+const MAX_MANIFEST_BYTES = 64 * 1024 * 1024;
+
+function isSafeManifestRef(value: unknown): value is MemberManifestRef {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const ref = value as Record<string, unknown>;
+  return (
+    typeof ref.key === "string" &&
+    !ref.key.includes("..") &&
+    MANIFEST_KEY_RE.test(ref.key) &&
+    typeof ref.sha256 === "string" &&
+    DIGEST_RE.test(ref.sha256) &&
+    typeof ref.byteSize === "number" &&
+    Number.isSafeInteger(ref.byteSize) &&
+    ref.byteSize >= 1 &&
+    ref.byteSize <= MAX_MANIFEST_BYTES
+  );
+}
+
+async function sha256Digest(bytes: ArrayBuffer): Promise<string> {
+  const hash = await crypto.subtle.digest("SHA-256", bytes);
+  return (
+    "sha256:" +
+    [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("")
+  );
+}
+
+async function fetchPinnedManifest(
+  url: string,
+  ref: MemberManifestRef,
+  signal?: AbortSignal,
+): Promise<ArrayBuffer> {
+  const response = await fetch(url, { signal, cache: "force-cache" });
+  if (!response.ok)
+    throw new Error(`The dataset member manifest could not be reached (${response.status}).`);
+  const contentLength = response.headers.get("content-length");
+  if (contentLength !== null && Number(contentLength) > MAX_MANIFEST_BYTES)
+    throw new Error("The dataset member manifest exceeds its byte limit.");
+  const bytes = await response.arrayBuffer();
+  if (bytes.byteLength !== ref.byteSize || bytes.byteLength > MAX_MANIFEST_BYTES)
+    throw new Error("The dataset member manifest size differs from the publication index.");
+  if ((await sha256Digest(bytes)) !== ref.sha256)
+    throw new Error("The dataset member manifest digest differs from the publication index.");
+  return bytes;
+}
+
+export async function parseExternalTableMembers(
+  tableKey: string,
+  table: {
+    rows: number;
+    byteSize: number;
+    columns: [string, string][];
+    partitionColumns?: string[];
+    memberCount?: number;
+    memberManifest?: MemberManifestRef;
+  },
+  prefix: string,
+  manifestBytes: ArrayBuffer,
+  dataBase = DATA_BASE,
+): Promise<Member[]> {
+  if (!isSafeManifestRef(table.memberManifest))
+    throw new Error(`Invalid memberManifest reference for ${tableKey}.`);
+  if (!Number.isSafeInteger(table.memberCount) || (table.memberCount ?? 0) < 1)
+    throw new Error(`Invalid memberCount for ${tableKey}.`);
+  const partCols = table.partitionColumns;
+  const declaredCols = new Set(table.columns.map(([name]) => name));
+  if (
+    !Array.isArray(partCols) ||
+    !partCols.length ||
+    new Set(partCols).size !== partCols.length ||
+    !partCols.every((col) => typeof col === "string" && PARTITION_COL_RE.test(col) && declaredCols.has(col))
+  ) {
+    throw new Error(`Invalid partitionColumns for ${tableKey}.`);
+  }
+  if (manifestBytes.byteLength !== table.memberManifest.byteSize || manifestBytes.byteLength > MAX_MANIFEST_BYTES)
+    throw new Error(`Member manifest byteSize mismatch for ${tableKey}.`);
+  if ((await sha256Digest(manifestBytes)) !== table.memberManifest.sha256)
+    throw new Error(`Member manifest digest mismatch for ${tableKey}.`);
+  const doc = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(manifestBytes)) as Record<string, unknown>;
+  if (
+    !doc ||
+    typeof doc !== "object" ||
+    doc.format !== "spicy-artifact-members" ||
+    doc.formatVersion !== "1.0" ||
+    !Array.isArray(doc.members)
+  ) {
+    throw new Error(`Unsupported member manifest format for ${tableKey}.`);
+  }
+  const tableName = tableKey.replace(/\.parquet$/, "");
+  const tablePrefix = `${tableName}/`;
+  const matched: { objectKey: string; sha256: string; byteSize: number; recordCount: number }[] = [];
+  for (const raw of doc.members) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw))
+      throw new Error(`Malformed member manifest entry for ${tableKey}.`);
+    const item = raw as Record<string, unknown>;
+    if (item.role !== "table") continue;
+    if (typeof item.objectKey !== "string" || item.objectKey === "etl_receipts.parquet") continue;
+    if (!item.objectKey.startsWith(tablePrefix)) continue;
+    if (
+      typeof item.sha256 !== "string" ||
+      !DIGEST_RE.test(item.sha256) ||
+      typeof item.byteSize !== "number" ||
+      !Number.isSafeInteger(item.byteSize) ||
+      item.byteSize < 0 ||
+      typeof item.recordCount !== "number" ||
+      !Number.isSafeInteger(item.recordCount) ||
+      item.recordCount < 0
+    ) {
+      throw new Error(`Invalid member descriptor in manifest for ${tableKey}.`);
+    }
+    matched.push({
+      objectKey: item.objectKey,
+      sha256: item.sha256,
+      byteSize: item.byteSize,
+      recordCount: item.recordCount,
+    });
+  }
+  matched.sort((a, b) => (a.objectKey < b.objectKey ? -1 : a.objectKey > b.objectKey ? 1 : 0));
+  if (matched.length !== table.memberCount)
+    throw new Error(`Member manifest count differs from publication index for ${tableKey}.`);
+  const seen = new Set<string>();
+  let totalRows = 0;
+  let totalBytes = 0;
+  const members: Member[] = [];
+  for (const item of matched) {
+    if (seen.has(item.objectKey)) throw new Error(`Duplicate member key in manifest for ${tableKey}.`);
+    seen.add(item.objectKey);
+    const segments = item.objectKey.split("/");
+    if (segments.length !== partCols.length + 2 || segments[0] !== tableName)
+      throw new Error(`Member key differs from declared partitionColumns for ${tableKey}.`);
+    const fileName = segments[segments.length - 1];
+    if (!PART_FILE_RE.test(fileName))
+      throw new Error(`Invalid split member filename in manifest for ${tableKey}.`);
+    for (let i = 0; i < partCols.length; i++) {
+      const seg = segments[i + 1];
+      const eq = seg.indexOf("=");
+      if (eq < 1) throw new Error(`Invalid partition directory in manifest for ${tableKey}.`);
+      const col = seg.slice(0, eq);
+      const val = seg.slice(eq + 1);
+      if (col !== partCols[i] || !PARTITION_VAL_RE.test(val) || val === "." || val === "..")
+        throw new Error(`Member key differs from its declared partition for ${tableKey}.`);
+    }
+    totalRows += item.recordCount;
+    totalBytes += item.byteSize;
+    members.push({
+      url: `${dataBase}/${prefix}/${item.objectKey}`,
+      rows: item.recordCount,
+      byteSize: item.byteSize,
+      sha256: item.sha256,
+    });
+  }
+  if (totalRows !== table.rows || totalBytes !== table.byteSize)
+    throw new Error(`Member manifest totals differ from publication index for ${tableKey}.`);
+  return members;
+}
+
+export async function ensureTableMembers(table: Dataset, signal?: AbortSignal): Promise<Dataset> {
+  if (table.members.length > 0 || !table.memberManifest || !table.prefix) return table;
+  const url = `${DATA_BASE}/${table.prefix}/${table.memberManifest.key}`;
+  const bytes = await fetchPinnedManifest(url, table.memberManifest, signal);
+  const members = await parseExternalTableMembers(
+    `${table.id}.parquet`,
+    {
+      rows: table.rows,
+      byteSize: table.bytes,
+      columns: (table.physicalColumns ?? table.columns).map((c) => [c.name, c.type] as [string, string]),
+      partitionColumns: table.partitionColumns,
+      memberCount: table.memberCount,
+      memberManifest: table.memberManifest,
+    },
+    table.prefix,
+    bytes,
+  );
+  return { ...table, members };
+}
+
 export async function loadCatalog(signal?: AbortSignal): Promise<Dataset[]> {
   const response = await fetch(`${DATA_BASE}/publication.v2.json`, {
     signal,
@@ -137,6 +322,40 @@ export async function loadCatalog(signal?: AbortSignal): Promise<Dataset[]> {
   };
   if (index.version !== 2 || !index.families)
     throw new Error("The published catalog has an unsupported format.");
+
+  // Collect and deduplicate externalized per-family member manifests so multi-table
+  // partitioned families fetch their immutable members.json at most once, in parallel.
+  const pendingManifests = new Map<string, { url: string; ref: MemberManifestRef }>();
+  for (const family of Object.values(index.families) as any[]) {
+    for (const table of Object.values(family.tables ?? {}) as any[]) {
+      if (table.members && table.memberManifest)
+        throw new Error("The published catalog contains both inline members and memberManifest.");
+      if (table.memberManifest && table.sha256 !== undefined)
+        throw new Error("The published catalog contains both sha256 and memberManifest.");
+      if (!table.members && table.memberManifest) {
+        if (!isSafeManifestRef(table.memberManifest))
+          throw new Error("The published catalog contains an invalid memberManifest reference.");
+        const cacheKey = `${family.prefix}/${table.memberManifest.key}#${table.memberManifest.sha256}`;
+        if (!pendingManifests.has(cacheKey)) {
+          pendingManifests.set(cacheKey, {
+            url: `${DATA_BASE}/${family.prefix}/${table.memberManifest.key}`,
+            ref: table.memberManifest,
+          });
+        }
+      }
+    }
+  }
+  const manifestBytesByKey = new Map<string, ArrayBuffer>();
+  if (pendingManifests.size > 0) {
+    const fetched = await Promise.all(
+      [...pendingManifests.entries()].map(async ([cacheKey, { url, ref }]) => [
+        cacheKey,
+        await fetchPinnedManifest(url, ref, signal),
+      ] as const),
+    );
+    for (const [cacheKey, bytes] of fetched) manifestBytesByKey.set(cacheKey, bytes);
+  }
+
   const tables: Dataset[] = [];
   for (const [familyId, family] of Object.entries(index.families) as [string, any][])
     for (const [key, table] of Object.entries(family.tables) as [
@@ -144,9 +363,33 @@ export async function loadCatalog(signal?: AbortSignal): Promise<Dataset[]> {
       any,
     ][]) {
       const id = key.replace(/\.parquet$/, "");
+      let members: Member[];
+      if (table.members) {
+        members = table.members.map((member: any) => ({
+          url: `${DATA_BASE}/${family.prefix}/${member.key}`,
+          rows: member.rows,
+          byteSize: member.byteSize,
+          sha256: member.sha256,
+          etag: member.etag,
+        }));
+      } else if (table.memberManifest) {
+        const cacheKey = `${family.prefix}/${table.memberManifest.key}#${table.memberManifest.sha256}`;
+        const bytes = manifestBytesByKey.get(cacheKey);
+        if (!bytes) throw new Error(`Missing resolved member manifest for ${key}.`);
+        members = await parseExternalTableMembers(key, table, family.prefix, bytes, DATA_BASE);
+      } else {
+        members = [{
+          url: `${DATA_BASE}/${family.prefix}/${key}`,
+          rows: table.rows,
+          byteSize: table.byteSize,
+          sha256: table.sha256,
+          etag: table.etag,
+        }];
+      }
       tables.push({
         id,
         family: familyId,
+        prefix: family.prefix,
         label: tableTitle(id, pretty(id)), summary: "", coverage: "", kind: "published",
         metadataState: "loading", sources: [], inputs: [], modelGenerated: false, connectionNotes: [], artifactDigest: family.artifactDigest, logicalId: family.logicalId,
         publication: generationEvidence(family.prefix, family.etlReceipts, id),
@@ -157,13 +400,10 @@ export async function loadCatalog(signal?: AbortSignal): Promise<Dataset[]> {
           type,
           description: "",
         })),
-        members: (table.members ?? [{ key, ...table }]).map((member: any) => ({
-          url: `${DATA_BASE}/${family.prefix}/${member.key}`,
-          rows: member.rows,
-          byteSize: member.byteSize,
-          sha256: member.sha256,
-          etag: member.etag,
-        })),
+        members,
+        ...(table.partitionColumns ? { partitionColumns: table.partitionColumns } : {}),
+        ...(table.memberCount !== undefined ? { memberCount: table.memberCount } : {}),
+        ...(table.memberManifest ? { memberManifest: table.memberManifest } : {}),
         published: validDate(family.publishedAt),
         group: groupFor(id),
       });

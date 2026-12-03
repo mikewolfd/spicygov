@@ -9,12 +9,21 @@ import re
 import subprocess
 
 BASE = 'https://data.spicygov.ai'
+MAX_MANIFEST_BYTES = 64 * 1024 * 1024
+MANIFEST_KEY_RE = re.compile(r'[a-z][a-z0-9_.-]*\.json')
+PART_NAME_RE = re.compile(r'part-\d{6}\.parquet')
+PARTITION_COL_RE = re.compile(r'[a-z][a-z0-9_-]*')
+PARTITION_VAL_RE = re.compile(r'[A-Za-z0-9_.-]+')
+
+
+def fetch_bytes(key):
+    path(key)
+    return subprocess.check_output(
+        ['curl', '-fsSL', '--retry', '2', '--max-time', '60', '-A', 'spicygov-publication-census/1.0', BASE + '/' + key])
 
 
 def fetch(key):
-    path(key)
-    return json.loads(subprocess.check_output(
-        ['curl', '-fsSL', '--retry', '2', '--max-time', '60', BASE + '/' + key]))
+    return json.loads(fetch_bytes(key))
 
 
 def path(value):
@@ -64,11 +73,88 @@ def inputs_fingerprint(table):
     return json.dumps(paired, separators=(',', ':'))
 
 
-def core_tables(index):
+def _resolve_externalized_members(id, file, prefix, table, *, fetcher, manifest_cache):
+    manifest_ref = table.get('memberManifest')
+    member_count = table.get('memberCount')
+    part_cols = table.get('partitionColumns')
+    declared_cols = {pair[0] for pair in table['columns']}
+    if (not isinstance(manifest_ref, dict) or set(manifest_ref) != {'key', 'sha256', 'byteSize'}
+            or not isinstance(manifest_ref.get('key'), str) or '..' in manifest_ref['key']
+            or not MANIFEST_KEY_RE.fullmatch(manifest_ref['key'])
+            or not digest(manifest_ref.get('sha256'))
+            or not manifest_ref['sha256'].startswith('sha256:')
+            or not size(manifest_ref.get('byteSize'))
+            or manifest_ref['byteSize'] < 1 or manifest_ref['byteSize'] > MAX_MANIFEST_BYTES
+            or not size(member_count) or member_count < 1
+            or not isinstance(part_cols, list) or not part_cols
+            or len(set(part_cols)) != len(part_cols)
+            or not all(isinstance(col, str) and PARTITION_COL_RE.fullmatch(col) and col in declared_cols for col in part_cols)):
+        raise ValueError('Invalid externalized publication memberManifest: ' + id)
+    remote_key = prefix + '/' + manifest_ref['key']
+    cache_key = (remote_key, manifest_ref['sha256'])
+    if cache_key in manifest_cache:
+        doc = manifest_cache[cache_key]
+    else:
+        if fetcher is fetch:
+            raw = fetch_bytes(remote_key)
+        else:
+            fetched = fetcher(remote_key)
+            if isinstance(fetched, (bytes, bytearray)):
+                raw = bytes(fetched)
+            elif isinstance(fetched, dict):
+                raw = json.dumps(fetched, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+            else:
+                raise ValueError('Invalid member manifest payload: ' + id)
+        if len(raw) != manifest_ref['byteSize'] or len(raw) > MAX_MANIFEST_BYTES:
+            raise ValueError('Member manifest byteSize mismatch: ' + id)
+        if 'sha256:' + hashlib.sha256(raw).hexdigest() != manifest_ref['sha256']:
+            raise ValueError('Member manifest sha256 mismatch: ' + id)
+        doc = json.loads(raw)
+        if (not isinstance(doc, dict) or doc.get('format') != 'spicy-artifact-members'
+                or doc.get('formatVersion') != '1.0' or not isinstance(doc.get('members'), list)):
+            raise ValueError('Unsupported member manifest format: ' + id)
+        manifest_cache[cache_key] = doc
+    table_prefix = id + '/'
+    resolved = []
+    for item in doc['members']:
+        if not isinstance(item, dict):
+            raise ValueError('Invalid manifest member entry: ' + id)
+        if item.get('role') != 'table':
+            continue
+        obj_key = item.get('objectKey')
+        if not isinstance(obj_key, str) or obj_key == 'etl_receipts.parquet' or not obj_key.startswith(table_prefix):
+            continue
+        if (not size(item.get('recordCount')) or not size(item.get('byteSize'))
+                or not digest(item.get('sha256'))):
+            raise ValueError('Invalid manifest member counts or digest: ' + id)
+        segments = obj_key.split('/')
+        if len(segments) != len(part_cols) + 2 or segments[0] != id or not PART_NAME_RE.fullmatch(segments[-1]):
+            raise ValueError('Manifest member key differs from partition layout: ' + id)
+        partition = {}
+        for col, seg in zip(part_cols, segments[1:-1]):
+            name, sep, val = seg.partition('=')
+            if not sep or name != col or not PARTITION_VAL_RE.fullmatch(val) or val in ('.', '..'):
+                raise ValueError('Manifest member partition differs from declared columns: ' + id)
+            partition[col] = val
+        resolved.append({
+            'key': obj_key,
+            'sha256': item['sha256'],
+            'byteSize': item['byteSize'],
+            'rows': item['recordCount'],
+            'partition': partition,
+        })
+    resolved.sort(key=lambda m: m['key'])
+    if len(resolved) != member_count:
+        raise ValueError('Member manifest count differs from publication index: ' + id)
+    return resolved
+
+
+def core_tables(index, *, fetcher=fetch):
     if (not isinstance(index, dict) or index.get('format') != 'spicy-regs-publication'
             or index.get('version') != 2 or not isinstance(index.get('families'), dict)):
         raise ValueError('Unsupported main publication')
     result = {}
+    manifest_cache = {}
     for family_id, family in index['families'].items():
         if (not re.fullmatch(r'[a-z0-9-]+', family_id) or not isinstance(family, dict)
                 or not isinstance(family.get('artifactDigest'), str)
@@ -83,8 +169,16 @@ def core_tables(index):
             if id in result or not isinstance(table, dict) or not size(table.get('rows')) or not size(table.get('byteSize')):
                 raise ValueError('Duplicate table or invalid publication counts: ' + id)
             columns = schema(table.get('columns'))
-            members = table.get('members')
-            if members is None:
+            if ('members' in table and 'memberManifest' in table) or ('sha256' in table and 'memberManifest' in table):
+                raise ValueError('Ambiguous publication member declaration: ' + id)
+            if 'members' in table:
+                members = table['members']
+            elif 'memberManifest' in table:
+                members = _resolve_externalized_members(
+                    id, file, prefix, {**table, 'columns': columns},
+                    fetcher=fetcher, manifest_cache=manifest_cache,
+                )
+            else:
                 members = [{'key': file, **table}]
             if not isinstance(members, list) or not members:
                 raise ValueError('Missing publication members: ' + id)
@@ -181,8 +275,8 @@ def comments_tables(receipt):
     return result
 
 
-def census(index, pointer, manifest, comments):
-    result = core_tables(index)
+def census(index, pointer, manifest, comments, *, fetcher=fetch):
+    result = core_tables(index, fetcher=fetcher)
     # Sources gives the main publication precedence when a supplementary table migrates.
     for other in (rulemaking_tables(pointer, manifest), comments_tables(comments)):
         for id, table in other.items():
@@ -201,7 +295,7 @@ def load(fetcher=fetch):
         raise ValueError('Invalid rulemaking manifest path')
     manifest = fetcher(expected_key)
     comments = fetcher('comments-publication.json')
-    return index, census(index, pointer, manifest, comments)
+    return index, census(index, pointer, manifest, comments, fetcher=fetcher)
 
 
 def census_digest(tables):

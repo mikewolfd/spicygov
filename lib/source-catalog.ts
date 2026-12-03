@@ -15,7 +15,8 @@ export type CoverageStage = typeof coverageStages[number];
 export type CoverageMeasurement = { count: number; unit: string; routeId?: string; version?: string; evidenceBasis: string; scope: { collectionId?: string; table?: string; observationId?: string; capturedAt?: string; qualificationScope?: string }; period: { kind?: string; label?: string; start?: string; end?: string } | null };
 export type CatalogCoverage = { completenessDenominator: null; stages: Record<CoverageStage, { status: 'unknown' | 'evidence-recorded' | 'scope-withheld'; measurements: CoverageMeasurement[] }> };
 export type PublicationMember = { key: string; sha256: string; bytes: number; rows: number; partition: Record<string, string> };
-export type PublicationTable = { table: string; bytes: number; rows: number; sha256?: string; members?: PublicationMember[]; partitionColumns?: string[] };
+export type PublicationMemberManifest = { key: string; sha256: string; byteSize: number };
+export type PublicationTable = { table: string; bytes: number; rows: number; sha256?: string; members?: PublicationMember[]; memberCount?: number; memberManifest?: PublicationMemberManifest; partitionColumns?: string[] };
 export type PublicationObservation = { id: string; family: string; captureAt: string; familyPublishedAt: string; serverDate: string; responseSha256: string; artifactDigest: string; artifactPrefix: string; associationStatus: 'exact-family' | 'unqualified'; tables: PublicationTable[] };
 export type PublicationReconciliation = { scope: 'current' | 'historical'; version: string; status: 'verified' | 'missing_local_files' | 'missing_provenance' | 'conflicting_evidence'; sourceFiles: number; matchedSourceFiles: number; missingSourceFiles: number; capturedSourceFiles: number; inputClosureComplete: boolean; reasons: string[]; evidenceLinks: { label: string; url: string }[] };
 export type CatalogTable = { id: string; family: string; status: string; artifactDigest?: string; coverageNote?: string; coverageNoteMatch?: 'exact' | 'carried'; coverageNoteReviewedVersion?: string; publication?: PublicationReconciliation };
@@ -114,16 +115,24 @@ function validatePublicationObservations(raw: unknown) {
     const tables = array(row.tables);
     if (!tables.length) throw Error('Publication tables expected');
     tables.forEach(raw => {
-      const table = fields(raw, ['table','bytes','rows','sha256','members','partitionColumns'], false);
+      const table = fields(raw, ['table','bytes','rows','sha256','members','memberCount','memberManifest','partitionColumns'], false);
       path(table.table); number(table.bytes); number(table.rows);
-      if ((table.sha256 === undefined) === (table.members === undefined)) throw Error('Publication member identity expected');
-      if (table.sha256 !== undefined) { digest(table.sha256); if (table.partitionColumns !== undefined) throw Error('Unexpected publication partition columns'); }
+      const modes = [table.sha256 !== undefined, table.members !== undefined, table.memberManifest !== undefined].filter(Boolean).length;
+      if (modes !== 1) throw Error('Publication member identity expected');
+      if (table.sha256 !== undefined) { digest(table.sha256); if (table.partitionColumns !== undefined || table.memberCount !== undefined) throw Error('Unexpected publication partition columns'); }
       if (table.members !== undefined) {
+        if (table.memberCount !== undefined) throw Error('Unexpected publication memberCount with inline members');
         strings(table.partitionColumns); const columns = table.partitionColumns as string[]; if (!columns.length || new Set(columns).size !== columns.length) throw Error('Invalid publication partition columns');
         const members = array(table.members); if (!members.length) throw Error('Publication partition members expected');
         members.forEach(raw => { const member = fields(raw, ['key','sha256','bytes','rows','partition'], false); path(member.key); digest(member.sha256); number(member.bytes); number(member.rows); const partition = object(member.partition); if (Object.keys(partition).length !== columns.length || columns.some(column => !(column in partition))) throw Error('Publication partition keys mismatch'); Object.values(partition).forEach(value => { if (typeof value !== 'string') throw Error('Publication partition text expected'); }); });
         unique(members, 'key');
         for (const key of ['bytes','rows']) if (members.reduce((sum: number, member) => sum + (object(member)[key] as number), 0) !== table[key]) throw Error('Publication partition totals mismatch');
+      }
+      if (table.memberManifest !== undefined) {
+        strings(table.partitionColumns); const columns = table.partitionColumns as string[]; if (!columns.length || new Set(columns).size !== columns.length) throw Error('Invalid publication partition columns');
+        number(table.memberCount); if ((table.memberCount as number) < 1) throw Error('Publication memberCount expected');
+        const manifest = fields(table.memberManifest, ['key','sha256','byteSize'], false);
+        path(manifest.key); digest(manifest.sha256); number(manifest.byteSize); if ((manifest.byteSize as number) < 1) throw Error('Publication memberManifest byteSize expected');
       }
     }); unique(tables, 'table');
   }); unique(observations, 'id');
