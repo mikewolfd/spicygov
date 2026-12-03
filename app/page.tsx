@@ -4,6 +4,7 @@ import { BillPrintingSource } from '../components/bill-printing-source';
 import { FinancialProfile } from '../components/financial-profile';
 import { FecResearchProfile } from '../components/fec-research-profile';
 import { LobbyingProfile } from '../components/lobbying-profile';
+import { LobbyingQuarterlyProfile } from '../components/lobbying-quarterly-profile';
 import { CitationPreviewLayer, RecordText, recordText } from '../components/record-text';
 import { createCitationClickHandler, indexRecordInlineCitations, selectMarkedField } from '../lib/inline-citations';
 import { readNavigationSource } from '../lib/navigation';
@@ -1226,6 +1227,7 @@ export default function Explorer() {
                 </details>
               )}
             {table && record && !recordBusy && !recordError && <FinancialProfile table={table} row={record} />}
+            {table && record && !recordBusy && !recordError && <LobbyingQuarterlyProfile table={table} row={record} catalog={catalog} onOpen={browse} />}
             {table && record && !recordBusy && !recordError && <FecResearchProfile table={table} row={record} />}
             {table && record && !recordBusy && !recordError && <LobbyingProfile table={table} row={record} catalog={catalog} bodyNavigation={navigation.find(s=>s.id===LOBBYING_BODY_NAVIGATION_ID)} onOpen={browse}/>}
             {(() => {
