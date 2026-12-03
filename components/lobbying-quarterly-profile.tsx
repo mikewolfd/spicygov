@@ -3,6 +3,7 @@ import { display, pretty } from '../lib/catalog';
 import { currency } from '../lib/exact-currency';
 import { parseExact } from '../lib/exact-json';
 import { makeHref } from '../lib/explorer-location';
+import { digest } from '../lib/publication-evidence';
 
 const stated = (value: unknown) =>
   value == null ? 'Not stated (null)' : value === '' ? 'Empty source text' : display(value);
@@ -53,18 +54,21 @@ function httpsUrl(value: unknown, allowedHosts?: readonly string[]): string | un
 
 const sourceUrl = (value: unknown): string | undefined => httpsUrl(value, ['lda.gov', 'lda.senate.gov']);
 
-function witnesses(value: unknown): Row[] | undefined {
+function evidenceArray<T>(value: unknown, valid: (item: unknown) => item is T): T[] | undefined {
   if (typeof value !== 'string') return undefined;
   try {
-    const rows: unknown = parseExact(value);
-    return Array.isArray(rows) &&
-      rows.every(row => row !== null && typeof row === 'object' && !Array.isArray(row))
-      ? (rows as Row[])
-      : undefined;
+    const items = parseExact(value);
+    return Array.isArray(items) && items.every(valid) ? items : undefined;
   } catch {
     return undefined;
   }
 }
+
+const isWitness = (item: unknown): item is Row =>
+  item !== null && typeof item === 'object' && !Array.isArray(item);
+const isString = (item: unknown): item is string => typeof item === 'string';
+const sameDigest = (a: unknown, b: unknown): boolean =>
+  digest(a) && digest(b) && a.replace(/^sha256:/, '') === b.replace(/^sha256:/, '');
 
 /** Display Regs' published decisions; never select amendments or sum money in the browser. */
 export function LobbyingQuarterlyProfile({ table, row, catalog, onOpen }: {
@@ -95,7 +99,9 @@ export function LobbyingQuarterlyProfile({ table, row, catalog, onOpen }: {
     : row.selection_status === 'unresolved'
       ? 'Selection unresolved.'
       : `Unrecognized selection status: ${stated(row.selection_status)}.`;
-  const records = witnesses(row.witnesses_json);
+  const records = evidenceArray(row.witnesses_json, isWitness);
+  const excludedIds = evidenceArray(row.excluded_filing_uuids_json, isString);
+  const excluded = excludedIds && new Set(excludedIds);
   const selectedUrl = sourceUrl(row.selected_source_url);
   const publicationUrl = httpsUrl(table.publication?.recordUrl);
   const filingsTarget = catalog.find(item => item.id === 'lobbying_filings');
@@ -105,6 +111,11 @@ export function LobbyingQuarterlyProfile({ table, row, catalog, onOpen }: {
     filingsTarget.recordsAvailable !== false &&
     filingsTarget.columns.some(column => column.name === 'filing_uuid'),
   );
+  // The producer pins one whole source table file. One matching part of a multipart archive is insufficient.
+  const sourcePinsMatch = filingsTarget?.members?.length === 1 &&
+    sameDigest(row.source_table_generation, filingsTarget.artifactDigest) &&
+    sameDigest(row.source_table_sha256, filingsTarget.members[0].sha256);
+  const archiveLabel = sourcePinsMatch ? 'Find in current archive (source pins match)' : 'Find in current archive';
 
   function filingLink(id: unknown) {
     if (typeof id !== 'string' || !id || !canOpenFilings || !filingsTarget) {
@@ -112,17 +123,21 @@ export function LobbyingQuarterlyProfile({ table, row, catalog, onOpen }: {
     }
     const filters = [{ column: 'filing_uuid', value: id }];
     return (
-      <a
-        href={makeHref({ id: filingsTarget.id, filters, cursor: 0, view: 'records' })}
-        onClick={event => {
-          if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
-            event.preventDefault();
-            onOpen(filingsTarget.id, filters);
-          }
-        }}
-      >
-        Filing {id}
-      </a>
+      <>
+        Filing {id} ·{' '}
+        <a
+          href={makeHref({ id: filingsTarget.id, filters, cursor: 0, view: 'records' })}
+          aria-label={`${archiveLabel} for filing ${id}`}
+          onClick={event => {
+            if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+              event.preventDefault();
+              onOpen(filingsTarget.id, filters);
+            }
+          }}
+        >
+          {archiveLabel}
+        </a>
+      </>
     );
   }
 
@@ -177,10 +192,15 @@ export function LobbyingQuarterlyProfile({ table, row, catalog, onOpen }: {
           {selectedUrl && (
             <>
               {' · '}
-              <a href={selectedUrl} target="_blank" rel="noreferrer">Original publisher filing</a>
+              <a href={selectedUrl} target="_blank" rel="noreferrer">View publisher filing</a>
             </>
           )}
         </p>
+      )}
+      {excluded ? (
+        <p>Filings excluded after cutoff: {excluded.size}</p>
+      ) : (
+        <p role="status">Cutoff exclusions could not be read. See excluded_filing_uuids_json in the raw fields.</p>
       )}
       <details>
         <summary>Originals, amendments and source scope</summary>
@@ -189,7 +209,6 @@ export function LobbyingQuarterlyProfile({ table, row, catalog, onOpen }: {
         </p>
         <p>Source generation: {stated(row.source_table_generation)} · Selection: {stated(row.selection_sha256)}</p>
         <p>Retained filings: {stated(row.filing_count)} · Amendments at cutoff: {stated(row.amendment_count)}</p>
-        <p>Filings excluded after cutoff: {stated(row.excluded_filing_uuids_json)}</p>
         {!records ? (
           <p>Filing evidence could not be read. See witnesses_json in the raw fields.</p>
         ) : records.length === 0 ? (
@@ -198,14 +217,19 @@ export function LobbyingQuarterlyProfile({ table, row, catalog, onOpen }: {
           <ol>
             {records.map((record, index) => {
               const witnessUrl = sourceUrl(record.url);
+              const id = record.filing_uuid;
+              const role = !excluded || typeof id !== 'string' || !id ? 'Cutoff role unavailable'
+                : excluded.has(id) ? 'Excluded after cutoff'
+                : id === row.selected_filing_uuid ? 'Selected filing'
+                : 'Retained at cutoff (not selected)';
               return (
                 <li key={index}>
-                  <p>{filingLink(record.filing_uuid)} · Type: {stated(record.filing_type)} · Posted: {stated(record.dt_posted)}</p>
+                  <p><strong>{role}</strong> · {filingLink(id)} · Type: {stated(record.filing_type)} · Posted: {stated(record.dt_posted)}</p>
                   <p>
                     Income as reported: {witnessAmount(record.income)} · Expenses as reported: {witnessAmount(record.expenses)} · Expense method: {stated(record.expenses_method)}
                   </p>
                   {witnessUrl && (
-                    <a href={witnessUrl} target="_blank" rel="noreferrer">Original publisher filing</a>
+                    <a href={witnessUrl} target="_blank" rel="noreferrer">View publisher filing</a>
                   )}
                 </li>
               );
