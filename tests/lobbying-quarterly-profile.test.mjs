@@ -82,6 +82,8 @@ test('real late amendment shows one reported estimate, change, exact filing and 
   assert.doesNotMatch(html, /Original publisher filing/);
   assert.match(html, /Selected filing<\/strong> · Filing 3f7f004d/);
   assert.match(html, /Retained at cutoff \(not selected\)/);
+  assert.match(html, /Expense reporting method as filed: Not stated \(null\)/);
+  assert.match(html, /Expense method: Not stated \(null\)/);
   assert.match(html, /Filings excluded after cutoff: 0/);
   assert.match(html, /Source generation: sha256:/);
   assert.match(html, /Selected publication evidence/);
@@ -159,6 +161,48 @@ test('unresolved competitors never produce a chosen amount and every witness sta
   assert.doesNotMatch(invalidChange, /Amendment change in the reported estimate/);
 });
 
+test('an unresolved profile leaves the reported expense methods on their filing witnesses', () => {
+  const row = rows[2];
+  const witnesses = JSON.parse(row.witnesses_json).map(witness => ({ ...witness, expenses_method: 'A' }));
+  const html = render({ ...row, expenses_method: null, witnesses_json: JSON.stringify(witnesses) });
+  assert.match(html, /Selection unresolved/);
+  assert.match(html, /Expense reporting method as filed: No filing selected/);
+  assert.doesNotMatch(html, /Expense reporting method as filed: Not stated \(null\)/);
+  assert.equal((html.match(/Expense method: A<\/p>/g) ?? []).length, 3);
+});
+
+test('an unresolved profile labels conflicting filing names as unavailable', () => {
+  const row = rows[2];
+  const witnesses = JSON.parse(row.witnesses_json);
+  witnesses[1] = { ...witnesses[1], client_name: 'Street Grace Inc.', registrant_name: 'Ascend Consulting LLC' };
+  const html = render({ ...row, client_name: null, registrant_name: null, witnesses_json: JSON.stringify(witnesses) });
+  assert.match(html, /Selection unresolved/);
+  assert.match(html, /<strong>Client name unavailable for this selection<\/strong> · Registrant name unavailable for this selection<\/p>/);
+  const emptyNames = render({ ...row, client_name: '', registrant_name: '' });
+  assert.match(emptyNames, /<strong>Empty source text<\/strong> · Registrant: Empty source text<\/p>/);
+});
+
+test('readable filing evidence shows any witnesses and warns when the count disagrees', () => {
+  const row = rows[0];
+  const missing = render({ ...row, witnesses_json: '[]' });
+  assert.match(missing, /role="status">Filing evidence list is incomplete \(0 of 2 retained filings shown\)\. See witnesses_json in the raw fields\./);
+  assert.doesNotMatch(missing, /No retained filing witnesses/);
+
+  const empty = render({ ...row, filing_count: 0, witnesses_json: '[]' });
+  assert.match(empty, /No retained filing witnesses\./);
+  assert.doesNotMatch(empty, /Filing evidence list is incomplete/);
+
+  const partial = render({ ...row, filing_count: 3 });
+  assert.match(partial, /role="status">Filing evidence list is incomplete \(2 of 3 retained filings shown\)/);
+  const list = partial.match(/<ol>(.*?)<\/ol>/)?.[1];
+  assert.ok(list);
+  assert.equal((list.match(/<li>/g) ?? []).length, 2);
+  for (const witness of JSON.parse(row.witnesses_json)) {
+    assert.ok(list.includes(witness.filing_uuid));
+  }
+  assert.doesNotMatch(partial, /No retained filing witnesses/);
+});
+
 test('stale metadata, unknown rules, prototype keys, malformed witnesses and unsafe URLs stay explicit', () => {
   for (const state of [undefined, 'loading', 'older-publication', 'missing', 'incompatible', 'unavailable', 'undocumented']) {
     const frozen = Object.freeze({ ...rows[0] });
@@ -213,7 +257,6 @@ test('stale metadata, unknown rules, prototype keys, malformed witnesses and uns
   assert.match(render({ ...rows[0], witnesses_json: dupWitnesses }), /Filing evidence could not be read/);
   const deepWitnesses = '['.repeat(130) + ']'.repeat(130);
   assert.match(render({ ...rows[0], witnesses_json: deepWitnesses }), /Filing evidence could not be read/);
-  assert.match(render({ ...rows[0], witnesses_json: '[]' }), /No retained filing witnesses/);
 
   // Missing or unavailable target filing table suppresses href links cleanly.
   for (const badCatalog of [
@@ -274,6 +317,7 @@ test('witness roles use the published selected and excluded IDs and keep unreada
   const lateId = 'test-only-late-amendment';
   const withLateWitness = {
     ...row,
+    filing_count: witnesses.length + 1,
     witnesses_json: JSON.stringify([...witnesses, {
       filing_uuid: lateId, filing_type: '1A', dt_posted: '2026-11-14T00:00:00Z', income: '11000.000000',
     }]),

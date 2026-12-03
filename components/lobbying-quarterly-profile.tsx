@@ -100,6 +100,8 @@ export function LobbyingQuarterlyProfile({ table, row, catalog, onOpen }: {
       ? 'Selection unresolved.'
       : `Unrecognized selection status: ${stated(row.selection_status)}.`;
   const records = evidenceArray(row.witnesses_json, isWitness);
+  const evidenceCountMatches = typeof row.filing_count === 'number' &&
+    Number.isSafeInteger(row.filing_count) && records?.length === row.filing_count;
   const excludedIds = evidenceArray(row.excluded_filing_uuids_json, isString);
   const excluded = excludedIds && new Set(excludedIds);
   const selectedUrl = sourceUrl(row.selected_source_url);
@@ -144,7 +146,10 @@ export function LobbyingQuarterlyProfile({ table, row, catalog, onOpen }: {
   return (
     <section className="financial-profile" aria-label="Quarterly lobbying profile">
       <h2>Quarterly lobbying income and expenses</h2>
-      <p><strong>{stated(row.client_name)}</strong> · Registrant: {stated(row.registrant_name)}</p>
+      <p>
+        <strong>{row.client_name == null ? 'Client name unavailable for this selection' : stated(row.client_name)}</strong>
+        {' · '}{row.registrant_name == null ? 'Registrant name unavailable for this selection' : `Registrant: ${stated(row.registrant_name)}`}
+      </p>
       <p>
         Reported quarter: {stated(row.filing_year)}{' '}
         {typeof row.filing_period === 'string' && row.filing_period ? pretty(row.filing_period) : stated(row.filing_period)}
@@ -183,7 +188,7 @@ export function LobbyingQuarterlyProfile({ table, row, catalog, onOpen }: {
         );
       })}
       <p className="financial-profile-note">
-        Expense reporting method as filed: {stated(row.expenses_method)}. A uses LDA definitions; B and C use different tax-law definitions.
+        Expense reporting method as filed: {!selected && row.expenses_method == null ? 'No filing selected' : stated(row.expenses_method)}. A uses LDA definitions; B and C use different tax-law definitions.
       </p>
       <p className="financial-profile-note">
         Expenses may include outside lobbying firm fees reported separately as income. Keep these measures separate. Activity, issue and lobbyist records do not allocate filing amounts.
@@ -216,9 +221,12 @@ export function LobbyingQuarterlyProfile({ table, row, catalog, onOpen }: {
         <p>Retained filings: {stated(row.filing_count)} · Amendments at cutoff: {stated(row.amendment_count)}</p>
         {!records ? (
           <p>Filing evidence could not be read. See witnesses_json in the raw fields.</p>
+        ) : !evidenceCountMatches ? (
+          <p role="status">Filing evidence list is incomplete ({records.length} of {stated(row.filing_count)} retained filings shown). See witnesses_json in the raw fields.</p>
         ) : records.length === 0 ? (
           <p>No retained filing witnesses.</p>
-        ) : (
+        ) : null}
+        {records && records.length > 0 && (
           <ol>
             {records.map((record, index) => {
               const witnessUrl = sourceUrl(record.url);
