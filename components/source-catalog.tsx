@@ -40,7 +40,7 @@ export function RetainedPublications({ observations }: { observations: Publicati
       <p>{item.associationStatus === 'unqualified' ? 'Inventory association unqualified. No family alias or coverage assignment is inferred.' : 'Associated by exact inventory family and table names.'}</p>
       <p>Response: <code>{item.responseSha256}</code><br />Artifact: <code>{item.artifactDigest}</code><br />Artifact prefix: <code>{item.artifactPrefix}</code></p>
       <ul>{item.tables.map(table => <li key={table.table}><strong>{table.table}</strong> · {table.rows.toLocaleString()} rows · {table.bytes.toLocaleString()} bytes
-        {table.sha256 ? <p>Member: <code>{table.sha256}</code></p> : <details><summary>Partition member identities</summary><ul>{table.members?.map(member => <li key={member.key}><code>{member.key}</code> · {member.rows.toLocaleString()} rows · {member.bytes.toLocaleString()} bytes<br /><code>{member.sha256}</code></li>)}</ul></details>}
+        {table.sha256 ? <p>Member: <code>{table.sha256}</code></p> : table.memberManifest ? <p>Partition manifest: <code>{table.memberManifest.key}</code> · {(table.memberCount ?? 0).toLocaleString()} files · <code>{table.memberManifest.sha256}</code></p> : <details><summary>Partition member identities</summary><ul>{table.members?.map(member => <li key={member.key}><code>{member.key}</code> · {member.rows.toLocaleString()} rows · {member.bytes.toLocaleString()} bytes<br /><code>{member.sha256}</code></li>)}</ul></details>}
       </li>)}</ul>
     </details>)}
   </section>;

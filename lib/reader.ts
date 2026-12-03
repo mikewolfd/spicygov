@@ -4,7 +4,7 @@ import { matchesFilters, parquetFilter, validFilter } from './filter-values';
 import { exactParsers } from './exact-parquet';
 import { asyncBufferFromUrl, parquetMetadataAsync, parquetReadObjects, parquetScan, rowIndex } from "hyparquet";
 import { compressors } from "hyparquet-compressors";
-import type { Dataset, Filter, Row } from "./catalog";
+import { ensureTableMembers, type Dataset, type Filter, type Row } from "./catalog";
 import { compareEntries, retainEntry, sortValue, type RecordSort, type SortEntry } from "./record-sort";
 import { checkMemberCounts, subjectBinding, versionBound } from './reader-binding';
 export type ReadRequest = {
@@ -23,6 +23,7 @@ export type ReadResult = { rows: Row[]; positions: number[]; cursor: number; don
 
 /** Offline audit projection: one footer per pinned member, bounded batches. */
 export async function readColumnBatches(table: Dataset, columns: string[], maxRows: number, onBatch: (rows: Row[]) => void | Promise<void>, startRow = 0): Promise<{rows: number; complete: boolean}> {
+  if (!table.members.length && table.memberManifest) table = await ensureTableMembers(table);
   checkMemberCounts(table);
   if (table.recordsAvailable === false || columns.some(name => !table.columns.some(column => column.name === name))) throw new Error('Audit fields are unavailable in this publication.');
   if (!Number.isSafeInteger(maxRows) || maxRows < 1) throw new Error('Invalid audit row limit.');
@@ -101,6 +102,7 @@ async function remoteFile(member: Dataset['members'][number]) {
 
 /** Renew the complete population, including members absent from a cached page. */
 export async function renewTableVersion(table: Dataset): Promise<void> {
+  if (!table.members.length && table.memberManifest) table = await ensureTableMembers(table);
   if (!versionBound(table)) throw new Error('This publication has no checked file version for cached records.');
   for (const member of table.members) {
     const file = await remoteFile(member);
@@ -221,6 +223,7 @@ export async function readPage(
   onProgress: (n: number) => void = () => {},
 ): Promise<ReadResult> {
   if (table.recordsAvailable === false) throw new Error('Records are paused until the physical fields match this data release. Reload the catalog to try again.');
+  if (!table.members.length && table.memberManifest) table = await ensureTableMembers(table);
   checkMemberCounts(table);
   if (!Number.isSafeInteger(cursor) || cursor < 0)
     throw new Error("Invalid record position.");

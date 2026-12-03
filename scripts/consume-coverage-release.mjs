@@ -46,7 +46,7 @@ export async function consumeRelease(directory, expected, {codeRoot = root} = {}
       || !release.members || !release.implementation || !Object.keys(release.implementation).length) throw Error('Unsupported completed coverage release');
   const members = {};
   let bytes = 0;
-  if (Object.keys(release.members).length > 16) throw Error('Coverage release member bound');
+  if (Object.keys(release.members).length > 256) throw Error('Coverage release member bound');
   for (const [key, pin] of Object.entries(release.members)) {
     const data = await regular(directory, key);
     bytes += data.length;

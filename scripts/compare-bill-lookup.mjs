@@ -11,7 +11,7 @@ const registration=JSON.parse(await readFile(join(output,'bill-lookup-preregiste
 const publicationResponse=await fetch('https://data.spicygov.ai/publication.v2.json');if(!publicationResponse.ok)throw new Error('Current publication unavailable');
 const publicationText=await publicationResponse.text(),publication=JSON.parse(publicationText),family=publication.families['bill-family'],published=family.tables['congress_bills.parquet'];
 const bytes=await readFile(input),digest='sha256:'+createHash('sha256').update(bytes).digest('hex');
-if(published.members||published.sha256!==digest||published.byteSize!==bytes.length||published.rows>registration.bounds.keyRows)throw new Error('Retained bytes do not match the current bounded single-member publication. Rebind before running.');
+if(published.members||published.memberManifest||published.sha256!==digest||published.byteSize!==bytes.length||published.rows>registration.bounds.keyRows)throw new Error('Retained bytes do not match the current bounded single-member publication. Rebind before running.');
 await writeFile(join(output,'bill-lookup-publication.json'),publicationText);
 let requests=0,requestedBytes=0;
 const etag='"'+createHash('md5').update(bytes).digest('hex')+'"';

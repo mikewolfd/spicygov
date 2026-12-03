@@ -90,5 +90,165 @@ class PublicationCensusTest(unittest.TestCase):
             self.assertNotEqual(inputs_fingerprint(base[other]), inputs_fingerprint(changed[other]))
             self.assertNotEqual(census_digest(base), census_digest(changed))
 
+    def test_externalized_member_manifest_resolves_identically_to_legacy_inline_and_deduplicates_fetch(self):
+        import hashlib
+        import json
+
+        manifest_doc = {
+            'format': 'spicy-artifact-members',
+            'formatVersion': '1.0',
+            'members': [
+                {
+                    'objectKey': 'records/day=2024/part-000000.parquet',
+                    'role': 'table',
+                    'sha256': 'sha256:' + '1' * 64,
+                    'byteSize': 12,
+                    'recordCount': 1,
+                },
+                {
+                    'objectKey': 'records/day=2025/part-000000.parquet',
+                    'role': 'table',
+                    'sha256': 'sha256:' + '2' * 64,
+                    'byteSize': 8,
+                    'recordCount': 1,
+                },
+                {
+                    'objectKey': 'second/day=2024/part-000000.parquet',
+                    'role': 'table',
+                    'sha256': 'sha256:' + '3' * 64,
+                    'byteSize': 15,
+                    'recordCount': 4,
+                },
+                {
+                    'objectKey': 'etl_receipts.parquet',
+                    'role': 'table',
+                    'sha256': 'sha256:' + '4' * 64,
+                    'byteSize': 99,
+                    'recordCount': 2,
+                },
+            ],
+        }
+        raw_manifest = json.dumps(manifest_doc, sort_keys=True, separators=(',', ':')).encode('utf-8')
+        manifest_ref = {
+            'key': 'members.json',
+            'sha256': 'sha256:' + hashlib.sha256(raw_manifest).hexdigest(),
+            'byteSize': len(raw_manifest),
+        }
+
+        inline_docs = documents()
+        inline_docs[0]['families']['test']['tables'] = {
+            'records.parquet': {
+                'rows': 2, 'byteSize': 20, 'columns': [['day', 'DATE']], 'partitionColumns': ['day'],
+                'members': [
+                    {'key': 'records/day=2024/part-000000.parquet', 'rows': 1, 'byteSize': 12,
+                     'sha256': 'sha256:' + '1' * 64, 'partition': {'day': '2024'}},
+                    {'key': 'records/day=2025/part-000000.parquet', 'rows': 1, 'byteSize': 8,
+                     'sha256': 'sha256:' + '2' * 64, 'partition': {'day': '2025'}},
+                ],
+            },
+            'second.parquet': {
+                'rows': 4, 'byteSize': 15, 'columns': [['day', 'DATE']], 'partitionColumns': ['day'],
+                'members': [
+                    {'key': 'second/day=2024/part-000000.parquet', 'rows': 4, 'byteSize': 15,
+                     'sha256': 'sha256:' + '3' * 64, 'partition': {'day': '2024'}},
+                ],
+            },
+        }
+        ext_docs = documents()
+        ext_docs[0]['families']['test']['tables'] = {
+            'records.parquet': {
+                'rows': 2, 'byteSize': 20, 'columns': [['day', 'DATE']], 'partitionColumns': ['day'],
+                'memberCount': 2, 'memberManifest': manifest_ref,
+            },
+            'second.parquet': {
+                'rows': 4, 'byteSize': 15, 'columns': [['day', 'DATE']], 'partitionColumns': ['day'],
+                'memberCount': 1, 'memberManifest': manifest_ref,
+            },
+        }
+
+        fetches = []
+        manifest_remote = PREFIX + '/members.json'
+
+        def fetcher(key):
+            fetches.append(key)
+            if key == manifest_remote:
+                return raw_manifest
+            raise KeyError(key)
+
+        inline_res = census(*inline_docs)
+        ext_res = census(*ext_docs, fetcher=fetcher)
+        self.assertEqual(fetches, [manifest_remote])
+        self.assertEqual(census_digest(inline_res), census_digest(ext_res))
+        self.assertEqual(len(ext_res['records']['members']), 2)
+        self.assertEqual(len(ext_res['second']['members']), 1)
+
+        # Fail closed on tampered digest, size, count, or ambiguous dual declaration.
+        for defect in ('sha256', 'byteSize', 'memberCount', 'ambiguous', 'members_plus_sha', 'missing_sha_prefix', 'stray_single_file'):
+            bad = copy.deepcopy(ext_docs)
+            tbl = bad[0]['families']['test']['tables']['records.parquet']
+            bad_fetcher = fetcher
+            if defect == 'sha256':
+                tbl['memberManifest']['sha256'] = 'sha256:' + '0' * 64
+            elif defect == 'byteSize':
+                tbl['memberManifest']['byteSize'] += 1
+            elif defect == 'memberCount':
+                tbl['memberCount'] = 3
+            elif defect == 'ambiguous':
+                tbl['members'] = inline_docs[0]['families']['test']['tables']['records.parquet']['members']
+            elif defect == 'members_plus_sha':
+                bad = copy.deepcopy(inline_docs)
+                bad[0]['families']['test']['tables']['records.parquet']['sha256'] = DIGEST
+            elif defect == 'missing_sha_prefix':
+                bad_doc = copy.deepcopy(manifest_doc)
+                bad_doc['members'][0]['sha256'] = '1' * 64
+                bad_raw = json.dumps(bad_doc, sort_keys=True, separators=(',', ':')).encode('utf-8')
+                tbl['memberManifest'] = {
+                    'key': 'members.json',
+                    'sha256': 'sha256:' + hashlib.sha256(bad_raw).hexdigest(),
+                    'byteSize': len(bad_raw),
+                }
+                bad_fetcher = lambda key, raw=bad_raw: raw if key == manifest_remote else (_ for _ in ()).throw(KeyError(key))
+            elif defect == 'stray_single_file':
+                bad_doc = copy.deepcopy(manifest_doc)
+                bad_doc['members'].append({
+                    'objectKey': 'records.parquet',
+                    'role': 'table',
+                    'sha256': 'sha256:' + '9' * 64,
+                    'byteSize': 10,
+                    'recordCount': 1,
+                })
+                bad_raw = json.dumps(bad_doc, sort_keys=True, separators=(',', ':')).encode('utf-8')
+                tbl['memberManifest'] = {
+                    'key': 'members.json',
+                    'sha256': 'sha256:' + hashlib.sha256(bad_raw).hexdigest(),
+                    'byteSize': len(bad_raw),
+                }
+                bad_fetcher = lambda key, raw=bad_raw: raw if key == manifest_remote else (_ for _ in ()).throw(KeyError(key))
+            with self.subTest(defect=defect), self.assertRaises(ValueError):
+                census(*bad, fetcher=bad_fetcher)
+
+    def test_fetch_bytes_streams_and_aborts_on_overflow(self):
+        from unittest import mock
+        import io
+        from publication_census import fetch_bytes
+
+        class FakeProc:
+            def __init__(self, data):
+                self.stdout = io.BytesIO(data)
+                self.killed = False
+                self.args = ['curl']
+
+            def kill(self):
+                self.killed = True
+
+            def wait(self):
+                return -9 if self.killed else 0
+
+        proc = FakeProc(b'x' * 128)
+        with mock.patch('publication_census.subprocess.Popen', return_value=proc):
+            with self.assertRaisesRegex(ValueError, 'exceeds byte limit'):
+                fetch_bytes('generations/test/' + 'a' * 64 + '/members.json', limit=64)
+        self.assertTrue(proc.killed)
+
 
 if __name__ == '__main__': unittest.main()
