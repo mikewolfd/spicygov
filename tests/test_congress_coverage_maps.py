@@ -167,6 +167,23 @@ class CongressCoverageTests(unittest.TestCase):
         self.assertEqual((d['placedRows'],d['unplacedRows']),(0,1));self.assertEqual(d['unresolvedRetainedOccurrences'],{'bill section without printing_id':1})
         self.assertIn('Rows remain unplaced because source attribution is unresolved: bill section without printing_id (1).',d['notes'])
 
+    def test_retired_court_pdf_citation_kind_stays_unplaced_without_fetching_source(self):
+        read_path = self.root / 'retired_court_reads.parquet'
+        self.conn.execute("CREATE TABLE retired_reads(document_kind VARCHAR,document_key VARCHAR,text_sha256 VARCHAR,input_family VARCHAR,input_generation VARCHAR,input_sha256 VARCHAR)")
+        self.conn.execute(
+            'INSERT INTO retired_reads VALUES (?,?,?,?,?,?)',
+            ['court_opinion_derived_pdf', 'court-opinion-body:' + 'a' * 64, 'sha256:' + 'b' * 64,
+             'court-opinion-pdf-extractions', 'sha256:' + 'c' * 64, 'sha256:' + 'd' * 64],
+        )
+        self.conn.execute("COPY retired_reads TO '" + str(read_path) + "' (FORMAT PARQUET)")
+        class NoFetch(Inputs):
+            def table(inner, *_):
+                raise AssertionError('retired citation kind must not fetch unpublished family')
+        dim = self.dim('cited-read-source-year', 'year', ['document_key'])
+        d = coverage.scan_special(self.conn, 'document_citation_read_outcomes', self.table(str(read_path), 1, 'print-citations'), dim, NoFetch(None))
+        self.assertEqual((d['placedRows'], d['unplacedRows']), (0, 1))
+        self.assertEqual(d['unresolvedRetainedOccurrences'], {'retired citation source': 1})
+
     def test_native_lobbying_citations_use_exact_activity_and_reporting_period(self):
         text_sha='sha256:'+hashlib.sha256(b'source body').hexdigest()
         generation='sha256:'+'b'*64; input_sha='sha256:'+'c'*64
