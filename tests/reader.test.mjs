@@ -16,18 +16,27 @@ const { readPage, readColumnBatches, renewTableVersion } = await import(
 const files = [0, 1].map((n) =>
   readFileSync(new URL(`./fixtures/part${n}.parquet`, import.meta.url)),
 );
+const quarterlyFiles = [
+  'lobbying-quarterly-profiles-part0',
+  'lobbying-quarterly-profiles-part1',
+  'lobbying-quarterly-integer-income',
+].map(name => readFileSync(new URL(`./fixtures/${name}.parquet`, import.meta.url)));
+const servedFiles = [...files, ...quarterlyFiles];
 let rangeRequests = 0, renewalRequests = 0, changedMember = -1;
 const server = createServer((req, res) => {
   rangeRequests++;
   if (req.headers.range === 'bytes=0-0') renewalRequests++;
   const url = new URL(req.url, 'http://127.0.0.1'), index = Number(url.pathname.slice(1)), mode = url.searchParams.get('mode');
-  const file = files[index];
+  const file = servedFiles[index];
   if (!file) {
     res.writeHead(404).end();
     return;
   }
   const etag = index === changedMember ? '"changed"' : `"fixture-${index}"`;
-  if (req.headers['if-match'] && req.headers['if-match'] !== etag) {res.writeHead(412).end();return;}
+  if ((mode === 'guarded' || req.headers['if-match']) && req.headers['if-match'] !== etag) {
+    res.writeHead(412).end();
+    return;
+  }
   res.setHeader('ETag', mode === 'wrong-etag' ? '"changed"' : etag);
   const match = /bytes=(\d+)-(\d+)/.exec(req.headers.range ?? "");
   if (match && mode !== 'whole') {
@@ -59,6 +68,69 @@ const table = {
   })),
 };
 try {
+  await test('ETag-backed quarterly multipart sort reuses order and checks filtered page boundaries', async () => {
+    const quarterlyTable = {
+      id: 'lobbying_quarterly_profiles',
+      rows: 8,
+      columns: ['profile_id', 'income', 'filing_period'].map(name => ({name, type: 'VARCHAR'})),
+      members: [5, 3].map((rows, part) => {
+        const index = files.length + part;
+        return {
+          url: `http://127.0.0.1:${server.address().port}/${index}?mode=guarded`,
+          rows, byteSize: servedFiles[index].length, etag: `"fixture-${index}"`,
+        };
+      }),
+    };
+    const request = {table: quarterlyTable, columns: ['profile_id'], filters: [], cursor: 0, limit: 2};
+    const incomeSort = {...request, sort: {column: 'income', direction: 'asc'}};
+    const first = await readPage(incomeSort);
+    assert.deepEqual(first.positions, [3, 4]);
+    renewalRequests = 0;
+    const second = await readPage({...incomeSort, cursor: first.cursor});
+    assert.deepEqual(second.positions, [5, 0]);
+    assert.equal(renewalRequests, quarterlyTable.members.length);
+
+    // A shared cursor can refer to a row outside the current filter.
+    const values = [second.rows[1].profile_id, 'test-only-high', 'test-only-tie', 'test-only-adjacent'];
+    const filters = [{column: 'profile_id', value: values[0], values}];
+    for (const [column, cursor, expected] of [
+      ['income', 5, [5, 0]],
+      ['filing_period', 4, [7, 1]],
+    ]) {
+      const sorted = {...request, filters, sort: {column, direction: 'asc'}};
+      await readPage(sorted);
+      const cachedProgress = [];
+      const cached = await readPage({...sorted, cursor}, count => cachedProgress.push(count));
+      assert.deepEqual(cached.positions, expected);
+      assert.deepEqual(cachedProgress, [8]);
+
+      await readPage({...sorted, sort: {column, direction: 'desc'}});
+      const coldProgress = [];
+      const cold = await readPage({...sorted, cursor}, count => coldProgress.push(count));
+      assert.deepEqual(cold, cached);
+      assert.deepEqual(coldProgress, [5, 8]);
+    }
+  });
+  await test('raw quarterly INTEGER income sorts numerically in both directions', async () => {
+    const index = servedFiles.length - 1;
+    const rawTable = {
+      id: 'lobbying_quarterly_profiles',
+      metadataState: 'incompatible',
+      rows: 2,
+      columns: [{name: 'income', type: 'INTEGER'}],
+      members: [{
+        url: `http://127.0.0.1:${server.address().port}/${index}`,
+        rows: 2, byteSize: servedFiles[index].length,
+      }],
+    };
+    for (const [direction, expected] of [['asc', [2, 10]], ['desc', [10, 2]]]) {
+      const request = {table: rawTable, columns: ['income'], filters: [], cursor: 0, limit: 1, sort: {column: 'income', direction}};
+      const first = await readPage(request);
+      const second = await readPage({...request, cursor: first.cursor});
+      assert.deepEqual([...first.rows, ...second.rows].map(row => row.income), expected);
+      assert.equal(second.done, true);
+    }
+  });
   await test('retained sorted pages preserve full multipart sequences and renew unselected members', async context => {
     const guarded={...table,id:'cache-sequence',members:table.members.map((m,i)=>({...m,etag:`"fixture-${i}"`}))};
     const request={table:guarded,columns:['id'],filters:[{column:'group',value:'a'}],cursor:0,limit:17,sort:{column:'key',direction:'asc'}};

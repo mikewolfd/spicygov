@@ -31,6 +31,7 @@ async function load(path) {
 const { LobbyingQuarterlyProfile } = await load('components/lobbying-quarterly-profile.tsx');
 const { DATA_BASE, defaultColumns, loadCollection } = await load('lib/catalog.ts');
 const { readPage } = await load('lib/reader.ts');
+const { versionBound } = await load('lib/reader-binding.ts');
 const { readLocation } = await load('lib/explorer-location.ts');
 const { rows } = JSON.parse(readFileSync(new URL('./fixtures/lobbying-quarterly-profiles.json', import.meta.url), 'utf8'));
 const regDefs = JSON.parse(readFileSync(new URL('../content/coverage-definitions/regulation.json', import.meta.url), 'utf8'));
@@ -96,12 +97,49 @@ test('real expenses remain separate with accounting method and external-fee over
   assert.match(html, /Activity, issue and lobbyist records do not allocate filing amounts/);
 });
 
+test('an amendment that leaves income unstated still shows the original estimate', () => {
+  const row = rows[0];
+  const witnesses = JSON.parse(row.witnesses_json).map(witness => ({
+    ...witness,
+    income: witness.filing_uuid === row.selected_filing_uuid ? null : '20000.000000',
+  }));
+  const html = render({
+    ...row,
+    income: null,
+    income_status: 'source_null',
+    original_income: '20000.000000',
+    income_amendment_change: null,
+    witnesses_json: JSON.stringify(witnesses),
+  });
+  assert.match(html, /<h3>Registrant income<\/h3><p>No qualified amount<\/p>/);
+  assert.match(html, /Not stated by the source/);
+  assert.match(html, /Original estimate: \$20,000\.00 USD\. No comparable amendment change is available\./);
+  assert.doesNotMatch(html, /Amendment change in the reported estimate|\$0\.00 USD/);
+});
+
+test('a change in expense accounting method shows both estimates without a dollar change', () => {
+  const row = rows[1];
+  const witnesses = JSON.parse(row.witnesses_json).map(witness =>
+    witness.filing_uuid === row.selected_filing_uuid ? { ...witness, expenses_method: 'B' } : witness);
+  const html = render({
+    ...row,
+    expenses_method: 'B',
+    expenses_amendment_change: null,
+    witnesses_json: JSON.stringify(witnesses),
+  });
+  assert.match(html, /\$1,500,000\.00 USD \(reported estimate\)/);
+  assert.match(html, /Original estimate: \$1,000,000\.00 USD\. No comparable amendment change is available\./);
+  assert.match(html, /Expense reporting method as filed: B/);
+  assert.match(html, /Expenses as reported: 1000000\.000000 USD · Expense method: C/);
+  assert.doesNotMatch(html, /Amendment change in the reported estimate/);
+});
+
 test('unresolved competitors never produce a chosen amount and every witness stays accessible', () => {
   const html = render(rows[2]);
   assert.match(html, /Selection unresolved/);
   assert.match(html, /Several amendments compete/);
   assert.doesNotMatch(html, /USD \(reported estimate\)/);
-  assert.doesNotMatch(html, /Amendment change in the reported estimate/);
+  assert.doesNotMatch(html, /Amendment change in the reported estimate|No comparable amendment change/);
   for (const witness of JSON.parse(rows[2].witnesses_json)) {
     assert.ok(html.includes(witness.filing_uuid));
   }
@@ -111,9 +149,14 @@ test('unresolved competitors never produce a chosen amount and every witness sta
   );
   // Corrupted unresolved or mismatched status rows never surface amendment change or "(reported estimate)".
   const badSelected = render({ ...rows[2], income_amendment_change: '100.00', income_status: 'reported_estimate' });
-  assert.doesNotMatch(badSelected, /USD \(reported estimate\)|Amendment change in the reported estimate/);
+  assert.doesNotMatch(badSelected, /\(reported estimate\)|Amendment change in the reported estimate|No comparable amendment change/);
   const missingAmount = render({ ...rows[0], income: null, income_amendment_change: null });
   assert.doesNotMatch(missingAmount, /No qualified amount \(reported estimate\)/);
+  const missingOriginal = render({ ...rows[0], original_income: null, income_amendment_change: null });
+  assert.match(missingOriginal, /Original estimate: No qualified amount\. No comparable amendment change is available\./);
+  const invalidChange = render({ ...rows[0], income_amendment_change: 'unknown' });
+  assert.match(invalidChange, /Original estimate: \$9,000\.00 USD\. No comparable amendment change is available\./);
+  assert.doesNotMatch(invalidChange, /Amendment change in the reported estimate/);
 });
 
 test('stale metadata, unknown rules, prototype keys, malformed witnesses and unsafe URLs stay explicit', () => {
@@ -289,62 +332,66 @@ test('fixture columns, defaultColumns and unrelated tables match regulation sche
 
 const sha256 = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
 
-test('Explorer discovers, verifies, pages and renders a multipart quarterly publication offline', async t => {
+test('Explorer loads, pages and renders a single-file quarterly publication offline', async t => {
   const { family, schema, note } = definition;
   const { id } = table;
-  const prefix = 'generations/test-only-lobbying-quarterly-profiles';
+  const filingsId = 'lobbying_filings';
+  const filingsFamily = regDefs.tables[filingsId].family;
+  const filingsSchema = [['filing_uuid', 'VARCHAR']];
   const files = new Map();
-  const members = [
-    [5, 'sha256:6e04c987abfa48945d567bbc166a7e823e60c107aece5fe1bd84c2803de5a78c'],
-    [3, 'sha256:4d735ccfc47926ea5a7110942f16fcd6d36b017dfe7055c01879302429ebc385'],
-  ].map(([rows, digest], index) => {
-    const key = `lobbying-quarterly-profiles-part${index}.parquet`;
-    const bytes = readFileSync(new URL(`./fixtures/${key}`, import.meta.url));
-    assert.equal(sha256(bytes), digest);
-    const etag = `"fixture-part${index}"`;
-    files.set(`/${prefix}/${key}`, { bytes, etag });
-    return { key, rows, byteSize: bytes.length, sha256: digest, etag };
-  });
-  const publishedTable = {
-    rows: 8, byteSize: members.reduce((total, member) => total + member.byteSize, 0),
-    columns: schema, members,
-  };
-  const artifactDigest = sha256(JSON.stringify(publishedTable));
+  function singleFile(family, id, logicalId, fixture, rows, columns) {
+    const bytes = readFileSync(new URL(`./fixtures/${fixture}.parquet`, import.meta.url));
+    const key = `${id}.parquet`;
+    const artifactDigest = sha256(logicalId);
+    const prefix = `generations/${family}/${artifactDigest.slice(7)}`;
+    files.set(`/${prefix}/${key}`, bytes);
+    return {
+      prefix, logicalId, artifactDigest,
+      tables: { [key]: { rows, byteSize: bytes.length, sha256: sha256(bytes), columns } },
+    };
+  }
+  const profiles = singleFile(family, id, 'urn:test:lobbying-quarterly-profiles', 'lobbying-quarterly-profiles', 8, schema);
+  const filings = singleFile(filingsFamily, filingsId, 'urn:test:lobbying-filings:cutoff', 'lobbying-filings-cutoff', 2, filingsSchema);
+  const publishedTable = profiles.tables[`${id}.parquet`];
   const publication = {
+    format: 'spicy-regs-publication',
     version: 2,
-    families: {
-      [family]: { prefix, artifactDigest, tables: { [`${id}.parquet`]: publishedTable } },
-    },
+    families: { [family]: profiles, [filingsFamily]: filings },
   };
   const matchingMetadata = {
     format: 'spicy-regs-explorer-metadata',
     version: 1,
     generatedAt: '2026-11-25T17:00:00Z',
-    publication: { families: { [family]: artifactDigest } },
+    publication: { families: { [family]: profiles.artifactDigest, [filingsFamily]: filings.artifactDigest } },
     tables: {
       [id]: {
         family, publicationSchema: schema, coverage: note,
         sourceStatus: 'documented', metadataStatus: 'documented',
         columns: [{ column_name: 'income', description: 'Source-reported income estimate in USD.' }],
       },
+      [filingsId]: {
+        family: filingsFamily, publicationSchema: filingsSchema,
+        sourceStatus: 'documented', metadataStatus: 'documented',
+      },
     },
     joins: [],
   };
   let metadata = matchingMetadata;
   const server = createServer((req, res) => {
-    const file = files.get(req.url);
-    if (!file) return res.writeHead(404).end();
-    if (req.headers['if-match'] !== file.etag) return res.writeHead(412).end();
+    if (req.url === '/publication.v2.json') return res.end(JSON.stringify(publication));
+    if (req.url === '/explorer-metadata.v1.json' && metadata) return res.end(JSON.stringify(metadata));
+    const bytes = files.get(req.url);
+    if (!bytes) return res.writeHead(404).end();
+    if (req.headers['if-match'] !== undefined) return res.writeHead(412).end();
     const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
     if (!range) return res.writeHead(416).end();
     const start = Number(range[1]);
-    const end = range[2] ? Number(range[2]) : file.bytes.length - 1;
-    if (start > end || end >= file.bytes.length) return res.writeHead(416).end();
+    const end = range[2] ? Number(range[2]) : bytes.length - 1;
+    if (start > end || end >= bytes.length) return res.writeHead(416).end();
     res.writeHead(206, {
-      'Content-Range': `bytes ${start}-${end}/${file.bytes.length}`,
+      'Content-Range': `bytes ${start}-${end}/${bytes.length}`,
       'Content-Length': end - start + 1,
-      ETag: file.etag,
-    }).end(file.bytes.subarray(start, end + 1));
+    }).end(bytes.subarray(start, end + 1));
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -354,22 +401,24 @@ test('Explorer discovers, verifies, pages and renders a multipart quarterly publ
   t.mock.method(globalThis, 'fetch', async (input, options) => {
     const url = new URL(input);
     assert.equal(url.origin, DATA_BASE);
-    if (url.pathname === '/publication.v2.json') return Response.json(publication);
-    if (url.pathname === '/explorer-metadata.v1.json') return Response.json(metadata);
-    if (files.has(url.pathname)) return fetch(loopback + url.pathname, options);
-    return new Response(null, { status: 404 });
+    return fetch(loopback + url.pathname, options);
   });
 
   let initialCatalog;
   const current = await loadCollection(undefined, value => { initialCatalog = value; });
-  assert.equal(initialCatalog.tables[0].metadataState, 'loading');
+  assert.equal(initialCatalog.tables.find(item => item.id === id).metadataState, 'loading');
   assert.equal(current.metadata.state, 'current');
-  assert.equal(current.tables.length, 1);
-  const discovered = current.tables[0];
-  assert.equal(discovered.id, id);
+  assert.equal(current.tables.length, 2);
+  const discovered = current.tables.find(item => item.id === id);
+  const archive = current.tables.find(item => item.id === filingsId);
   assert.equal(discovered.metadataState, 'current');
-  assert.equal(discovered.artifactDigest, artifactDigest);
-  assert.deepEqual(discovered.members.map(member => member.sha256), members.map(member => member.sha256));
+  assert.equal(discovered.artifactDigest, profiles.artifactDigest);
+  assert.deepEqual(discovered.members, [{
+    url: `${DATA_BASE}/${profiles.prefix}/${id}.parquet`,
+    rows: 8, byteSize: publishedTable.byteSize, sha256: publishedTable.sha256, etag: undefined,
+  }]);
+  assert.equal(versionBound(discovered), false);
+  assert.equal(versionBound(archive), false);
   assert.deepEqual(discovered.columns.map(({ name, type }) => [name, type]), schema);
   assert.equal(discovered.columns.find(column => column.name === 'income').description, matchingMetadata.tables[id].columns[0].description);
 
@@ -398,28 +447,6 @@ test('Explorer discovers, verifies, pages and renders a multipart quarterly publ
     }
   }
 
-  // A shared cursor can point to a row outside a changed filter. The cached
-  // lookup and a fresh scan must compare that physical row using the same keys.
-  const values = [rows[0].profile_id, 'test-only-high', 'test-only-tie', 'test-only-adjacent'];
-  const filters = [{ column: 'profile_id', value: values[0], values }];
-  for (const [column, cursor, expected] of [
-    ['income', 5, [5, 0]],
-    ['filing_period', 4, [7, 1]],
-  ]) {
-    const sorted = { ...request, filters, sort: { column, direction: 'asc' } };
-    await readPage(sorted);
-    const cachedProgress = [];
-    const cached = await readPage({ ...sorted, cursor }, count => cachedProgress.push(count));
-    assert.deepEqual(cached.positions, expected);
-    assert.deepEqual(cachedProgress, [8]);
-
-    await readPage({ ...sorted, sort: { column, direction: 'desc' } });
-    const coldProgress = [];
-    const cold = await readPage({ ...sorted, cursor }, count => coldProgress.push(count));
-    assert.deepEqual(cold, cached);
-    assert.deepEqual(coldProgress, [5, 8]);
-  }
-
   const restatement = await fullRow(discovered, 0);
   const unresolved = await fullRow(discovered, 6);
   const cutoff = await fullRow(discovered, 4);
@@ -430,21 +457,32 @@ test('Explorer discovers, verifies, pages and renders a multipart quarterly publ
   assert.match(restatementHtml, /One amendment restates/);
   assert.match(restatementHtml, /\$10,000\.00 USD \(reported estimate\)/);
   assert.match(restatementHtml, /<strong>Selected filing<\/strong>/);
+  assert.match(restatementHtml, />Find in current archive<\/a>/);
+  assert.doesNotMatch(restatementHtml, /source pins match/);
   const unresolvedHtml = renderCurrent(unresolved);
   assert.match(unresolvedHtml, /Several amendments compete/);
   assert.doesNotMatch(unresolvedHtml, /USD \(reported estimate\)/);
   const cutoffHtml = renderCurrent(cutoff);
   assert.match(cutoffHtml, /Filings excluded after cutoff: 1/);
-  assert.match(cutoffHtml, /<strong>Excluded after cutoff<\/strong> · <span>Filing test-only-late-amendment<\/span>/);
-  assert.match(cutoffHtml, /<strong>Selected filing<\/strong> · <span>Filing test-only-original<\/span>/);
+  assert.match(cutoffHtml, /<strong>Excluded after cutoff<\/strong> · Filing test-only-late-amendment/);
+  assert.match(cutoffHtml, /<strong>Selected filing<\/strong> · Filing test-only-original/);
+  assert.match(cutoffHtml, /aria-label="Find in current archive \(source pins match\) for filing test-only-original"/);
+  assert.match(cutoffHtml, /<h3>Registrant income<\/h3><p>\$9,000\.00 USD<\/p>/);
+  assert.doesNotMatch(cutoffHtml, /\(reported estimate\)|Amendment change in the reported estimate|No comparable amendment change/);
+  const archivePage = await readPage({
+    table: archive, columns: ['filing_uuid'], cursor: 0,
+    filters: [{ column: 'filing_uuid', value: cutoff.selected_filing_uuid }],
+  });
+  assert.deepEqual(archivePage.rows, [{ filing_uuid: 'test-only-original' }]);
 
-  for (const state of ['older-publication', 'incompatible']) {
+  for (const state of ['older-publication', 'incompatible', 'unavailable']) {
     metadata = structuredClone(matchingMetadata);
     if (state === 'older-publication') metadata.publication.families[family] = sha256('earlier test-only release');
-    else metadata.tables[id].publicationSchema.pop();
+    else if (state === 'incompatible') metadata.tables[id].publicationSchema.pop();
+    else metadata = null;
     const fallback = await loadCollection();
-    assert.equal(fallback.metadata.state, 'partial');
-    const fallbackTable = fallback.tables[0];
+    assert.equal(fallback.metadata.state, state === 'unavailable' ? state : 'partial');
+    const fallbackTable = fallback.tables.find(item => item.id === id);
     assert.equal(fallbackTable.metadataState, state);
     assert.deepEqual(fallbackTable.members, discovered.members);
     const raw = Object.freeze(await fullRow(fallbackTable, 0));

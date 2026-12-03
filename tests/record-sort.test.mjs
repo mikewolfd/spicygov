@@ -18,8 +18,8 @@ test('dates, numbers, booleans and missing values retain their sort meaning', ()
   assert.equal(sortValue(new Date('invalid')), null);
 });
 
-function assertOrder(values, asc, desc, sort) {
-  const mode = sortModeFor('lobbying_quarterly_profiles', sort);
+function assertOrder(values, asc, desc, sort, columnType = 'VARCHAR') {
+  const mode = sortModeFor('lobbying_quarterly_profiles', sort, columnType);
   const entries = values.map((value, position) => ({value: sortValue(value, mode), position}));
   for (const [direction, expected] of [['asc', asc], ['desc', desc]]) {
     const compare = (a, b) => compareEntries(a, b, {column: sort, direction});
@@ -45,9 +45,18 @@ test('quarterly money sorts exactly with physical ties, a lexical group for inva
     'income_amendment_change', 'expenses_amendment_change']) {
     assertOrder(values, asc, desc, column);
   }
-  assert.equal(sortModeFor('lobbying_filings', 'income'), 'default');
-  assert.equal(sortModeFor('lobbying_quarterly_profiles', 'client_id'), 'default');
-  assert.equal(sortValue('10000.000000', sortModeFor('lobbying_filings', 'income')), '10000.000000');
+  assert.equal(sortModeFor('lobbying_filings', 'income', 'VARCHAR'), 'default');
+  assert.equal(sortModeFor('lobbying_quarterly_profiles', 'client_id', 'VARCHAR'), 'default');
+  assert.equal(sortValue('10000.000000', sortModeFor('lobbying_filings', 'income', 'VARCHAR')), '10000.000000');
+});
+
+test('quarterly sort modes require a VARCHAR column and preserve native scalars', () => {
+  for (const type of ['INTEGER', 'BIGINT', 'DOUBLE', 'DATE', 'BOOLEAN', undefined]) {
+    assert.equal(sortModeFor('lobbying_quarterly_profiles', 'income', type), 'default');
+    assert.equal(sortModeFor('lobbying_quarterly_profiles', 'filing_period', type), 'default');
+  }
+  assertOrder([10, 2], [1, 0], [0, 1], 'income', 'INTEGER');
+  assert.equal(sortValue(10, 'decimal-text'), 10);
 });
 
 test('native quarter names sort in calendar order with stable ties, unknown codes and nulls', () => {
@@ -56,7 +65,7 @@ test('native quarter names sort in calendar order with stable ties, unknown code
       'second_quarter', '01', 'constructor', null],
     [1, 0, 5, 4, 3, 6, 7, 2, 8], [7, 6, 3, 4, 0, 5, 1, 2, 8], 'filing_period',
   );
-  assert.equal(sortModeFor('lobbying_filings', 'filing_period'), 'default');
+  assert.equal(sortModeFor('lobbying_filings', 'filing_period', 'VARCHAR'), 'default');
 });
 
 test('sort, filters and page history survive shared URLs; clearing sort removes its parameters', () => {

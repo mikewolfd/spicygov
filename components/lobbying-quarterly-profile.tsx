@@ -7,7 +7,6 @@ import { digest } from '../lib/publication-evidence';
 
 const stated = (value: unknown) =>
   value == null ? 'Not stated (null)' : value === '' ? 'Empty source text' : display(value);
-const dollars = (value: unknown): string => currency(value) ?? 'No qualified amount';
 const witnessAmount = (value: unknown): string =>
   typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value) ? `${value} USD` : stated(value);
 const label = (labels: Record<string, string>, value: unknown): string | undefined =>
@@ -94,6 +93,7 @@ export function LobbyingQuarterlyProfile({ table, row, catalog, onOpen }: {
   }
 
   const selected = row.selection_status === 'selected';
+  const restatement = selected && row.selection_reason === 'unique_amendment_restatement';
   const selectionHeading = selected
     ? 'Filing selected.'
     : row.selection_status === 'unresolved'
@@ -160,18 +160,23 @@ export function LobbyingQuarterlyProfile({ table, row, catalog, onOpen }: {
       {(['income', 'expenses'] as const).map(measure => {
         const status = row[`${measure}_status`];
         const qualifiedAmount = selected && status === 'reported_estimate' ? currency(row[measure]) : undefined;
-        const amendmentChange = row[`${measure}_amendment_change`];
+        const originalEstimate = row[`original_${measure}`];
+        const amendmentChange = restatement && status === 'reported_estimate'
+          ? currency(row[`${measure}_amendment_change`])
+          : undefined;
         return (
           <section key={measure} aria-label={measure === 'income' ? 'Registrant income' : 'In-house expenses'}>
             <h3>{measure === 'income' ? 'Registrant income' : 'In-house expenses'}</h3>
-            <p>{qualifiedAmount ? `${qualifiedAmount} (reported estimate)` : 'No qualified amount'}</p>
+            <p>{qualifiedAmount ?? 'No qualified amount'}{qualifiedAmount && restatement && ' (reported estimate)'}</p>
             <p className="financial-profile-note">
               {label(amountStatuses, status) ?? `Unrecognized amount status: ${stated(status)}`}. A missing or below-threshold amount is not zero.
             </p>
-            {selected && status === 'reported_estimate' && amendmentChange != null && (
+            {restatement && (originalEstimate != null || status === 'reported_estimate') && (
               <p>
-                Amendment change in the reported estimate: {dollars(amendmentChange)}.
-                {' '}Original estimate: {dollars(row[`original_${measure}`])}.
+                Original estimate: {currency(originalEstimate) ?? 'No qualified amount'}.{' '}
+                {amendmentChange
+                  ? `Amendment change in the reported estimate: ${amendmentChange}.`
+                  : 'No comparable amendment change is available.'}
               </p>
             )}
           </section>

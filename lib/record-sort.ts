@@ -14,8 +14,8 @@ const quarterKeys = new Map([
 ]);
 const decimalText = /^(-?)(\d+)(?:\.(\d+))?$/;
 
-export function sortModeFor(tableId: string, column: string): SortMode {
-  if (tableId === 'lobbying_quarterly_profiles') {
+export function sortModeFor(tableId: string, column: string, columnType: string | undefined): SortMode {
+  if (tableId === 'lobbying_quarterly_profiles' && columnType === 'VARCHAR') {
     if (column === 'filing_period') return 'filing-quarter';
     if (quarterlyAmounts.has(column)) return 'decimal-text';
   }
@@ -24,18 +24,17 @@ export function sortModeFor(tableId: string, column: string): SortMode {
 
 export function sortValue(value: unknown, mode: SortMode = 'default'): SortValue {
   if (value == null || (typeof value === 'number' && Number.isNaN(value))) return null;
-  if (mode === 'filing-quarter' || mode === 'decimal-text') {
-    const text = typeof value === 'string' ? value : String(sortValue(value));
+  if (typeof value === 'string') {
     // Unknown values form a separate, lexical group after known values in ascending order.
-    if (mode === 'filing-quarter') return quarterKeys.get(text) ?? `1${text}`;
-    const match = typeof value === 'string' ? decimalText.exec(value) : null;
-    if (!match) return text;
+    if (mode === 'filing-quarter') return quarterKeys.get(value) ?? `1${value}`;
+    const match = mode === 'decimal-text' ? decimalText.exec(value) : null;
+    if (!match) return value;
     const whole = match[2].replace(/^0+/, '');
     const fraction = (match[3] ?? '').replace(/0+$/, '');
-    return { sign: whole || fraction ? (match[1] ? -1 : 1) : 0, whole, fraction, sourceLength: text.length };
+    return { sign: whole || fraction ? (match[1] ? -1 : 1) : 0, whole, fraction, sourceLength: value.length };
   }
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.getTime();
-  if (['string', 'number', 'bigint', 'boolean'].includes(typeof value)) return value as string | number | bigint | boolean;
+  if (typeof value === 'number' || typeof value === 'bigint' || typeof value === 'boolean') return value;
   return JSON.stringify(value, (_, v) => typeof v === 'bigint' ? v.toString() : v) ?? null;
 }
 

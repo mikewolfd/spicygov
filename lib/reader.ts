@@ -122,7 +122,7 @@ async function readSortedPage(request: ReadRequest & { sort: RecordSort; limit: 
   const { table, columns, filters, cursor, sort, limit, connection, navigation } = request;
   if (cursor > table.rows || !['asc', 'desc'].includes(sort.direction)) throw new Error('Invalid sort or record position.');
   if (limit > 1000) throw new Error('Sorted pages are limited to 1,000 records.');
-  const mode = sortModeFor(table.id, sort.column);
+  const mode = sortModeFor(table.id, sort.column, table.columns.find(c => c.name === sort.column)?.type);
   const entryFor = (row: Row, position: number): SortEntry => ({ value: sortValue(row[sort.column], mode), position });
   async function readBoundary(): Promise<SortEntry> {
     const page = await readPage({ table, columns: [sort.column], filters: [], cursor: cursor - 1, limit: 1 });

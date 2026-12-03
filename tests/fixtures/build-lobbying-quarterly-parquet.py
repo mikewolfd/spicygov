@@ -1,11 +1,12 @@
-"""Regenerate the offline Explorer fixture with PyArrow 21.0.0.
+"""Regenerate the offline Explorer and reader fixtures with PyArrow 21.0.0.
 
 Run python3 -B tests/fixtures/build-lobbying-quarterly-parquet.py.
-The two members contain the three retained JSON rows and five clearly marked
-test-only rows for cutoff and sort edge cases. Node tests read the checked-in
-Parquet files directly and do not require PyArrow or Python.
+The single-file publication and the two multipart reader members contain the
+same eight profiles. A small filings archive backs the single-file cutoff
+example. The raw integer fixture exercises a changed quarterly schema.
 """
 
+import hashlib
 import json
 from datetime import date
 from pathlib import Path
@@ -16,6 +17,17 @@ import pyarrow.parquet as pq
 FIXTURES = Path(__file__).resolve().parent
 DEFINITIONS = FIXTURES.parent.parent / "content/coverage-definitions/regulation.json"
 PROFILE = "lobbying_quarterly_profiles"
+ARCHIVE_LOGICAL_ID = "urn:test:lobbying-filings:cutoff"
+
+
+def sha256(data):
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def write_fixture(name, table):
+    path = FIXTURES / f"{name}.parquet"
+    pq.write_table(table, path, compression="snappy")
+    return path
 
 
 def sort_row(key, quarter, income, expenses=None):
@@ -64,13 +76,14 @@ def main():
     types = {"VARCHAR": pa.string(), "INTEGER": pa.int32(), "DATE": pa.date32()}
     schema = pa.schema([(name, types[type_name]) for name, type_name in definition["schema"]])
     retained = json.loads((FIXTURES / "lobbying-quarterly-profiles.json").read_text())["rows"]
+    cutoff = cutoff_row()
     members = [
         [
             retained[0],
             sort_row("test-only-high", "fourth_quarter", "9007199254740993.000001", "9000.000000"),
             retained[1],
             sort_row("test-only-negative", "second_quarter", "-9007199254740993.000001", "10000.000000"),
-            cutoff_row(),
+            cutoff,
         ],
         [
             sort_row("test-only-tie", "fourth_quarter", "09000.000", "-0.01"),
@@ -78,16 +91,23 @@ def main():
             sort_row("test-only-adjacent", "second_quarter", "9007199254740992.999999", "9007199254740993.000001"),
         ],
     ]
+    profiles = [row for member in members for row in member]
+    for row in profiles:
+        for column in ("period_start", "period_end"):
+            if row.get(column):
+                row[column] = date.fromisoformat(row[column])
+
     for index, rows in enumerate(members):
-        for row in rows:
-            for column in ("period_start", "period_end"):
-                if row.get(column):
-                    row[column] = date.fromisoformat(row[column])
-        pq.write_table(
-            pa.Table.from_pylist(rows, schema=schema),
-            FIXTURES / f"lobbying-quarterly-profiles-part{index}.parquet",
-            compression="snappy",
-        )
+        write_fixture(f"lobbying-quarterly-profiles-part{index}", pa.Table.from_pylist(rows, schema=schema))
+
+    witnesses = json.loads(cutoff["witnesses_json"])
+    archive = write_fixture("lobbying-filings-cutoff", pa.table({
+        "filing_uuid": [witness["filing_uuid"] for witness in witnesses],
+    }))
+    cutoff["source_table_generation"] = sha256(ARCHIVE_LOGICAL_ID.encode())
+    cutoff["source_table_sha256"] = sha256(archive.read_bytes())
+    write_fixture("lobbying-quarterly-profiles", pa.Table.from_pylist(profiles, schema=schema))
+    write_fixture("lobbying-quarterly-integer-income", pa.table({"income": pa.array([10, 2], type=pa.int32())}))
 
 
 if __name__ == "__main__":
