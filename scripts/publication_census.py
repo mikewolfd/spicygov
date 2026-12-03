@@ -16,10 +16,34 @@ PARTITION_COL_RE = re.compile(r'[a-z][a-z0-9_-]*')
 PARTITION_VAL_RE = re.compile(r'[A-Za-z0-9_.-]+')
 
 
-def fetch_bytes(key):
+def fetch_bytes(key, *, limit=MAX_MANIFEST_BYTES):
     path(key)
-    return subprocess.check_output(
-        ['curl', '-fsSL', '--retry', '2', '--max-time', '60', '-A', 'spicygov-publication-census/1.0', BASE + '/' + key])
+    cmd = [
+        'curl', '-fsSL', '--retry', '2', '--max-time', '60',
+        '--max-filesize', str(limit),
+        '-A', 'spicygov-publication-census/1.0', BASE + '/' + key,
+    ]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+    assert proc.stdout is not None
+    chunks = []
+    total = 0
+    try:
+        while True:
+            chunk = proc.stdout.read(65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > limit:
+                proc.kill()
+                proc.wait()
+                raise ValueError('Publication metadata exceeds byte limit')
+            chunks.append(chunk)
+    finally:
+        proc.stdout.close()
+    rc = proc.wait()
+    if rc != 0:
+        raise subprocess.CalledProcessError(rc, cmd)
+    return b''.join(chunks)
 
 
 def fetch(key):
@@ -122,10 +146,11 @@ def _resolve_externalized_members(id, file, prefix, table, *, fetcher, manifest_
         if item.get('role') != 'table':
             continue
         obj_key = item.get('objectKey')
-        if not isinstance(obj_key, str) or obj_key == 'etl_receipts.parquet' or not obj_key.startswith(table_prefix):
+        if (not isinstance(obj_key, str) or obj_key == 'etl_receipts.parquet'
+                or not (obj_key == file or obj_key.startswith(table_prefix))):
             continue
         if (not size(item.get('recordCount')) or not size(item.get('byteSize'))
-                or not digest(item.get('sha256'))):
+                or not digest(item.get('sha256')) or not item['sha256'].startswith('sha256:')):
             raise ValueError('Invalid manifest member counts or digest: ' + id)
         segments = obj_key.split('/')
         if len(segments) != len(part_cols) + 2 or segments[0] != id or not PART_NAME_RE.fullmatch(segments[-1]):
@@ -169,7 +194,9 @@ def core_tables(index, *, fetcher=fetch):
             if id in result or not isinstance(table, dict) or not size(table.get('rows')) or not size(table.get('byteSize')):
                 raise ValueError('Duplicate table or invalid publication counts: ' + id)
             columns = schema(table.get('columns'))
-            if ('members' in table and 'memberManifest' in table) or ('sha256' in table and 'memberManifest' in table):
+            if (('members' in table and 'memberManifest' in table)
+                    or ('members' in table and 'sha256' in table)
+                    or ('sha256' in table and 'memberManifest' in table)):
                 raise ValueError('Ambiguous publication member declaration: ' + id)
             if 'members' in table:
                 members = table['members']

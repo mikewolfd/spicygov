@@ -6,14 +6,16 @@ const { outputFiles } = await build({ entryPoints: ['lib/catalog.ts'], bundle: t
 const { loadCollection, connectionFilters, publicationDate, applyMetadata, noConnectionsMessage, recordDatasets, supportingSection, tableCountUnit, tableEyebrow } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`);
 const metadataBuild = await build({ entryPoints: ['lib/metadata.ts'], bundle: true, platform: 'node', format: 'esm', write: false });
 const { parseMetadata } = await import(`data:text/javascript;base64,${Buffer.from(metadataBuild.outputFiles[0].contents).toString('base64')}`);
-const publication = () => ({ version: 2, families: { records: { artifactDigest: 'sha256:current', prefix: 'records/current', tables: {
+const currentDigest = 'sha256:' + 'a'.repeat(64);
+const currentPrefix = `generations/records/${'a'.repeat(64)}`;
+const publication = () => ({ version: 2, families: { records: { artifactDigest: currentDigest, prefix: currentPrefix, tables: {
   'parent.parquet': { rows: 1, byteSize: 50, columns: [['id', 'VARCHAR'], ['cycle', 'BIGINT']] },
   'child.parquet': { rows: 0, byteSize: 20, columns: [['parent_id', 'VARCHAR'], ['cycle', 'BIGINT']] },
 } } } });
 const join = { child: 'child', child_columns: ['parent_id', 'cycle'], parent: 'parent', parent_columns: ['id', 'cycle'], kind: 'complete', reason: 'Identity is scoped to a cycle.' };
 const bundle = () => ({
   format: 'spicy-regs-explorer-metadata', version: 1, generatedAt: '2026-10-03T18:00:00Z',
-  publication: { families: { records: 'sha256:current' } },
+  publication: { families: { records: currentDigest } },
   tables: Object.fromEntries(Object.entries(publication().families.records.tables).map(([file, table]) => [file.replace('.parquet', ''), {
     family: 'records', publicationSchema: table.columns, label: file === 'parent.parquet' ? 'Parent records' : 'Child records', summary: 'Published description.', coverage: 'Selected cycles only.', metadataStatus: 'documented', sourceStatus: 'documented',
     sources: [{ id: 'publisher', name: 'Named publisher', url: 'https://example.gov/original', kind: 'government', note: 'Original records' }],
@@ -96,7 +98,7 @@ try {
     assert.equal(result.metadata.state, 'unavailable');
     assert.deepEqual(result.joins, []);
     assert.ok(result.tables.every(t => t.metadataState === 'unavailable'));
-    assert.equal(result.tables.find(t => t.id === 'parent').members[0].url, 'https://data.spicygov.ai/records/current/parent.parquet');
+    assert.equal(result.tables.find(t => t.id === 'parent').members[0].url, `https://data.spicygov.ai/${currentPrefix}/parent.parquet`);
     currentMetadata = bundle();
   });
   await test('unsupported metadata format falls back to current publication, not an old snapshot', async () => {

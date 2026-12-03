@@ -250,5 +250,95 @@ printf '{"format":"spicygov-register-source-periods","version":1,"status":"unava
         self.document['tables']['records']['dimensions'][0]['activityBoundary']={'month':'2001-01','basis':'measurement-month'}
         with self.assertRaises(subprocess.CalledProcessError):self.create()
 
+    def test_externalized_split_families_round_trip_beyond_legacy_16_member_cap(self):
+        from coverage_release import capture_load
+
+        _, pointer, manifest, comments = documents()
+        families = {}
+        raw_files = {
+            'materialized/rulemaking/latest.json': json.dumps(pointer).encode(),
+            pointer['manifest_key']: json.dumps(manifest).encode(),
+            'comments-publication.json': json.dumps(comments).encode(),
+        }
+        # 18 externalized split families -> 18 manifests + 7 base release members = 25 members (> legacy 16 cap).
+        for idx in range(18):
+            fam = f'split-fam-{idx:02d}'
+            digest_hex = f'{idx:064x}'
+            prefix = f'generations/{fam}/{digest_hex}'
+            table_id = f'split_tbl_{idx:02d}'
+            m_doc = {
+                'format': 'spicy-artifact-members',
+                'formatVersion': '1.0',
+                'members': [
+                    {
+                        'objectKey': f'{table_id}/year=2025/part-000000.parquet',
+                        'role': 'table',
+                        'sha256': 'sha256:' + f'{idx + 100:064x}',
+                        'byteSize': 20,
+                        'recordCount': 2,
+                    }
+                ],
+            }
+            # Non-canonical whitespace intentionally verifies capture_load preserves raw wire bytes without re-serializing.
+            m_raw = (json.dumps(m_doc, indent=2) + '\n').encode('utf-8')
+            raw_files[f'{prefix}/members.json'] = m_raw
+            families[fam] = {
+                'artifactDigest': 'sha256:' + digest_hex,
+                'prefix': prefix,
+                'tables': {
+                    f'{table_id}.parquet': {
+                        'rows': 2,
+                        'byteSize': 20,
+                        'columns': [['year', 'VARCHAR']],
+                        'partitionColumns': ['year'],
+                        'memberCount': 1,
+                        'memberManifest': {
+                            'key': 'members.json',
+                            'sha256': sha(m_raw),
+                            'byteSize': len(m_raw),
+                        },
+                    }
+                },
+            }
+        core = {'format': 'spicy-regs-publication', 'version': 2, 'families': families}
+        raw_files['publication.v2.json'] = json.dumps(core).encode('utf-8')
+
+        tables, captured = capture_load(fetch_raw=lambda key: raw_files[key])
+        self.assertEqual(len(captured), 4 + 18)
+        policies, maps, revisions = {}, {}, {}
+        for tid, table in tables.items():
+            columns = table.get('columns') or [['day', 'DATE']]
+            policy = {
+                'family': table['family'], 'classification': 'fixture', 'schema': columns,
+                'dimensions': [{'id': 'snapshot', 'kind': 'snapshot', 'label': 'Saved rows', 'meaning': 'Fixture.'}],
+            }
+            policies[tid] = policy
+            revisions[tid] = 'sha256:' + 'a' * 64
+            maps[tid] = {
+                **binding({**table, 'columns': columns}, policy),
+                'status': 'measured', 'classification': 'fixture', 'note': 'Fixture.',
+                'measuredAt': '2026-10-16T00:00:00Z', 'measurementRevision': revisions[tid],
+                'dimensions': [{
+                    'id': 'snapshot', 'label': 'Saved rows', 'meaning': 'Fixture.', 'status': 'measured',
+                    'definitionDigest': definition_digest(policy['dimensions'][0]),
+                    'granularity': 'snapshot', 'rows': table['rows'], 'placedRows': table['rows'],
+                    'unplacedRows': 0, 'buckets': {},
+                }],
+            }
+        doc = {
+            'format': 'spicygov-coverage-maps', 'version': 1, 'partial': False,
+            'generatedAt': '2026-10-16T00:00:00Z', 'censusDigest': census_digest(tables), 'tables': maps,
+        }
+        ext_release = self.root / 'ext-release'
+        pin = complete(ROOT, ext_release, json.dumps(doc).encode(), captured, policies, revisions)['manifestSha256']
+        res = subprocess.run(
+            ['node', str(ROOT / 'scripts/consume-coverage-release.mjs'), '--release', str(ext_release), '--sha256', pin],
+            text=True, capture_output=True, check=True, cwd=ROOT,
+        )
+        out = json.loads(res.stdout)
+        self.assertEqual(out['status'], 'accepted')
+        self.assertEqual(out['networkRequests'], 0)
+        self.assertGreaterEqual(out['tables'], 18)
+
 
 if __name__=='__main__':unittest.main()

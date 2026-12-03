@@ -10,7 +10,8 @@ const sha='sha256:'+'a'.repeat(64), base='https://data.spicygov.ai';
 const pointer={format_version:2,dataset:'rulemaking',snapshot_id:'snapshot_123',manifest_key:'materialized/rulemaking/snapshots/snapshot_123/manifest.json'};
 const manifest={format_version:2,dataset:'rulemaking',snapshot_id:'snapshot_123',artifacts:{'proceedings.parquet':{visibility:'public',remote_key:'materialized/rulemaking/snapshots/snapshot_123/proceedings.parquet',rows:3,bytes:120,sha256:sha}}};
 const receipt={format_version:1,source:{schema_id:6},files:{'comments.parquet':{rows:12,bytes:1200,sha256:sha,etag:'"comments-current"'},'comments_index.parquet':{rows:2,bytes:150,sha256:sha,etag:'"index-current"'}}};
-function core() {return {version:2,families:{core:{artifactDigest:sha,prefix:'generations/core/current',tables:{'parent.parquet':{rows:1,byteSize:50,columns:[['id','VARCHAR'],['cycle','BIGINT']]}}}}};}
+const corePrefix = `generations/core/${sha.slice(7)}`;
+function core() {return {version:2,families:{core:{artifactDigest:sha,prefix:corePrefix,tables:{'parent.parquet':{rows:1,byteSize:50,columns:[['id','VARCHAR'],['cycle','BIGINT']]}}}}};}
 function details(family,publicationSchema) {return {family,publicationSchema,metadataStatus:'documented',sourceStatus:'documented',sources:[],inputs:[],modelGenerated:false,columns:[{column_name:'phantom_legacy_field',description:'Must never become a physical column.'}]};}
 async function fixture() {
  const extra=[...parseRulemaking(pointer,manifest),...parseComments(receipt)];
@@ -62,7 +63,7 @@ test('publication identity, descriptor, schema and per-table bindings must all a
 });
 test('main-index precedence keeps a migrated table once with its main files and schema',async()=>{
  const f=await fixture();f.publication.families.core.tables['comments.parquet']={rows:99,byteSize:990,columns:[['id','VARCHAR'],['cycle','BIGINT']]};f.metadata.tables.comments=details('core',[['id','VARCHAR'],['cycle','BIGINT']]);
- await mocked(f,async()=>{const result=await loadCollection();const selected=result.tables.filter(t=>t.id==='comments');assert.equal(selected.length,1);assert.equal(selected[0].rows,99);assert.equal(selected[0].family,'core');assert.equal(selected[0].publication.kind,'generation');assert.match(selected[0].members[0].url,/generations\/core\/current/);assert.deepEqual(selected[0].columns.map(c=>c.name),['id','cycle']);});
+ await mocked(f,async()=>{const result=await loadCollection();const selected=result.tables.filter(t=>t.id==='comments');assert.equal(selected.length,1);assert.equal(selected[0].rows,99);assert.equal(selected[0].family,'core');assert.equal(selected[0].publication.kind,'generation');assert.match(selected[0].members[0].url,new RegExp(corePrefix));assert.deepEqual(selected[0].columns.map(c=>c.name),['id','cycle']);});
 });
 test('unavailable comments never hide the main or separately published rulemaking tables',async()=>{
  const f=await fixture();await mocked(f,async()=>{const result=await loadCollection();assert.deepEqual(result.tables.map(t=>t.id).sort(),['parent','proceedings']);assert.equal(result.tables.find(t=>t.id==='proceedings').recordsAvailable,true);assert.match(result.warnings[0],/Comments files could not be checked/);},{commentsMissing:true});

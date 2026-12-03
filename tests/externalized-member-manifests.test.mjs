@@ -213,6 +213,7 @@ test("loadCatalog resolves legacy inline and externalized member manifests side 
 });
 
 test("Hyparquet reader reads real multi-part Parquet rows from externalized manifest datasets (eager and lazy)", async () => {
+  const familyDigest = "sha256:" + "4".repeat(64);
   const prefix = `generations/ext-family/${"4".repeat(64)}`;
   const manifestBytes = makeManifestBytes([
     {
@@ -238,6 +239,11 @@ test("Hyparquet reader reads real multi-part Parquet rows from externalized mani
 
   const server = createServer((req, res) => {
     const pathname = new URL(req.url, "http://127.0.0.1").pathname;
+    if (pathname === `/${prefix}/members.json`) {
+      res.writeHead(200, { "Content-Length": manifestBytes.length, "Content-Type": "application/json" });
+      res.end(manifestBytes);
+      return;
+    }
     const file = pathname.includes("group=a")
       ? partFiles[0]
       : pathname.includes("group=b")
@@ -264,6 +270,7 @@ test("Hyparquet reader reads real multi-part Parquet rows from externalized mani
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const localBase = `http://127.0.0.1:${server.address().port}`;
   try {
+    // 1. Eagerly populated members
     const members = await catalog.parseExternalTableMembers(
       "ext_parts.parquet",
       {
@@ -283,8 +290,11 @@ test("Hyparquet reader reads real multi-part Parquet rows from externalized mani
       manifestBytes.buffer.slice(manifestBytes.byteOffset, manifestBytes.byteOffset + manifestBytes.byteLength),
       localBase,
     );
-    const dataset = {
+    const eagerDataset = {
       id: "ext_parts",
+      family: "ext-family",
+      artifactDigest: familyDigest,
+      prefix,
       rows: 140,
       bytes: partFiles[0].length + partFiles[1].length,
       columns: [
@@ -295,20 +305,263 @@ test("Hyparquet reader reads real multi-part Parquet rows from externalized mani
       ],
       members,
     };
-    const page = await reader.readPage({ table: dataset, columns: ["id", "group"], filters: [], cursor: 0, limit: 5 });
-    assert.equal(page.rows.length, 5);
-    assert.equal(page.rows[0].id, "0");
+    const eagerPage = await reader.readPage({ table: eagerDataset, columns: ["id", "group"], filters: [], cursor: 0, limit: 5 });
+    assert.equal(eagerPage.rows.length, 5);
+    assert.equal(eagerPage.rows[0].id, "0");
 
-    const allIds = [];
-    const batchRes = await reader.readColumnBatches(dataset, ["id"], 140, (rows) => {
-      for (const row of rows) allIds.push(row.id);
-    });
-    assert.deepEqual(batchRes, { rows: 140, complete: true });
-    assert.equal(allIds[0], "0");
-    assert.equal(allIds[139], "139");
+    // 2. Truly lazy dataset (members: []) resolves via ensureTableMembers() across readPage, readColumnBatches, and renewTableVersion!
+    const lazyDataset = {
+      id: "ext_parts",
+      family: "ext-family",
+      artifactDigest: familyDigest,
+      prefix,
+      rows: 140,
+      bytes: partFiles[0].length + partFiles[1].length,
+      columns: [
+        { name: "id", type: "VARCHAR" },
+        { name: "group", type: "VARCHAR" },
+        { name: "key", type: "VARCHAR" },
+        { name: "large", type: "BIGINT" },
+      ],
+      partitionColumns: ["group"],
+      memberCount: 2,
+      memberManifest: manifestRef,
+      members: [],
+    };
+    const origFetch = globalThis.fetch;
+    let lazyManifestFetches = 0;
+    globalThis.fetch = async (input, init) => {
+      const u = String(typeof input === "string" ? input : input instanceof URL ? input : input.url);
+      if (u.startsWith(`${catalog.DATA_BASE}/`)) {
+        const rel = u.slice(catalog.DATA_BASE.length);
+        if (rel === `/${prefix}/members.json`) lazyManifestFetches += 1;
+        return origFetch(`${localBase}${rel}`, init);
+      }
+      return origFetch(input, init);
+    };
+    try {
+      const lazyPage = await reader.readPage({ table: lazyDataset, columns: ["id", "group"], filters: [], cursor: 0, limit: 5 });
+      assert.equal(lazyPage.rows.length, 5);
+      assert.equal(lazyPage.rows[0].id, "0");
+      assert.equal(lazyManifestFetches, 1);
+
+      const allIds = [];
+      const batchRes = await reader.readColumnBatches(lazyDataset, ["id"], 140, (rows) => {
+        for (const row of rows) allIds.push(row.id);
+      });
+      assert.deepEqual(batchRes, { rows: 140, complete: true });
+      assert.equal(allIds[0], "0");
+      assert.equal(allIds[139], "139");
+      assert.equal(lazyManifestFetches, 2);
+
+      await assert.rejects(reader.renewTableVersion(lazyDataset), /no checked file version/);
+      assert.equal(lazyManifestFetches, 3);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   } finally {
     server.close();
   }
+});
+
+test("Blocker 4 hardening: prefix validation, streaming overflow abort, exact key sets, falsy memberManifest, dual declarations, and stray single-file manifest entry", async () => {
+  const digestHex = "6".repeat(64);
+  const digest = `sha256:${digestHex}`;
+  const validPrefix = `generations/ext-family/${digestHex}`;
+  const validManifest = makeManifestBytes([
+    {
+      objectKey: "items/year=2024/part-000000.parquet",
+      role: "table",
+      sha256: "sha256:" + "a".repeat(64),
+      byteSize: 100,
+      recordCount: 10,
+    },
+  ]);
+  const toAb = (buf) => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+  const validRef = {
+    key: "members.json",
+    sha256: sha256(validManifest),
+    byteSize: validManifest.length,
+  };
+  const validTable = {
+    rows: 10,
+    byteSize: 100,
+    columns: [["id", "VARCHAR"], ["year", "VARCHAR"]],
+    partitionColumns: ["year"],
+    memberCount: 1,
+    memberManifest: validRef,
+  };
+
+  // 1. parseExternalTableMembers & ensureTableMembers reject bad prefixes
+  for (const badPrefix of ["../escape", "generations/ext-family/short", "generations/BAD/" + digestHex]) {
+    await assert.rejects(
+      catalog.parseExternalTableMembers("items.parquet", validTable, badPrefix, toAb(validManifest)),
+      /Invalid generation prefix/,
+    );
+    await assert.rejects(
+      catalog.ensureTableMembers({
+        id: "items",
+        family: "ext-family",
+        artifactDigest: digest,
+        prefix: badPrefix,
+        rows: 10,
+        bytes: 100,
+        columns: [{ name: "id", type: "VARCHAR" }, { name: "year", type: "VARCHAR" }],
+        partitionColumns: ["year"],
+        memberCount: 1,
+        memberManifest: validRef,
+        members: [],
+      }),
+      /Invalid generation prefix/,
+    );
+  }
+
+  // 2. isSafeManifestRef rejects extra keys
+  await assert.rejects(
+    catalog.parseExternalTableMembers(
+      "items.parquet",
+      { ...validTable, memberManifest: { ...validRef, extra: "nope" } },
+      validPrefix,
+      toAb(validManifest),
+    ),
+    /Invalid memberManifest/,
+  );
+
+  // 3. Stray single-file items.parquet inside split manifest is matched and rejected
+  const strayManifest = makeManifestBytes([
+    {
+      objectKey: "items.parquet",
+      role: "table",
+      sha256: "sha256:" + "b".repeat(64),
+      byteSize: 50,
+      recordCount: 5,
+    },
+    {
+      objectKey: "items/year=2024/part-000000.parquet",
+      role: "table",
+      sha256: "sha256:" + "a".repeat(64),
+      byteSize: 100,
+      recordCount: 10,
+    },
+  ]);
+  await assert.rejects(
+    catalog.parseExternalTableMembers(
+      "items.parquet",
+      {
+        ...validTable,
+        memberManifest: { key: "members.json", sha256: sha256(strayManifest), byteSize: strayManifest.length },
+      },
+      validPrefix,
+      toAb(strayManifest),
+    ),
+    /count differs|partitionColumns/,
+  );
+
+  // 4. loadCatalog rejects invalid familyId/artifactDigest/prefix, falsy memberManifest: null, and members+sha256
+  const runLoad = async (pubIndex, manifestHandler) => {
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      const s = String(url);
+      if (s.endsWith("/publication.v2.json")) return new Response(JSON.stringify(pubIndex), { status: 200 });
+      if (manifestHandler) return manifestHandler(s);
+      return new Response(validManifest, { status: 200 });
+    };
+    try {
+      return await catalog.loadCatalog();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  };
+
+  // Bad prefix mismatch in loadCatalog
+  await assert.rejects(
+    runLoad({
+      version: 2,
+      families: {
+        "ext-family": {
+          prefix: "generations/other-family/" + digestHex,
+          artifactDigest: digest,
+          tables: { "items.parquet": validTable },
+        },
+      },
+    }),
+    /invalid family entry/,
+  );
+
+  // Falsy null memberManifest rejected (never falls through to single-file)
+  await assert.rejects(
+    runLoad({
+      version: 2,
+      families: {
+        "ext-family": {
+          prefix: validPrefix,
+          artifactDigest: digest,
+          tables: { "items.parquet": { ...validTable, memberManifest: null } },
+        },
+      },
+    }),
+    /invalid memberManifest/,
+  );
+
+  // Ambiguous members + sha256 rejected
+  await assert.rejects(
+    runLoad({
+      version: 2,
+      families: {
+        "ext-family": {
+          prefix: validPrefix,
+          artifactDigest: digest,
+          tables: {
+            "items.parquet": {
+              rows: 10,
+              byteSize: 100,
+              sha256: "sha256:" + "a".repeat(64),
+              columns: [["id", "VARCHAR"], ["year", "VARCHAR"]],
+              partitionColumns: ["year"],
+              members: [{ key: "items/year=2024/part-000000.parquet", sha256: "sha256:" + "a".repeat(64), byteSize: 100, rows: 10 }],
+            },
+          },
+        },
+      },
+    }),
+    /ambiguous member declaration/,
+  );
+
+  // 5. Streaming overflow abort: a chunked ReadableStream producing more bytes than ref.byteSize is cancelled early!
+  let pulledChunks = 0;
+  let cancelled = false;
+  await assert.rejects(
+    runLoad(
+      {
+        version: 2,
+        families: {
+          "ext-family": {
+            prefix: validPrefix,
+            artifactDigest: digest,
+            tables: { "items.parquet": validTable },
+          },
+        },
+      },
+      () => {
+        const stream = new ReadableStream(
+          {
+            pull(controller) {
+              pulledChunks += 1;
+              controller.enqueue(new Uint8Array(validRef.byteSize));
+            },
+            cancel() {
+              cancelled = true;
+            },
+          },
+          { highWaterMark: 0 },
+        );
+        return new Response(stream, { status: 200 });
+      },
+    ),
+    /exceeds its byte limit/,
+  );
+  assert.equal(cancelled, true);
+  assert.equal(pulledChunks, 2);
 });
 
 test("parseExternalTableMembers fails closed on tampered digest, size, count, totals, or bad paths", async () => {

@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 from uuid import uuid4
 
-from publication_census import load, path as publication_path
+from publication_census import fetch_bytes, load, path as publication_path
 
 
 def sha(raw):
@@ -26,16 +26,21 @@ def read_base(path, expected):
     return raw
 
 
-def capture_load():
+def capture_load(fetch_raw=None):
     captured = {}
+    reader = (lambda key: fetch_bytes(key, limit=16 * 2**20)) if fetch_raw is None else fetch_raw
 
     def fetch(key):
         publication_path(key)
-        raw = subprocess.check_output(['curl', '-fsS', '--retry', '2', '--max-time', '60',
-                                       'https://data.spicygov.ai/' + key])
+        raw = reader(key)
+        if not isinstance(raw, (bytes, bytearray)):
+            raise ValueError('Publication metadata fetch must return bytes')
+        raw = bytes(raw)
         if len(raw) > 16 * 2**20:
             raise ValueError('Publication metadata exceeds release bound')
         captured[key] = raw
+        if key.startswith('generations/') and key.endswith('.json'):
+            return raw
         return json.loads(raw)
 
     _, tables = load(fetch)

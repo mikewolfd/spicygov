@@ -183,9 +183,10 @@ class PublicationCensusTest(unittest.TestCase):
         self.assertEqual(len(ext_res['second']['members']), 1)
 
         # Fail closed on tampered digest, size, count, or ambiguous dual declaration.
-        for defect in ('sha256', 'byteSize', 'memberCount', 'ambiguous'):
+        for defect in ('sha256', 'byteSize', 'memberCount', 'ambiguous', 'members_plus_sha', 'missing_sha_prefix', 'stray_single_file'):
             bad = copy.deepcopy(ext_docs)
             tbl = bad[0]['families']['test']['tables']['records.parquet']
+            bad_fetcher = fetcher
             if defect == 'sha256':
                 tbl['memberManifest']['sha256'] = 'sha256:' + '0' * 64
             elif defect == 'byteSize':
@@ -194,8 +195,60 @@ class PublicationCensusTest(unittest.TestCase):
                 tbl['memberCount'] = 3
             elif defect == 'ambiguous':
                 tbl['members'] = inline_docs[0]['families']['test']['tables']['records.parquet']['members']
+            elif defect == 'members_plus_sha':
+                bad = copy.deepcopy(inline_docs)
+                bad[0]['families']['test']['tables']['records.parquet']['sha256'] = DIGEST
+            elif defect == 'missing_sha_prefix':
+                bad_doc = copy.deepcopy(manifest_doc)
+                bad_doc['members'][0]['sha256'] = '1' * 64
+                bad_raw = json.dumps(bad_doc, sort_keys=True, separators=(',', ':')).encode('utf-8')
+                tbl['memberManifest'] = {
+                    'key': 'members.json',
+                    'sha256': 'sha256:' + hashlib.sha256(bad_raw).hexdigest(),
+                    'byteSize': len(bad_raw),
+                }
+                bad_fetcher = lambda key, raw=bad_raw: raw if key == manifest_remote else (_ for _ in ()).throw(KeyError(key))
+            elif defect == 'stray_single_file':
+                bad_doc = copy.deepcopy(manifest_doc)
+                bad_doc['members'].append({
+                    'objectKey': 'records.parquet',
+                    'role': 'table',
+                    'sha256': 'sha256:' + '9' * 64,
+                    'byteSize': 10,
+                    'recordCount': 1,
+                })
+                bad_raw = json.dumps(bad_doc, sort_keys=True, separators=(',', ':')).encode('utf-8')
+                tbl['memberManifest'] = {
+                    'key': 'members.json',
+                    'sha256': 'sha256:' + hashlib.sha256(bad_raw).hexdigest(),
+                    'byteSize': len(bad_raw),
+                }
+                bad_fetcher = lambda key, raw=bad_raw: raw if key == manifest_remote else (_ for _ in ()).throw(KeyError(key))
             with self.subTest(defect=defect), self.assertRaises(ValueError):
-                census(*bad, fetcher=fetcher)
+                census(*bad, fetcher=bad_fetcher)
+
+    def test_fetch_bytes_streams_and_aborts_on_overflow(self):
+        from unittest import mock
+        import io
+        from publication_census import fetch_bytes
+
+        class FakeProc:
+            def __init__(self, data):
+                self.stdout = io.BytesIO(data)
+                self.killed = False
+                self.args = ['curl']
+
+            def kill(self):
+                self.killed = True
+
+            def wait(self):
+                return -9 if self.killed else 0
+
+        proc = FakeProc(b'x' * 128)
+        with mock.patch('publication_census.subprocess.Popen', return_value=proc):
+            with self.assertRaisesRegex(ValueError, 'exceeds byte limit'):
+                fetch_bytes('generations/test/' + 'a' * 64 + '/members.json', limit=64)
+        self.assertTrue(proc.killed)
 
 
 if __name__ == '__main__': unittest.main()
