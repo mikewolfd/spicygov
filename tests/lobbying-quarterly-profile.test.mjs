@@ -2,13 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { build } from 'esbuild';
-import ts from 'typescript';
 
 async function load(path) {
   const { outputFiles } = await build({
@@ -32,7 +32,8 @@ async function load(path) {
 const { LobbyingQuarterlyProfile } = await load('components/lobbying-quarterly-profile.tsx');
 const { DATA_BASE, defaultColumns, loadCollection } = await load('lib/catalog.ts');
 const { readPage } = await load('lib/reader.ts');
-const { versionBound } = await load('lib/reader-binding.ts');
+const { subjectBinding, versionBound } = await load('lib/reader-binding.ts');
+const { mergePendingCatalog } = await load('lib/use-collection.ts');
 const { makeHref, readLocation } = await load('lib/explorer-location.ts');
 const { rows } = JSON.parse(readFileSync(new URL('./fixtures/lobbying-quarterly-profiles.json', import.meta.url), 'utf8'));
 const regDefs = JSON.parse(readFileSync(new URL('../content/coverage-definitions/regulation.json', import.meta.url), 'utf8'));
@@ -52,6 +53,7 @@ const catalog = [
   table,
   {
     id: 'lobbying_filings',
+    summary: '',
     metadataState: 'current',
     columns: [{ name: 'filing_uuid' }],
     artifactDigest: rows[0].source_table_generation,
@@ -61,11 +63,12 @@ const catalog = [
 const render = (row, extra = {}) =>
   renderToStaticMarkup(createElement(LobbyingQuarterlyProfile, { table, row, catalog, onOpen() {}, ...extra }));
 
-function anchors(node) {
+function elements(node, matches) {
   if (!node || typeof node !== 'object') return [];
-  if (Array.isArray(node)) return node.flatMap(anchors);
-  return [...(node.type === 'a' ? [node] : []), ...anchors(node.props?.children)];
+  if (Array.isArray(node)) return node.flatMap(child => elements(child, matches));
+  return [...(matches(node) ? [node] : []), ...elements(node.props?.children, matches)];
 }
+const anchors = node => elements(node, item => item.type === 'a');
 
 test('real late amendment shows one reported estimate, change, exact filing and incomplete source scope', () => {
   const html = render(rows[0]);
@@ -153,10 +156,14 @@ test('unresolved competitors never produce a chosen amount and every witness sta
   // Corrupted unresolved or mismatched status rows never surface amendment change or "(reported estimate)".
   const badSelected = render({ ...rows[2], income_amendment_change: '100.00', income_status: 'reported_estimate' });
   assert.doesNotMatch(badSelected, /\(reported estimate\)|Amendment change in the reported estimate|No comparable amendment change/);
-  const missingAmount = render({ ...rows[0], income: null, income_amendment_change: null });
+  const missingAmount = render({ ...rows[0], income: null });
+  assert.match(missingAmount, /<h3>Registrant income<\/h3><p>No qualified amount<\/p>/);
+  assert.match(missingAmount, /Original estimate: \$9,000\.00 USD\. No comparable amendment change is available\./);
   assert.doesNotMatch(missingAmount, /No qualified amount \(reported estimate\)/);
-  const missingOriginal = render({ ...rows[0], original_income: null, income_amendment_change: null });
+  assert.doesNotMatch(missingAmount, /Amendment change in the reported estimate/);
+  const missingOriginal = render({ ...rows[0], original_income: null });
   assert.match(missingOriginal, /Original estimate: No qualified amount\. No comparable amendment change is available\./);
+  assert.doesNotMatch(missingOriginal, /Amendment change in the reported estimate/);
   const invalidChange = render({ ...rows[0], income_amendment_change: 'unknown' });
   assert.match(invalidChange, /Original estimate: \$9,000\.00 USD\. No comparable amendment change is available\./);
   assert.doesNotMatch(invalidChange, /Amendment change in the reported estimate/);
@@ -455,11 +462,113 @@ test('fixture columns, defaultColumns and unrelated tables match regulation sche
   }
 });
 
+const pageUrl = new URL('../app/page.tsx', import.meta.url);
+const { outputFiles: [explorerBundle] } = await build({
+  stdin: { contents: readFileSync(pageUrl, 'utf8'), resolveDir: fileURLToPath(new URL('../app/', import.meta.url)), loader: 'tsx' },
+  bundle: true, platform: 'node', format: 'cjs', jsx: 'automatic', write: false, keepNames: true,
+  define: { 'import.meta.url': JSON.stringify(pageUrl.href) },
+  external: ['react', 'react/jsx-runtime', '@/lib/use-collection', '@/lib/webmcp'],
+});
+
+// Run Explorer's full JSX and handlers with controlled workers and catalog snapshots.
+// Commit layout work immediately and let tests advance passive effects separately.
+function mountExplorer(location, collection) {
+  const require = createRequire(import.meta.url);
+  const react = require('react');
+  const requests = [], history = [], hooks = [], layout = [], passive = [];
+  let cursor, dirty, rendering, tree, toolState, catalogRetry;
+  const enqueue = queue => (effect, deps) => {
+    const index = cursor++;
+    const prior = hooks[index];
+    if (deps.every((dep, i) => Object.is(dep, prior?.deps[i])) && deps.length === prior?.deps.length) return;
+    const slot = { deps };
+    hooks[index] = slot;
+    queue.push(() => {
+      prior?.cleanup?.();
+      slot.cleanup = effect();
+    });
+  };
+  const mockedReact = {
+    ...react,
+    useLayoutEffect: (effect, deps) => rendering ? enqueue(layout)(effect, deps) : react.useLayoutEffect(effect, deps),
+    useEffect: (effect, deps) => rendering ? enqueue(passive)(effect, deps) : react.useEffect(effect, deps),
+    useRef: value => rendering ? (hooks[cursor++] ??= { current: value }) : react.useRef(value),
+    useState(value) {
+      if (!rendering) return react.useState(value);
+      const slot = hooks[cursor++] ??= { value: typeof value === 'function' ? value() : value };
+      return [slot.value, update => {
+        const next = typeof update === 'function' ? update(slot.value) : update;
+        dirty ||= !Object.is(next, slot.value);
+        slot.value = next;
+      }];
+    },
+  };
+  const modules = {
+    react: mockedReact,
+    '@/lib/use-collection': { useCollection(retry) { catalogRetry = retry; return collection; } },
+    '@/lib/webmcp': {
+      createExplorerOpenHandler() {},
+      useExplorerTools(_catalog, snapshot) { toolState = snapshot; },
+    },
+  };
+  const module = { exports: {} };
+  const window = {
+    location: new URL(makeHref(location), 'https://spicygov.ai'),
+    history: { pushState(_state, _title, href) { history.push(href); } },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  class Worker {
+    postMessage(request) { requests.push({ worker: this, request }); }
+    terminate() { this.terminated = true; }
+  }
+  new Function('require', 'module', 'exports', 'window', 'Worker', explorerBundle.text)(
+    id => modules[id] ?? require(id), module, module.exports, window, Worker,
+  );
+  const Explorer = module.exports.default;
+  function commit() {
+    cursor = 0;
+    dirty = false;
+    rendering = true;
+    tree = Explorer();
+    rendering = false;
+    for (const effect of layout.splice(0)) effect();
+  }
+  function settle() {
+    do {
+      for (const effect of passive.splice(0)) effect();
+      if (dirty) commit();
+    } while (passive.length);
+  }
+  commit();
+  settle();
+  return {
+    requests, history, commit, settle,
+    get catalogRetry() { return catalogRetry; },
+    setCollection(value) { collection = value; commit(); },
+    get view() {
+      const [sheet] = elements(tree, item => item.props?.open !== undefined &&
+        elements(item.props.children, child => child.props?.className === 'record-sheet').length);
+      assert.ok(sheet, 'Explorer renders the record Sheet');
+      const [profile] = elements(sheet, item => item.type?.name === 'LobbyingQuarterlyProfile');
+      const [fields] = elements(sheet, item => item.type === 'dl' && item.props.className === 'record-fields');
+      const [list] = elements(tree, item => item.type === 'table' && item.props.className === 'data-table');
+      const [reload] = elements(tree, item => item.type === 'button' && item.props.children === 'Reload catalog');
+      return {
+        sheet, profile, raw: fields ? renderToStaticMarkup(fields) : '',
+        list: elements(list, item => item.type === 'tr' && item.props.onClick),
+        reload, toolState,
+      };
+    },
+  };
+}
+
 test('Explorer opens the full sorted quarterly row in its drawer and browses to the selected filing', async () => {
   const bytes = readFileSync(new URL('./fixtures/lobbying-quarterly-profiles.parquet', import.meta.url));
   const dataset = {
     ...table,
     label: 'Quarterly lobbying profiles',
+    summary: '',
     rows: 8,
     members: [{ url: `data:application/octet-stream;base64,${bytes.toString('base64')}`, rows: 8, byteSize: bytes.length }],
   };
@@ -478,77 +587,27 @@ test('Explorer opens the full sorted quarterly row in its drawer and browses to 
   const summary = listing.rows[index];
   assert.equal(summary.witnesses_json, undefined);
 
-  // Compile the production handlers and the guarded mount from Explorer's record sheet.
-  const page = new URL('../app/page.tsx', import.meta.url);
-  const ast = ts.createSourceFile('app/page.tsx', readFileSync(page, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const explorer = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'Explorer');
-  assert.ok(explorer?.body);
-  const handlers = ['clearMarkLocation', 'stopLookup', 'openRecord', 'browse', 'navigate'].map(name => {
-    const handler = explorer.body.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name);
-    assert.ok(handler, `Explorer must define ${name}`);
-    return handler.getText(ast);
-  });
-  let mount;
-  function findMount(node) {
-    if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(ast) === 'LobbyingQuarterlyProfile') {
-      let expression = node.parent;
-      while (expression && !ts.isJsxExpression(expression)) expression = expression.parent;
-      let sheet = expression?.parent;
-      while (sheet && !(ts.isJsxElement(sheet) && sheet.openingElement.tagName.getText(ast) === 'SheetContent')) {
-        sheet = sheet.parent;
-      }
-      if (sheet) mount = expression.expression;
-    }
-    ts.forEachChild(node, findMount);
-  }
-  findMount(explorer.body);
-  assert.ok(mount, 'Explorer must mount the quarterly profile within its record drawer');
-
-  const state = { record: null, recordBusy: false, recordError: '' };
-  const history = [];
-  const noop = () => {};
-  const recordWorker = { current: null };
   const availableTables = [dataset, catalog[1]];
-  const env = {
-    table: dataset, catalog: availableTables, location, positions: listing.positions, recordWorker,
-    createElement, LobbyingQuarterlyProfile, makeHref, URL,
-    window: { history: { pushState(_state, _title, href) { history.push(href); } } },
-    Worker: class {
-      postMessage(request) { this.request = request; }
-      terminate() { this.terminated = true; }
-    },
-    locationRef: { current: location }, listRef: { current: null }, activeScanSeq: { current: 1 },
-    lookupWorker: { current: null }, lookupRunning: { current: false },
-    setRecord: value => { state.record = value; },
-    setRecordBusy: value => { state.recordBusy = value; },
-    setRecordError: value => { state.recordError = value; },
-    setScanIntent: value => { state.scanIntent = value; },
-    setLocation: value => { state.location = value; },
-    setConnectionField: noop, setColumns: noop, setSearch: noop, setLookup: noop, setMobile: noop, setError: noop,
-  };
-  const { outputText } = ts.transpileModule([
-    ...handlers,
-    `function renderProfile({ record, recordBusy, recordError }) { return (${mount.getText(ast)}); }`,
-    'return { openRecord, renderProfile };',
-  ].join('\n').replaceAll('import.meta.url', JSON.stringify(page.href)), {
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.React, jsxFactory: 'createElement' },
-    fileName: 'drawer.tsx',
-  });
-  const { openRecord, renderProfile } = new Function(...Object.keys(env), outputText)(...Object.values(env));
-  openRecord(summary, index);
-  assert.equal(state.record, summary);
-  assert.equal(state.recordBusy, true);
-  assert.ok(!renderProfile(state));
+  const explorer = mountExplorer(location, { tables: availableTables, joins: [] });
+  const scan = explorer.requests.at(-1);
+  assert.deepEqual(scan.request.sort, request.sort);
+  assert.equal(scan.request.cursor, first.cursor);
+  scan.worker.onmessage({ data: { type: 'result', ...listing } });
+  explorer.settle();
+  explorer.view.list[index].props.onClick();
+  explorer.settle();
+  assert.equal(explorer.view.sheet.props.open, true);
+  assert.ok(explorer.view.raw.includes(summary.client_name));
+  assert.equal(explorer.view.profile, undefined);
 
-  const worker = recordWorker.current;
-  assert.deepEqual(worker.request, {
+  const { worker, request: detail } = explorer.requests.at(-1);
+  assert.deepEqual(detail, {
     table: dataset, columns: dataset.columns.map(column => column.name), filters: [], cursor: position, limit: 1,
   });
-  const result = await readPage(worker.request);
-  worker.onmessage({ data: { type: 'result', ...result } });
+  worker.onmessage({ data: { type: 'result', ...await readPage(detail) } });
+  explorer.settle();
   assert.equal(worker.terminated, true);
-  const profile = renderProfile(state);
-  assert.equal(profile.type, LobbyingQuarterlyProfile);
+  const profile = explorer.view.profile;
   assert.equal(profile.props.table, dataset);
   assert.equal(profile.props.catalog, availableTables);
   assert.deepEqual(profile.props.row, restatement);
@@ -560,18 +619,168 @@ test('Explorer opens the full sorted quarterly row in its drawer and browses to 
   let prevented = false;
   link.props.onClick({ preventDefault() { prevented = true; } });
   assert.equal(prevented, true);
+  explorer.settle();
   const filters = [{ column: 'filing_uuid', value: restatement.selected_filing_uuid }];
-  assert.equal(state.location.id, 'lobbying_filings');
-  assert.equal(state.location.cursor, 0);
-  assert.equal(state.location.view, 'records');
-  assert.equal(state.location.detail, undefined);
-  assert.deepEqual(state.location.filters, filters);
-  assert.deepEqual(state.scanIntent, { id: 2, table: 'lobbying_filings', filters, isTool: false });
-  assert.deepEqual(history, [makeHref(state.location)]);
-  assert.ok(!renderProfile(state), 'following an archive link closes the profile drawer');
+  assert.deepEqual(explorer.view.toolState.filters, filters);
+  assert.equal(explorer.view.toolState.activeScanId, 2);
+  assert.deepEqual(explorer.history, [makeHref({ id: 'lobbying_filings', filters, cursor: 0, view: 'records', from: dataset.label })]);
+  assert.equal(explorer.view.sheet.props.open, false);
 });
 
 const sha256 = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
+
+test('Explorer keeps list positions, record details and exact lookups in their publication generation', async t => {
+  function generation(name, row, position, amount) {
+    const digest = sha256(name);
+    const prefix = `${DATA_BASE}/generations/lobbying-quarterly-profiles/${digest.slice(7)}`;
+    const dataset = {
+      ...table, label: `Quarterly lobbying profiles ${name}`, summary: '',
+      artifactDigest: digest, publicationIdentity: digest, rows: 8,
+      members: [{ url: `${prefix}/${table.id}.parquet`, rows: 8, byteSize: 1024, sha256: sha256(JSON.stringify(row)) }],
+      publication: { recordUrl: `${prefix}/artifact.json` },
+      recordIdentity: { columns: ['profile_id'] },
+    };
+    const summary = Object.fromEntries(defaultColumns(dataset).map(column => [column, row[column]]));
+    return {
+      dataset, row, position, amount,
+      collection: { tables: [dataset, catalog[1]], joins: [], warnings: ['Reload to check for a newer publication.'] },
+      listResult: { type: 'result', rows: [summary], positions: [position], cursor: position + 1, done: true },
+      detailResult: { type: 'result', rows: [row], positions: [position], cursor: position + 1, done: true },
+      lookupResult: { type: 'lookup', status: 'found', row, positions: [position], cursor: dataset.rows },
+    };
+  }
+  const a = generation('A', rows[0], 4, '$10,000.00');
+  const b = generation('B', { ...rows[1], profile_id: rows[0].profile_id }, 1, '$1,500,000.00');
+  assert.notEqual(subjectBinding(a.dataset), subjectBinding(b.dataset));
+  assert.notEqual(a.row.selected_filing_uuid, b.row.selected_filing_uuid);
+
+  const sort = { column: 'expenses', direction: 'asc' };
+  const location = { id: table.id, filters: [], cursor: 0, view: 'records', sort };
+  const latest = explorer => explorer.requests.at(-1);
+  function reply(explorer, data) {
+    latest(explorer).worker.onmessage({ data });
+    explorer.settle();
+  }
+  function startReload(explorer) {
+    explorer.view.reload.props.onClick();
+    // The intermediate catalog omits the separately published quarterly table.
+    explorer.setCollection(mergePendingCatalog(a.collection, { tables: [catalog[1]], publicationsPending: true }));
+    explorer.settle();
+    assert.equal(explorer.catalogRetry, 1);
+    assert.equal(latest(explorer).request.table, a.dataset);
+  }
+  function checkDrawer({ sheet, profile, raw }, generation) {
+    assert.equal(sheet.props.open, true);
+    assert.equal(profile.props.table, generation.dataset);
+    assert.equal(profile.props.row, generation.row);
+    const html = renderToStaticMarkup(profile);
+    assert.ok(html.includes(generation.amount), 'drawer displays the generation’s amount');
+    assert.ok(html.includes(`href="${generation.dataset.publication.recordUrl}"`));
+    assert.ok(html.includes(`href="${generation.row.selected_source_url}"`));
+    assert.ok(raw.includes(generation.row.selected_filing_uuid), 'raw fields show the generation’s filing ID');
+    const link = anchors(profile.type(profile.props)).find(node =>
+      node.props['aria-label']?.endsWith(`for filing ${generation.row.selected_filing_uuid}`));
+    assert.ok(link, 'drawer links to the selected filing');
+    const target = readLocation(new URL(link.props.href, 'https://spicygov.ai').search);
+    assert.equal(target.id, 'lobbying_filings');
+    assert.deepEqual(target.filters, [{ column: 'filing_uuid', value: generation.row.selected_filing_uuid }]);
+  }
+  function checkTransition({ sheet, profile, raw }, detail = false) {
+    assert.ok(!profile || profile.props.row !== a.row,
+      'a committed generation B drawer must not cite B for a row read from A');
+    assert.equal(profile, undefined);
+    assert.ok(!raw.includes(a.row.client_name) && !raw.includes(a.row.selected_filing_uuid),
+      'a committed generation B drawer must not show raw fields read from A');
+    assert.doesNotMatch(raw, /obsolete generation A/);
+    assert.equal(sheet.props.open, detail);
+    assert.equal(elements(sheet, node => node.props?.className === 'error-state').length, 0);
+  }
+  function obsoleteReplies(message, error, result) {
+    message({ data: result });
+    message({ data: { type: 'error', message: 'obsolete generation A' } });
+    error();
+  }
+
+  for (const beforeCommit of [true, false]) {
+    await t.test(`sorted list detail replies ${beforeCommit ? 'before' : 'after'} generation B commits`, () => {
+      const explorer = mountExplorer(location, a.collection);
+      startReload(explorer);
+      assert.deepEqual(latest(explorer).request.sort, sort);
+      reply(explorer, a.listResult);
+      const clickA = explorer.view.list[0].props.onClick;
+      clickA();
+      explorer.settle();
+      const { request, worker } = latest(explorer);
+      assert.equal(request.table, a.dataset);
+      assert.equal(request.cursor, a.position);
+      const { onmessage, onerror } = worker;
+      if (beforeCommit) {
+        reply(explorer, a.detailResult);
+        checkDrawer(explorer.view, a);
+      }
+
+      explorer.setCollection(b.collection);
+      const atCommit = explorer.view;
+      if (!beforeCommit) {
+        onmessage({ data: a.detailResult });
+        explorer.commit();
+        checkTransition(explorer.view);
+        obsoleteReplies(onmessage, onerror, a.detailResult);
+        explorer.commit();
+      }
+      checkTransition(explorer.view);
+      checkTransition(atCommit);
+      assert.deepEqual(explorer.view.list, []);
+      assert.deepEqual(explorer.view.toolState.rows, []);
+      const readCount = explorer.requests.length;
+      clickA();
+      assert.equal(explorer.requests.length, readCount, 'a queued click cannot use an A position after B commits');
+      explorer.settle();
+      assert.equal(worker.terminated, true);
+      checkTransition(explorer.view);
+
+      assert.equal(latest(explorer).request.table, b.dataset);
+      reply(explorer, b.listResult);
+      explorer.view.list[0].props.onClick();
+      explorer.settle();
+      assert.equal(latest(explorer).request.table, b.dataset);
+      assert.equal(latest(explorer).request.cursor, b.position);
+      if (!beforeCommit) obsoleteReplies(onmessage, onerror, a.detailResult);
+      explorer.settle();
+      assert.equal(explorer.view.profile, undefined, 'obsolete replies cannot finish the B detail read');
+      assert.doesNotMatch(explorer.view.raw, new RegExp(a.row.selected_filing_uuid));
+      reply(explorer, b.detailResult);
+      checkDrawer(explorer.view, b);
+    });
+  }
+
+  await t.test('exact record link starts a new lookup and ignores the obsolete lookup', () => {
+    const filters = [{ column: 'profile_id', value: a.row.profile_id }];
+    const explorer = mountExplorer({ ...location, filters, detail: true, sort: undefined }, a.collection);
+    startReload(explorer);
+    const { worker, request } = latest(explorer);
+    assert.deepEqual(request, { type: 'lookup', table: a.dataset, filters, cursor: 0, positions: [] });
+    const { onmessage, onerror } = worker;
+    explorer.setCollection(b.collection);
+    checkTransition(explorer.view, true);
+    onmessage({ data: a.lookupResult });
+    explorer.commit();
+    checkTransition(explorer.view, true);
+    obsoleteReplies(onmessage, onerror, a.lookupResult);
+    explorer.commit();
+    checkTransition(explorer.view, true);
+    explorer.settle();
+    assert.equal(worker.terminated, true);
+    assert.equal(worker.onmessage, null);
+    assert.equal(worker.onerror, null);
+    assert.deepEqual(latest(explorer).request, { ...request, table: b.dataset });
+    obsoleteReplies(onmessage, onerror, a.lookupResult);
+    explorer.settle();
+    checkTransition(explorer.view, true);
+    reply(explorer, b.lookupResult);
+    checkDrawer(explorer.view, b);
+  });
+});
 
 test('Explorer loads, pages and renders a single-file quarterly publication offline', async t => {
   const { family, schema, note } = definition;

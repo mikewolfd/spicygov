@@ -170,7 +170,8 @@ export function LobbyingQuarterlyProfile({ table, row, catalog, onOpen }: {
         const status = row[`${measure}_status`];
         const qualifiedAmount = selected && status === 'reported_estimate' ? currency(row[measure]) : undefined;
         const originalEstimate = row[`original_${measure}`];
-        const amendmentChange = restatement && status === 'reported_estimate'
+        const originalAmount = currency(originalEstimate);
+        const amendmentChange = restatement && qualifiedAmount && originalAmount
           ? currency(row[`${measure}_amendment_change`])
           : undefined;
         return (
@@ -182,7 +183,7 @@ export function LobbyingQuarterlyProfile({ table, row, catalog, onOpen }: {
             </p>
             {restatement && (originalEstimate != null || status === 'reported_estimate') && (
               <p>
-                Original estimate: {currency(originalEstimate) ?? 'No qualified amount'}.{' '}
+                Original estimate: {originalAmount ?? 'No qualified amount'}.{' '}
                 {amendmentChange
                   ? `Amendment change in the reported estimate: ${amendmentChange}.`
                   : 'No comparable amendment change is available.'}

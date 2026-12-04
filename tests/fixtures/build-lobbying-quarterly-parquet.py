@@ -97,15 +97,14 @@ def main():
             if row.get(column):
                 row[column] = date.fromisoformat(row[column])
 
-    for index, rows in enumerate(members):
-        write_fixture(f"lobbying-quarterly-profiles-part{index}", pa.Table.from_pylist(rows, schema=schema))
-
     witnesses = json.loads(cutoff["witnesses_json"])
     archive = write_fixture("lobbying-filings-cutoff", pa.table({
         "filing_uuid": [witness["filing_uuid"] for witness in witnesses],
     }))
     cutoff["source_table_generation"] = sha256(ARCHIVE_LOGICAL_ID.encode())
     cutoff["source_table_sha256"] = sha256(archive.read_bytes())
+    for index, rows in enumerate(members):
+        write_fixture(f"lobbying-quarterly-profiles-part{index}", pa.Table.from_pylist(rows, schema=schema))
     write_fixture("lobbying-quarterly-profiles", pa.Table.from_pylist(profiles, schema=schema))
     write_fixture("lobbying-quarterly-integer-income", pa.table({"income": pa.array([10, 2], type=pa.int32())}))
 

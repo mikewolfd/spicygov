@@ -10,7 +10,7 @@ import { createCitationClickHandler, indexRecordInlineCitations, selectMarkedFie
 import { readNavigationSource } from '../lib/navigation';
 import { LOBBYING_TABLES, LOBBYING_BODY_NAVIGATION_ID } from '../lib/lobbying-navigation';
 import { connectionCountStatus } from '../lib/connection-counts';
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Database,
   Search,
@@ -103,18 +103,22 @@ function shortSummary(table: Dataset) {
 export default function Explorer() {
   const [location, setLocation] = useState<LocationState>(initial),
     [search, setSearch] = useState("");
-  const [rows, setRows] = useState<Row[]>([]),
-    [positions, setPositions] = useState<number[]>([]),
+  const [list, setList] = useState<{ binding: string; rows: Row[]; positions: number[] } | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(true),
     [progress, setProgress] = useState(0),
     [next, setNext] = useState(0),
     [done, setDone] = useState(false);
   const [columns, setColumns] = useState<string[]>([]),
-    [record, setRecord] = useState<Row | null>(null),
+    [recordState, setRecord] = useState<{
+      binding: string;
+      row: Row | null;
+      busy: boolean;
+      error?: string;
+      lookup?: LookupResult;
+      progress?: number;
+    } | null>(null),
     [connectionField, setConnectionField] = useState<string | null>(null),
-    [recordError, setRecordError] = useState(""),
-    [recordBusy, setRecordBusy] = useState(false),
     [mobile, setMobile] = useState(false),
     [retry, setRetry] = useState(0),
     [scanRetry, setScanRetry] = useState(0);
@@ -138,12 +142,28 @@ export default function Explorer() {
   const listRef = useRef<HTMLDivElement>(null);
   const recordScrollRef = useRef<HTMLDivElement>(null);
   const previewDismissRef = useRef<(() => boolean) | null>(null);
-  const [lookup,setLookup]=useState<LookupResult|null>(null),[lookupProgress,setLookupProgress]=useState(0);
   const { tables: catalog, joins, navigation = [], metadata, error: catalogError, warnings: publicationWarnings = [], publicationsPending } = useCollection(retry);
-  const displayError = error || catalogError;
-  const displayBusy = busy && !catalogError;
   const table = catalog.find((t) => t.id === location.id),
     connections = table ? related(table.id, joins) : [];
+  const activeBinding = table ? subjectBinding(table) : undefined;
+  const activeBindingRef = useRef(activeBinding);
+  // Worker callbacks need the committed binding before passive cleanup runs.
+  useLayoutEffect(() => {
+    activeBindingRef.current = activeBinding;
+    return () => { activeBindingRef.current = undefined; };
+  }, [activeBinding]);
+  const activeList = list?.binding === activeBinding ? list : null;
+  const rows = activeList?.rows ?? [];
+  const positions = activeList?.positions ?? [];
+  const listPending = !!activeBinding && !activeList && !location.detail && table?.recordsAvailable !== false;
+  const displayError = (listPending ? "" : error) || catalogError;
+  const displayBusy = (busy || listPending) && !catalogError;
+  const activeRecordState = recordState?.binding === activeBinding ? recordState : null;
+  const record = activeRecordState?.row ?? null;
+  const recordBusy = activeRecordState?.busy ?? false;
+  const recordError = activeRecordState?.error ?? "";
+  const lookup = activeRecordState?.lookup;
+  const lookupProgress = activeRecordState?.progress ?? 0;
   const outgoingRecordConnections=connections.filter(join=>!isIncomingJoin(join,location.id));
   const sourceConnections = table ? navigation.filter(s=>s.source===table.id||s.targets.some(t=>t.table===table.id)) : [];
   const activeColumns = columns.length
@@ -184,8 +204,7 @@ export default function Explorer() {
       if (listRef.current) listRef.current.scrollTop = 0;
     }
     setRecord(null);
-    setLookup(null);
-    recordWorker.current?.terminate();
+    stopRecordRead();
     stopLookup();
     setMobile(false);
     setError("");
@@ -266,7 +285,7 @@ export default function Explorer() {
     navigate({ ...location, detail: undefined, mark: undefined, markText: undefined, markField: undefined });
   }
   function closeRecordDrawer() {
-    recordWorker.current?.terminate();
+    stopRecordRead();
     stopLookup();
     setRecord(null);
     if (location.detail) {
@@ -317,6 +336,7 @@ export default function Explorer() {
       setScanIntent({ id: nextId, table: nextLoc.id, filters: nextLoc.filters, isTool: false });
       setLocation(nextLoc);
       setColumns([]);
+      stopRecordRead();
       setRecord(null);
     };
     window.addEventListener("popstate", pop);
@@ -338,7 +358,8 @@ export default function Explorer() {
         !location.connection &&
         !location.detail);
     const scanSeq = toolMatchesRender ? scanIntent.id : ++activeScanSeq.current;
-    if (!table) {
+    if (!table || !activeBinding) {
+      setList(null);
       setBusy(false);
       setDone(false);
       setError(
@@ -349,7 +370,7 @@ export default function Explorer() {
     }
     if (table.recordsAvailable === false) {
       setBusy(false);
-      setRows([]);
+      setList(null);
       setDone(false);
       setError('Records are paused until the physical fields match this data release. You can still download the published file or reload the catalog.');
       setSettledScanId(scanSeq);
@@ -357,13 +378,14 @@ export default function Explorer() {
     }
     if (location.detail) {
       setBusy(false);
-      setRows([]);
+      setList(null);
       setError('');
       setSettledScanId(scanSeq);
       return;
     }
+    const binding = activeBinding;
     setBusy(true);
-    setRows([]);
+    setList({ binding, rows: [], positions: [] });
     setError("");
     setProgress(location.sort ? 0 : location.cursor);
     setDone(false);
@@ -372,13 +394,12 @@ export default function Explorer() {
     listRunning.current = true;
     let active = true;
     w.onmessage = (e) => {
-      if (!active || worker.current !== w) return;
+      if (!active || worker.current !== w || activeBindingRef.current !== binding) return;
       const d = e.data;
       if (d.type === "progress") setProgress(d.scanned);
       if (d.type === "result") {
         listRunning.current = false;
-        setRows(d.rows);
-        setPositions(d.positions);
+        setList({ binding, rows: d.rows, positions: d.positions });
         setNext(d.cursor);
         setDone(d.done);
         setError("");
@@ -396,7 +417,7 @@ export default function Explorer() {
       }
     };
     w.onerror = () => {
-      if (!active || worker.current !== w) return;
+      if (!active || worker.current !== w || activeBindingRef.current !== binding) return;
       listRunning.current = false;
       w.terminate();
       worker.current = null;
@@ -427,7 +448,7 @@ export default function Explorer() {
     };
   }, [
     // Descriptions arriving must not cancel or restart an in-progress file scan.
-    table ? subjectBinding(table) : undefined,
+    activeBinding,
     table ? false : publicationsPending,
     location.id,
     location.detail,
@@ -441,28 +462,74 @@ export default function Explorer() {
     scanRetry,
     scanIntent.id,
   ]);
-  useEffect(() => () => {worker.current?.terminate();worker.current=null;listRunning.current=false;recordWorker.current?.terminate();lookupWorker.current?.terminate();}, []);
-  function stopLookup(){if(lookupRunning.current){lookupWorker.current?.terminate();lookupWorker.current=null;lookupRunning.current=false;}}
-  function findRecord(cursor=0,positions:number[]=[]) {
-    if(!table)return;
-    recordWorker.current?.terminate();stopLookup();setRecord(null);setRecordBusy(true);setRecordError('');setLookup(null);setLookupProgress(cursor);setConnectionField(null);
-    const w=lookupWorker.current??new Worker(new URL('../lib/parquet.worker.ts',import.meta.url),{type:'module'});lookupWorker.current=w;lookupRunning.current=true;
-    w.onmessage=e=>{
-      if(e.data.type==='progress')setLookupProgress(e.data.scanned);
-      if(e.data.type==='lookup'){setLookup(e.data);setRecord(e.data.row??null);setRecordBusy(false);lookupRunning.current=false;}
-      if(e.data.type==='error'){setRecordError(e.data.message);setRecordBusy(false);lookupRunning.current=false;}
-    };
-    w.onerror=()=>{setRecordError('The record lookup stopped. Retry this lookup.');setRecordBusy(false);stopLookup();};
-    w.postMessage({type:'lookup',table,filters:location.filters,cursor,positions});
+  useEffect(() => () => {
+    worker.current?.terminate();
+    worker.current = null;
+    listRunning.current = false;
+    stopRecordRead();
+    stopLookup();
+  }, []);
+  function stopRecordRead() {
+    const w = recordWorker.current;
+    if (!w) return;
+    recordWorker.current = null;
+    w.onmessage = null;
+    w.onerror = null;
+    w.terminate();
   }
-  useEffect(()=>{
-    recordWorker.current?.terminate();setRecord(null);setRecordBusy(false);setRecordError('');
-  },[table?.id,table?.fecCompatibility?.sha256]);
-  useEffect(()=>{
-    if(!location.detail){setLookup(null);return;}
-    if(table && table.metadataState!=='loading')findRecord();
-    return ()=>stopLookup();
-  },[location.detail,location.id,JSON.stringify(location.filters),table?subjectBinding(table):undefined,JSON.stringify(table?.recordIdentity),table?.metadataState,scanRetry]);
+  function stopLookup() {
+    const w = lookupWorker.current;
+    if (!w) return;
+    lookupWorker.current = null;
+    lookupRunning.current = false;
+    w.onmessage = null;
+    w.onerror = null;
+    w.terminate();
+  }
+  function findRecord(cursor = 0, positions: number[] = []) {
+    if (!table || !activeBinding || activeBindingRef.current !== activeBinding) return;
+    const binding = activeBinding;
+    stopRecordRead();
+    if (lookupRunning.current) stopLookup();
+    setRecord({ binding, row: null, busy: true, progress: cursor });
+    setConnectionField(null);
+    const w = lookupWorker.current ?? new Worker(new URL('../lib/parquet.worker.ts', import.meta.url), { type: 'module' });
+    lookupWorker.current = w;
+    lookupRunning.current = true;
+    const isCurrent = () =>
+      lookupWorker.current === w && w.onmessage === onMessage &&
+      lookupRunning.current && activeBindingRef.current === binding;
+    const onMessage = (e: MessageEvent) => {
+      if (!isCurrent()) return;
+      const data = e.data;
+      if (data.type === 'progress') setRecord({ binding, row: null, busy: true, progress: data.scanned });
+      if (data.type === 'lookup') {
+        setRecord({ binding, row: data.row ?? null, busy: false, lookup: data });
+        lookupRunning.current = false;
+      }
+      if (data.type === 'error') {
+        setRecord({ binding, row: null, busy: false, error: data.message });
+        lookupRunning.current = false;
+      }
+    };
+    w.onmessage = onMessage;
+    w.onerror = () => {
+      if (!isCurrent()) return;
+      setRecord({ binding, row: null, busy: false, error: 'The record lookup stopped. Retry this lookup.' });
+      stopLookup();
+    };
+    w.postMessage({ type: 'lookup', table, filters: location.filters, cursor, positions });
+  }
+  useEffect(() => {
+    stopRecordRead();
+    stopLookup();
+    setRecord(null);
+  }, [activeBinding, table?.id, table?.fecCompatibility?.sha256]);
+  useEffect(() => {
+    if (!location.detail) return;
+    if (table && table.metadataState !== 'loading') findRecord();
+    return () => stopLookup();
+  }, [location.detail, location.id, JSON.stringify(location.filters), activeBinding, JSON.stringify(table?.recordIdentity), table?.metadataState, scanRetry]);
   function clearMarkLocation() {
     if (!location.mark && !location.markText && !location.markField) return;
     const nextLoc: LocationState = {
@@ -476,40 +543,38 @@ export default function Explorer() {
     setLocation(nextLoc);
   }
   function openRecord(row: Row, index: number, field?: string) {
-    if (!table) return;
+    const position = positions[index];
+    if (!table || !activeBinding || activeBindingRef.current !== activeBinding ||
+      !activeList || activeList.rows[index] !== row || position === undefined) return;
+    const binding = activeBinding;
     clearMarkLocation();
     setConnectionField(field ?? null);
-    setRecord(row);
-    setRecordError("");
-    setRecordBusy(true);
-    recordWorker.current?.terminate();
+    setRecord({ binding, row, busy: true });
+    stopRecordRead();
+    stopLookup();
     const w = new Worker(new URL('../lib/parquet.worker.ts', import.meta.url), { type: "module" });
     recordWorker.current = w;
     w.onmessage = (e) => {
+      if (recordWorker.current !== w || activeBindingRef.current !== binding) return;
       if (e.data.type === "result") {
-        setRecord(e.data.rows[0] ?? row);
-        setRecordBusy(false);
-        w.terminate();
+        setRecord({ binding, row: e.data.rows[0] ?? row, busy: false });
+        stopRecordRead();
       }
       if (e.data.type === "error") {
-        setRecordError(
-          "Could not load the remaining fields. Close this record and try again.",
-        );
-        setRecordBusy(false);
-        w.terminate();
+        setRecord({ binding, row, busy: false, error: "Could not load the remaining fields. Close this record and try again." });
+        stopRecordRead();
       }
     };
     w.onerror = () => {
-      setRecordError(
-        "The record reader stopped. Close this record and try again.",
-      );
-      setRecordBusy(false);
+      if (recordWorker.current !== w || activeBindingRef.current !== binding) return;
+      setRecord({ binding, row, busy: false, error: "The record reader stopped. Close this record and try again." });
+      stopRecordRead();
     };
     w.postMessage({
       table,
       columns: table.columns.map((c) => c.name),
       filters: [],
-      cursor: positions[index],
+      cursor: position,
       limit: 1,
     });
   }
@@ -520,7 +585,6 @@ export default function Explorer() {
       !connectionFilters(join, location.id, row)
     )
       return;
-    recordWorker.current?.terminate();
     navigate({
       id: t.id,
       filters: connectionFilters(join, location.id, row)!,
@@ -531,7 +595,6 @@ export default function Explorer() {
     });
   }
   function browse(id: string, filters: Filter[], connection?: import("../lib/navigation").Connection,detail?:boolean) {
-    recordWorker.current?.terminate();
     navigate({id, filters, connection, cursor: 0, view: "records", from: table?.label,detail:detail&& !connection||undefined});
   }
   function cancel() {
@@ -549,8 +612,8 @@ export default function Explorer() {
     {
       id: location.id,
       filters: location.filters,
-      busy,
-      error,
+      busy: busy || listPending,
+      error: listPending ? "" : error,
       rows,
       columns: activeColumns,
       sort: location.sort,
@@ -835,7 +898,7 @@ export default function Explorer() {
                   ))}
                 </div>
               )}
-              <div className="data-scroll" aria-busy={busy}>
+              <div className="data-scroll" aria-busy={displayBusy}>
                 <table className="data-table">
                   <caption className="sr-only">
                     {table?.label} records. Open a record to see every field and
