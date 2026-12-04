@@ -1,5 +1,13 @@
 import type { Dataset } from './catalog';
 
+/** Ordered file identities that determine whether a saved cursor still applies. */
+export function physicalPublicationIdentity(table: Dataset): string {
+  return JSON.stringify([
+    'physical-publication/2', table.id, table.artifactDigest, table.publicationIdentity,
+    table.members.map(m => [m.url, m.sha256, m.etag]),
+  ]);
+}
+
 /** File, schema, publication and compatibility inputs that every read depends on.
  *  Descriptions and declared identity arrive with metadata and must not restart an
  *  active read; identity-keyed caches add the identity themselves. */

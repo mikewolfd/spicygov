@@ -606,6 +606,7 @@ export function isIncomingJoin(join: Join, id: string): boolean {
 }
 export function defaultColumns(table: Dataset): string[] {
   const preferred: Record<string, string[]> = {
+    lobbying_quarterly_profiles: ["client_name", "registrant_name", "filing_year", "filing_period", "income", "expenses", "selection_status"],
     lobbying_filings: ["client_name", "registrant_name", "filing_year", "filing_period", "filing_type", "dt_posted"],
     lobbying_activities: ["filing_uuid", "activity_index", "general_issue_code", "general_issue_code_display", "description"],
     lobbying_activity_lobbyists: ["filing_uuid", "activity_index", "lobbyist_index", "first_name", "last_name", "covered_position"],
@@ -645,7 +646,8 @@ export function defaultColumns(table: Dataset): string[] {
       "agency_slugs",
     ],
   };
-  return (
-    preferred[table.id] ?? table.columns.slice(0, 6).map((c) => c.name)
-  ).filter((n) => table.columns.some((c) => c.name === n));
+  const availablePreferred = Object.hasOwn(preferred, table.id)
+    ? preferred[table.id].filter((name) => table.columns.some((column) => column.name === name))
+    : [];
+  return availablePreferred.length ? availablePreferred : table.columns.slice(0, 6).map((column) => column.name);
 }

@@ -5,7 +5,7 @@ import { exactParsers } from './exact-parquet';
 import { asyncBufferFromUrl, parquetMetadataAsync, parquetReadObjects, parquetScan, rowIndex } from "hyparquet";
 import { compressors } from "hyparquet-compressors";
 import { ensureTableMembers, type Dataset, type Filter, type Row } from "./catalog";
-import { compareEntries, retainEntry, sortValue, type RecordSort, type SortEntry } from "./record-sort";
+import { compareEntries, retainEntry, sortEntryBytes, sortModeFor, sortValue, type RecordSort, type SortEntry } from "./record-sort";
 import { checkMemberCounts, subjectBinding, versionBound } from './reader-binding';
 export type ReadRequest = {
   table: Dataset;
@@ -117,12 +117,18 @@ export async function renewTableVersion(table: Dataset): Promise<void> {
 const SORT_ROWS = 100000, SORT_BYTES = 32 * 1024 * 1024;
 type SortedCache = { binding: string; entries: SortEntry[]; startCursor: number; remaining: number; complete: boolean };
 let sortedCache: SortedCache | undefined;
-const entryBytes = (entry: SortEntry) => 128 + (typeof entry.value === 'string' ? entry.value.length * 2 : 16);
 
 async function readSortedPage(request: ReadRequest & { sort: RecordSort; limit: number }, onProgress: (n: number) => void): Promise<ReadResult> {
   const { table, columns, filters, cursor, sort, limit, connection, navigation } = request;
   if (cursor > table.rows || !['asc', 'desc'].includes(sort.direction)) throw new Error('Invalid sort or record position.');
   if (limit > 1000) throw new Error('Sorted pages are limited to 1,000 records.');
+  const mode = sortModeFor(table.id, sort.column, table.columns.find(c => c.name === sort.column)?.type);
+  const entryFor = (row: Row, position: number): SortEntry => ({ value: sortValue(row[sort.column], mode), position });
+  async function readBoundary(): Promise<SortEntry> {
+    const page = await readPage({ table, columns: [sort.column], filters: [], cursor: cursor - 1, limit: 1 });
+    if (page.positions[0] !== cursor - 1) throw new Error('The sorted page boundary is no longer available.');
+    return entryFor(page.rows[0], cursor - 1);
+  }
   const binding = JSON.stringify([subjectBinding(table), filters, sort, connection, navigation]);
   const prior = sortedCache;
   sortedCache = undefined;
@@ -131,9 +137,7 @@ async function readSortedPage(request: ReadRequest & { sort: RecordSort; limit: 
     let start = cursor === prior.startCursor ? 0 : prior.entries.findIndex(e => e.position === cursor - 1) + 1;
     // A physical cursor absent from a complete filtered population still has a value boundary.
     if (cursor !== prior.startCursor && start === 0 && prior.complete && cursor) {
-      const page = await readPage({ table, columns: [sort.column], filters: [], cursor: cursor - 1, limit: 1 });
-      if (page.positions[0] !== cursor - 1) throw new Error('The sorted page boundary is no longer available.');
-      const boundary = { value: sortValue(page.rows[0][sort.column]), position: cursor - 1 };
+      const boundary = await readBoundary();
       start = prior.entries.findIndex(e => compareEntries(e, boundary, sort) > 0);
       if (start < 0) start = prior.entries.length;
     } else if (cursor !== prior.startCursor && start === 0) start = -1;
@@ -146,12 +150,7 @@ async function readSortedPage(request: ReadRequest & { sort: RecordSort; limit: 
       onProgress(table.rows);
     }
   }
-  let boundary: SortEntry | undefined;
-  if (!reused && cursor) {
-    const page = await readPage({ table, columns: [sort.column], filters: [], cursor: cursor - 1, limit: 1 });
-    if (page.positions[0] !== cursor - 1) throw new Error('The sorted page boundary is no longer available.');
-    boundary = { value: sortValue(page.rows[0][sort.column]), position: cursor - 1 };
-  }
+  const boundary = !reused && cursor ? await readBoundary() : undefined;
   let offset = 0;
   const scanColumns = [...new Set([sort.column, ...filters.map(f => f.column), ...(navigation ? navigationColumns(navigation) : [])])];
   let all: SortEntry[] | undefined = !reused && versionBound(table) && table.rows <= SORT_ROWS ? [] : undefined;
@@ -169,18 +168,18 @@ async function readSortedPage(request: ReadRequest & { sort: RecordSort; limit: 
       if (rows.length !== end - start) throw new Error('The sort projection returned an incomplete batch.');
       for (const row of enrichFecRows(table,rows)) {
         if (!matchesFilters(row, filters, table.columns) || connection && navigation && !matchesConnection(row, navigation, connection)) continue;
-        const entry = { value: sortValue(row[sort.column]), position: offset + row[rowIndex]! };
+        const entry = entryFor(row, offset + row[rowIndex]!);
         if (boundary && compareEntries(entry, boundary, sort) <= 0) continue;
         remaining++;
         retainEntry(heap, entry, limit, sort);
         if (all) {
-          allBytes += entryBytes(entry);
+          allBytes += sortEntryBytes(entry);
           if (allBytes <= SORT_BYTES) all.push(entry);
           else all = undefined;
         }
         if (window) {
-          if (window.length < windowLimit) windowBytes += entryBytes(entry);
-          else if (compareEntries(entry, window[0], sort) < 0) windowBytes += entryBytes(entry) - entryBytes(window[0]);
+          if (window.length < windowLimit) windowBytes += sortEntryBytes(entry);
+          else if (compareEntries(entry, window[0], sort) < 0) windowBytes += sortEntryBytes(entry) - sortEntryBytes(window[0]);
           if (windowBytes > SORT_BYTES) window = undefined;
           else retainEntry(window, entry, windowLimit, sort);
         }

@@ -32,31 +32,37 @@ const { FILE_IDENTITY_CHANGED_MESSAGE, requiresCatalogReload } = await loadCjs('
 // This exercises ownership without a browser, publisher traffic or duplicated lifecycle code.
 const source=readFileSync(new URL('../app/page.tsx',import.meta.url),'utf8');
 const ast=ts.createSourceFile('page.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
-const effects=[];let cancel,restartListScanFn,retryReadFn;
+const effects=[];let cancel,restartListScanFn,retryReadFn,activeBinding;
 function visit(node){
   if(ts.isCallExpression(node)&&node.expression.getText(ast)==='useEffect')effects.push(node);
   if(ts.isFunctionDeclaration(node)&&node.name?.text==='cancel')cancel=node;
   if(ts.isFunctionDeclaration(node)&&node.name?.text==='restartListScan')restartListScanFn=node;
   if(ts.isFunctionDeclaration(node)&&node.name?.text==='retryRead')retryReadFn=node;
+  if(ts.isVariableDeclaration(node)&&node.name.getText(ast)==='activeBinding')activeBinding=node.initializer;
   ts.forEachChild(node,visit);
 }
 visit(ast);
 const list=effects.find(n=>n.arguments[0].getText(ast).includes('setProgress(location.sort'));
-const unmount=effects.find(n=>n.arguments[0].getText(ast).includes('worker.current=null;listRunning.current=false;'));
+const unmount=effects.find(n=>n.arguments[0].getText(ast).includes('worker.current = null') &&
+  n.arguments[0].getText(ast).includes('stopRecordRead()'));
 function harness(){
   const workers=[],changes=[];
   const values={
     worker:{current:null},listRunning:{current:false},activeScanSeq:{current:1},
     scanIntent:{id:1,table:'fixture',filters:[],isTool:false},
-    recordWorker:{current:null},lookupWorker:{current:null},
+    stopRecordRead(){},disposeLookup(){},
     table:{id:'fixture',columns:[],members:[],rows:3},catalog:[],publicationsPending:false,
+    get activeBinding(){return this.table ? subjectBinding(this.table) : undefined;},
+    get availableColumns(){return this.table ? new Set(this.table.columns.map(column=>column.name)) : undefined;},
+    activeBindingRef:{current:undefined},
     location:{id:'fixture',cursor:0,filters:[]},locationRef:{current:{id:'fixture',cursor:0,filters:[]}},
+    locationBeforeReconciliation:{current:null},
     activeColumns:['id'],navigation:[],URL,LOBBYING_TABLES:[],
     scanRetry:0,catalogError:'',publicationWarnings:[],error:'',
     subjectBinding,requiresCatalogReload,
     Worker:class {constructor(){this.terminations=0;workers.push(this);}postMessage(value){this.request=value;}terminate(){this.terminations++;}},
   };
-  for(const name of ['setBusy','setRows','setError','setProgress','setDone','setPositions','setNext','setSettledScanId','setScanIntent','setScanRetry','setRetry'])values[name]=v=>changes.push([name,v]);
+  for(const name of ['setBusy','setList','setError','setProgress','setDone','setNext','setSettledScanId','setScanIntent','setScanRetry','setRetry','setLocation'])values[name]=v=>changes.push([name,v]);
   function execute(text){return new Function(...Object.keys(values),`return (${text.replaceAll('import.meta.url',"'file:///fixture/app/page.tsx'")})()`)(...Object.values(values));}
   function evalExpr(text){return new Function(...Object.keys(values),`return (${text})`)(...Object.values(values));}
   function runRetryRead(){
@@ -65,7 +71,10 @@ function harness(){
   }
   return {
     values,workers,changes,
-    run:()=>execute(list.arguments[0].getText(ast)),
+    run:()=>{
+      values.activeBindingRef.current=values.activeBinding;
+      return execute(list.arguments[0].getText(ast));
+    },
     deps:()=>evalExpr(list.arguments[1].getText(ast)),
     cancel:()=>execute(cancel.getText(ast)),
     retryRead:runRetryRead,
@@ -139,11 +148,12 @@ await test('Stop, worker errors, and unmount release worker ownership',()=>{
   }
 });
 await test('list and exact-lookup lifecycles depend on semantic table identity and committed scanIntent',()=>{
-  assert.match(list.arguments[1].getText(ast),/subjectBinding\(table\)/);
+  assert.match(activeBinding.getText(ast),/subjectBinding\(table\)/);
+  assert.match(list.arguments[1].getText(ast),/\bactiveBinding\b/);
   assert.match(list.arguments[1].getText(ast),/scanIntent\.id/);
   assert.doesNotMatch(list.arguments[1].getText(ast),/recordIdentity/);
   const exact=effects.find(n=>n.arguments[0].getText(ast).includes('findRecord()'));
-  assert.match(exact.arguments[1].getText(ast),/subjectBinding\(table\)/);
+  assert.match(exact.arguments[1].getText(ast),/\bactiveBinding\b/);
   assert.match(exact.arguments[1].getText(ast),/recordIdentity/);
 });
 await test('F2: real catalog-to-effect refresh retains separate-table binding across intermediate main-only snapshot',()=>{

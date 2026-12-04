@@ -1,6 +1,7 @@
 import { validConnection, type Connection } from './navigation';
 import { validFilter } from './filter-values';
-import type { Filter } from './catalog';
+import type { Dataset, Filter } from './catalog';
+import { physicalPublicationIdentity } from './reader-binding';
 import type { RecordSort } from './record-sort';
 
 export interface TextRange {
@@ -36,6 +37,7 @@ export function formatMarkParam(range: TextRange | null | undefined): string | n
 
 export interface ExplorerHistoryState {
   explorerReturn?: boolean;
+  publicationId?: string;
 }
 
 /**
@@ -110,4 +112,25 @@ export function makeHref(state: LocationState) {
   if (state.from) p.set('from', state.from);
   if (state.trail?.length) p.set('prev', state.trail.join(','));
   return `/?${p}`;
+}
+
+export function reconcileLocation(location: LocationState, table: Dataset | undefined, history: Pick<History, 'state' | 'replaceState'>): LocationState {
+  if (!table) return location;
+  const publicationId = physicalPublicationIdentity(table);
+  const historyState = history.state;
+  const savedPublication = historyState?.publicationId;
+  if (savedPublication === publicationId) return location;
+
+  let next = location;
+  if (typeof savedPublication === 'string' && savedPublication) {
+    // Keep the old stamp while paused so recovery can check the sort against a known schema.
+    if (table.recordsAvailable === false) return location;
+    const sort = location.sort;
+    const missingSort = sort && !table.columns.some(column => column.name === sort.column);
+    if (location.cursor || location.trail?.length || missingSort) {
+      next = { ...location, cursor: 0, trail: [], sort: missingSort ? undefined : sort };
+    }
+  }
+  history.replaceState({ ...historyState, publicationId }, '', next === location ? undefined : makeHref(next));
+  return next;
 }
