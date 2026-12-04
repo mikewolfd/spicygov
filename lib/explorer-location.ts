@@ -36,6 +36,7 @@ export function formatMarkParam(range: TextRange | null | undefined): string | n
 
 export interface ExplorerHistoryState {
   explorerReturn?: boolean;
+  publicationId?: string;
 }
 
 /**

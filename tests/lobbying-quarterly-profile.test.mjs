@@ -30,9 +30,10 @@ async function load(path) {
 }
 
 const { LobbyingQuarterlyProfile } = await load('components/lobbying-quarterly-profile.tsx');
-const { DATA_BASE, defaultColumns, loadCollection } = await load('lib/catalog.ts');
+const { DATA_BASE, applyMetadata, defaultColumns, loadCollection } = await load('lib/catalog.ts');
+const { bindFecCompatibility } = await load('lib/fec-compatibility.ts');
 const { readPage } = await load('lib/reader.ts');
-const { subjectBinding, versionBound } = await load('lib/reader-binding.ts');
+const { physicalPublicationIdentity, subjectBinding, versionBound } = await load('lib/reader-binding.ts');
 const { mergePendingCatalog } = await load('lib/use-collection.ts');
 const { makeHref, readLocation } = await load('lib/explorer-location.ts');
 const { rows } = JSON.parse(readFileSync(new URL('./fixtures/lobbying-quarterly-profiles.json', import.meta.url), 'utf8'));
@@ -596,9 +597,19 @@ function mountExplorer(location, collection) {
       const [list] = elements(tree, item => item.type === 'table' && item.props.className === 'data-table');
       const [reload] = elements(tree, item => item.type === 'button' && item.props.children === 'Reload catalog');
       const [browse] = elements(tree, item => item.type?.name === 'SharedBrowse');
+      const [chips] = elements(tree, item => item.props?.className === 'filter-chips');
+      const [scroll] = elements(tree, item => item.props?.className === 'data-scroll');
+      const [next] = elements(tree, item => item.props?.onClick?.name === 'nextPage');
+      const visibleFields = new Map(elements(tree, item => item.props?.className === 'field-option').map(item => {
+        const [checkbox, label] = item.props.children;
+        return [label.props.children, checkbox.props];
+      }));
       return {
         sheet, profile, raw: fields ? renderToStaticMarkup(fields) : '',
         list: elements(list, item => item.type === 'tr' && item.props.onClick),
+        filterChips: elements(chips, item => item.type === 'button'),
+        listBusy: scroll?.props['aria-busy'],
+        next, visibleFields,
         reload, browse: browse?.props.onOpen, toolState,
       };
     },
@@ -673,6 +684,10 @@ const sha256 = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('h
 const profileParts = [5, 3].map((rows, i) => ({
   rows, bytes: readFileSync(new URL(`./fixtures/lobbying-quarterly-profiles-part${i}.parquet`, import.meta.url)),
 }));
+const dataUrl = bytes => `data:application/octet-stream;base64,${bytes.toString('base64')}`;
+const profileMembers = profileParts.map(({ rows, bytes }) => ({
+  rows, byteSize: bytes.length, url: dataUrl(bytes),
+}));
 function profileRelease(name, members) {
   return {
     ...table, label: 'Quarterly lobbying profiles', summary: '',
@@ -690,9 +705,7 @@ async function respondToLatest(explorer) {
 }
 
 test('Explorer restarts sorted pagination at page 1 when a publication is replaced', async t => {
-  const members = profileParts.map(({ rows, bytes }) => ({
-    rows, byteSize: bytes.length, url: `data:application/octet-stream;base64,${bytes.toString('base64')}`,
-  }));
+  const members = profileMembers;
   const a = profileRelease('A', members);
   const filters = [{ column: 'filing_year', value: '2025' }];
   const sort = { column: 'expenses', direction: 'asc' };
@@ -755,26 +768,227 @@ test('Explorer restarts sorted pagination at page 1 when a publication is replac
     });
   }
 
-  for (const trail of [[], [0]]) {
-    await t.test(trail.length ? 'clears a trail at cursor zero' : 'drops removed filter and sort columns', async () => {
-      const start = {
-        ...firstLocation, trail,
-        filters: trail.length ? filters : [...filters, { column: 'filing_period', value: 'first_quarter' }],
-      };
-      const b = trail.length ? profileRelease('trail', members) : {
-        ...profileRelease('schema change', members),
-        columns: a.columns.filter(column => !['expenses', 'filing_period'].includes(column.name)),
-      };
-      const explorer = mountExplorer(start, collectionFor(a));
-      await respondToLatest(explorer);
+  await t.test('clears a trail at cursor zero', async () => {
+    const explorer = mountExplorer({ ...firstLocation, trail: [0] }, collectionFor(a));
+    await respondToLatest(explorer);
+    const readCount = explorer.requests.length;
+    explorer.setCollection(collectionFor(profileRelease('trail', members)));
+    explorer.settle();
+    assert.equal(explorer.requests.length, readCount + 1);
+    assert.deepEqual(latestRead(explorer).request.filters, filters);
+    assert.deepEqual(latestRead(explorer).request.sort, sort);
+    assert.deepEqual(explorer.history, [makeHref(firstLocation)]);
+    assert.equal((await respondToLatest(explorer)).at(-1).type, 'result');
+  });
+
+  await t.test('preserves an unavailable filter and waits for the user to remove it', async () => {
+    const scopedFilters = [...filters, { column: 'filing_period', value: 'first_quarter' }];
+    const explorer = mountExplorer({ ...firstLocation, filters: scopedFilters }, collectionFor(a));
+    const original = (await respondToLatest(explorer)).at(-1);
+    assert.ok(original.rows.length);
+    assert.ok(original.rows.every(row => row.filing_period === 'first_quarter'));
+    const readCount = explorer.requests.length;
+    const b = {
+      ...profileRelease('schema change', members),
+      columns: a.columns.filter(column => !['expenses', 'filing_period'].includes(column.name)),
+    };
+    explorer.setCollection(collectionFor(b));
+    explorer.settle();
+    assert.equal(explorer.requests.length, readCount);
+    const { toolState, listBusy, filterChips } = explorer.view;
+    assert.deepEqual(toolState.rows, []);
+    assert.deepEqual(toolState.filters, scopedFilters);
+    assert.equal(toolState.complete, false);
+    assert.equal(toolState.busy, false);
+    assert.equal(listBusy, false);
+    assert.equal(toolState.scanId, toolState.activeScanId);
+    assert.match(toolState.error, /filing_period/);
+    assert.equal(toolState.sort, undefined);
+    assert.deepEqual(explorer.history, [makeHref({ ...firstLocation, filters: scopedFilters, sort: undefined })]);
+
+    const periodChip = filterChips.find(chip => chip.key === 'filing_period');
+    assert.ok(periodChip);
+    periodChip.props.onClick();
+    explorer.settle();
+    assert.equal(explorer.requests.length, readCount + 1);
+    assert.equal(latestRead(explorer).request.table, b);
+    assert.deepEqual(latestRead(explorer).request.filters, filters);
+    assert.equal(latestRead(explorer).request.sort, undefined);
+    const recovered = (await respondToLatest(explorer)).at(-1);
+    assert.equal(recovered.type, 'result');
+    assert.ok(recovered.rows.length > original.rows.length);
+    assert.deepEqual(explorer.view.toolState.rows, recovered.rows);
+    assert.equal(explorer.view.toolState.complete, true);
+    assert.equal(explorer.view.toolState.error, '');
+    assert.deepEqual(explorer.view.filterChips.map(chip => chip.key), ['filing_year']);
+  });
+});
+
+test('Explorer keeps a shared FEC page 2 through compatibility and metadata loading', async () => {
+  const bytes = readFileSync(new URL('./fixtures/fec-main.parquet', import.meta.url));
+  const { cases, program } = JSON.parse(readFileSync(new URL('./fixtures/fec-semantic-fixtures.json', import.meta.url)));
+  const names = [...new Set([0, 2, 15, 16, 17].flatMap(i => Object.keys(cases[i].row)).concat('filing_key'))].sort();
+  const raw = {
+    id: 'fec_receipts', label: 'Receipts', summary: '', family: 'fec-query', rows: 6,
+    artifactDigest: sha256(bytes), logicalId: 'urn:test:fec-query', metadataState: 'loading',
+    columns: names.map(name => ({ name, type: 'VARCHAR', description: '' })),
+    members: [{ url: dataUrl(bytes), rows: 6, byteSize: bytes.length, sha256: sha256(bytes) }],
+  };
+  const compatibility = {
+    queryPin: { artifactDigest: raw.artifactDigest, logicalId: raw.logicalId },
+    tableModes: { [raw.id]: ['header', 'native-file-number'] },
+    logicalColumns: Object.keys(program.outputs).map(name => [
+      name, name === 'filing_association_target_count' ? 'BIGINT' : name === 'filing_association_target_record_ids' ? 'VARCHAR[]' : 'VARCHAR',
+    ]),
+    decisionProgram: program, sha256: sha256(JSON.stringify(program)),
+  };
+  const enriched = applyMetadata(bindFecCompatibility([raw], compatibility), {
+    generatedAt: '2026-10-16T00:00:00Z',
+    publication: { families: { [raw.family]: raw.artifactDigest } },
+    joins: [],
+    tables: {
+      [raw.id]: {
+        family: raw.family, publicationSchema: raw.columns.map(c => [c.name, c.type]),
+        metadataStatus: 'documented', sourceStatus: 'documented', sources: [], inputs: [],
+        columns: [{ column_name: 'record_id', description: 'Receipt record identifier' }],
+      },
+    },
+  }, compatibility);
+  const [bound] = enriched.tables;
+  assert.equal(bound.metadataState, 'current');
+  assert.equal(bound.fecCompatibility, compatibility);
+  assert.equal(physicalPublicationIdentity(bound), physicalPublicationIdentity(raw));
+  assert.notEqual(subjectBinding(bound), subjectBinding(raw));
+
+  const sort = { column: 'record_id', direction: 'asc' };
+  const firstPage = await readPage({ table: raw, columns: defaultColumns(raw), filters: [], sort, cursor: 0, limit: 2 });
+  assert.ok(firstPage.cursor > 0);
+  const shared = { id: raw.id, view: 'records', filters: [], sort, cursor: firstPage.cursor, trail: [0] };
+  const explorer = mountExplorer(shared, { tables: [], joins: [] });
+  assert.equal(explorer.requests.length, 0);
+  explorer.setCollection({ tables: [raw], joins: [], publicationsPending: true });
+  explorer.settle();
+  const rawRead = latestRead(explorer).request;
+  assert.equal(rawRead.table, raw);
+  assert.equal(rawRead.cursor, shared.cursor);
+  const rawPage = (await respondToLatest(explorer)).at(-1);
+  assert.equal(rawPage.type, 'result');
+  assert.ok(rawPage.rows.length);
+  const readCount = explorer.requests.length;
+
+  explorer.setCollection({ ...enriched, publicationsPending: false });
+  assert.deepEqual(explorer.view.toolState.rows, []);
+  explorer.settle();
+  assert.equal(explorer.requests.length, readCount + 1);
+  const upgradedRead = latestRead(explorer).request;
+  assert.equal(upgradedRead.table, bound);
+  assert.equal(upgradedRead.cursor, shared.cursor);
+  assert.deepEqual(upgradedRead.sort, sort);
+  assert.deepEqual(readLocation(explorer.window.location.search), { ...shared, from: undefined });
+  assert.deepEqual(explorer.history, []);
+  assert.equal(explorer.window.history.state, null);
+  const boundPage = (await respondToLatest(explorer)).at(-1);
+  assert.equal(boundPage.type, 'result');
+  assert.deepEqual(boundPage.positions, rawPage.positions);
+  assert.equal(explorer.view.toolState.complete, true);
+  assert.equal(explorer.view.toolState.error, '');
+});
+
+test('Explorer Back keeps pagination within a publication and resets stale history before reading a replacement', async () => {
+  const a = profileRelease('A', profileMembers);
+  const b = profileRelease('B', [...profileMembers].reverse());
+  const publicationA = physicalPublicationIdentity(a);
+  const publicationB = physicalPublicationIdentity(b);
+  const start = { id: a.id, view: 'records', filters: [], sort: { column: 'expenses', direction: 'asc' }, cursor: 0, trail: [] };
+  const explorer = mountExplorer(start, collectionFor(a));
+  const currentLocation = () => readLocation(explorer.window.location.search);
+  async function nextPage() {
+    // Use two records per page so the small Parquet fixture spans three pages.
+    const { worker, request } = latestRead(explorer);
+    const page = await readPage({ ...request, limit: 2 });
+    assert.equal(page.done, false);
+    worker.onmessage({ data: { type: 'result', ...page } });
+    explorer.settle();
+    assert.equal(explorer.view.next.props.disabled, false);
+    explorer.view.next.props.onClick();
+    explorer.settle();
+    assert.equal(explorer.window.history.state.publicationId, publicationA);
+    assert.equal(latestRead(explorer).request.cursor, page.cursor);
+    return currentLocation();
+  }
+  const second = await nextPage();
+  assert.ok(second.cursor > 0);
+  assert.deepEqual(second.trail, [0]);
+  const third = await nextPage();
+  assert.ok(third.cursor > 0 && third.cursor !== second.cursor);
+  assert.deepEqual(third.trail, [0, second.cursor]);
+  assert.equal(explorer.window.history.length, 3);
+
+  explorer.window.history.back();
+  explorer.settle();
+  assert.deepEqual(currentLocation(), second);
+  assert.equal(explorer.window.history.state.publicationId, publicationA);
+  assert.equal(latestRead(explorer).request.cursor, second.cursor);
+  assert.deepEqual(await nextPage(), third);
+
+  const beforeReplacement = explorer.requests.length;
+  explorer.setCollection(collectionFor(b));
+  explorer.settle();
+  const resetLocation = { ...third, cursor: 0, trail: [] };
+  assert.deepEqual(currentLocation(), resetLocation);
+  assert.equal(explorer.window.history.state.publicationId, publicationB);
+  assert.equal((await respondToLatest(explorer)).at(-1).type, 'result');
+  const beforeBack = explorer.requests.length;
+  explorer.window.history.back();
+  assert.deepEqual(currentLocation(), resetLocation);
+  assert.equal(explorer.window.history.state.publicationId, publicationB);
+  assert.equal(explorer.window.history.length, 3);
+  assert.equal(explorer.requests.length, beforeBack);
+  explorer.settle();
+  const replacementReads = explorer.requests.slice(beforeReplacement).map(({ request }) => request);
+  assert.equal(replacementReads.length, 2);
+  for (const request of replacementReads) {
+    assert.equal(request.table, b);
+    assert.equal(request.cursor, 0);
+    assert.deepEqual(request.sort, start.sort);
+  }
+  assert.equal((await respondToLatest(explorer)).at(-1).type, 'result');
+  assert.equal(explorer.view.toolState.error, '');
+});
+
+test('Explorer reconciles selected fields with the replacement publication', async t => {
+  const a = profileRelease('A', profileMembers);
+  const removed = ['expenses', 'filing_period'];
+  const b = { ...profileRelease('B', profileMembers), columns: a.columns.filter(column => !removed.includes(column.name)) };
+  for (const { label, selected, expected } of [
+    { label: 'retains surviving fields', selected: ['income', 'expenses'], expected: ['income'] },
+    { label: 'uses defaults when every selected field is removed', selected: removed, expected: defaultColumns(b) },
+  ]) {
+    await t.test(label, async () => {
+      const explorer = mountExplorer({ id: a.id, view: 'records', filters: [], cursor: 0 }, collectionFor(a));
+      for (const name of defaultColumns(a).filter(name => !selected.includes(name))) {
+        const field = explorer.view.visibleFields.get(name);
+        assert.equal(field.checked, true);
+        assert.equal(field.disabled, false);
+        field.onCheckedChange(false);
+        explorer.settle();
+      }
+      assert.deepEqual(latestRead(explorer).request.columns, defaultColumns(a).filter(name => selected.includes(name)));
+      assert.equal((await respondToLatest(explorer)).at(-1).type, 'result');
       const readCount = explorer.requests.length;
       explorer.setCollection(collectionFor(b));
       explorer.settle();
       assert.equal(explorer.requests.length, readCount + 1);
-      assert.deepEqual(latestRead(explorer).request.filters, filters);
-      assert.deepEqual(latestRead(explorer).request.sort, trail.length ? sort : undefined);
-      assert.deepEqual(explorer.history, [makeHref({ ...firstLocation, sort: trail.length ? sort : undefined })]);
-      assert.equal((await respondToLatest(explorer)).at(-1).type, 'result');
+      assert.equal(latestRead(explorer).request.table, b);
+      assert.deepEqual(latestRead(explorer).request.columns, expected);
+      assert.deepEqual(explorer.view.toolState.columns, expected);
+      assert.deepEqual([...explorer.view.visibleFields].filter(([, field]) => field.checked).map(([name]) => name).sort(), [...expected].sort());
+      const page = (await respondToLatest(explorer)).at(-1);
+      assert.equal(page.type, 'result');
+      assert.equal(page.rows.length, b.rows);
+      assert.deepEqual(Object.keys(page.rows[0]).sort(), [...expected].sort());
+      assert.equal(explorer.view.toolState.complete, true);
+      assert.equal(explorer.view.toolState.error, '');
     });
   }
 });

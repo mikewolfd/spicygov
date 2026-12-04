@@ -47,7 +47,7 @@ import {
 import { requiresCatalogReload } from '@/lib/reader';
 import type { RecordSort } from '@/lib/record-sort';
 import {completeIdentity,type LookupResult} from '@/lib/record-lookup';
-import {subjectBinding} from '@/lib/reader-binding';
+import {physicalPublicationIdentity, subjectBinding} from '@/lib/reader-binding';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -143,9 +143,14 @@ export default function Explorer() {
   const recordScrollRef = useRef<HTMLDivElement>(null);
   const previewDismissRef = useRef<(() => boolean) | null>(null);
   const { tables: catalog, joins, navigation = [], metadata, error: catalogError, warnings: publicationWarnings = [], publicationsPending } = useCollection(retry);
+  const catalogRef = useRef(catalog);
+  catalogRef.current = catalog;
   const table = catalog.find((t) => t.id === location.id),
     connections = table ? related(table.id, joins) : [];
   const activeBinding = table ? subjectBinding(table) : undefined;
+  const physicalPublication = table?.id && Array.isArray(table.members)
+    ? physicalPublicationIdentity(table)
+    : undefined;
   const activeBindingRef = useRef(activeBinding);
   const tableBindingsRef = useRef(new Map<string, string>());
   // Worker callbacks need the committed binding before passive cleanup runs.
@@ -167,8 +172,14 @@ export default function Explorer() {
   const lookupProgress = activeRecordState?.progress ?? 0;
   const outgoingRecordConnections=connections.filter(join=>!isIncomingJoin(join,location.id));
   const sourceConnections = table ? navigation.filter(s=>s.source===table.id||s.targets.some(t=>t.table===table.id)) : [];
-  const activeColumns = columns.length
-    ? columns
+  const availableColumns = table
+    ? new Set(table.columns.map((column) => column.name))
+    : undefined;
+  const survivingColumns = availableColumns
+    ? columns.filter((column) => availableColumns.has(column))
+    : columns;
+  const activeColumns = survivingColumns.length
+    ? survivingColumns
     : table
       ? defaultColumns(table)
       : [];
@@ -192,7 +203,10 @@ export default function Explorer() {
       state = { ...state, mark: undefined, markText: undefined, markField: undefined };
     }
     locationRef.current = state;
-    const historyState: ExplorerHistoryState = state.detail && state.from ? { explorerReturn: true } : {};
+    const historyState: ExplorerHistoryState = {
+      ...(state.detail && state.from ? { explorerReturn: true } : {}),
+      ...(physicalPublication && state.id === table?.id ? { publicationId: physicalPublication } : {}),
+    };
     window.history.pushState(historyState, "", makeHref(state));
     setLocation(state);
     if (!preserveScanIntent && scanDepsChanged) {
@@ -331,7 +345,19 @@ export default function Explorer() {
     locationRef.current = initialLoc;
     setLocation(initialLoc);
     const pop = () => {
-      const nextLoc = readLocation();
+      let nextLoc = readLocation();
+      const historyState = window.history.state;
+      const historyPub = historyState?.publicationId;
+      if (typeof historyPub === 'string' && historyPub && (nextLoc.cursor !== 0 || nextLoc.trail?.length)) {
+        const currentTable = catalogRef.current.find(d => d.id === nextLoc.id);
+        const currentPub = currentTable?.id && Array.isArray(currentTable.members)
+          ? physicalPublicationIdentity(currentTable)
+          : tableBindingsRef.current.get(nextLoc.id);
+        if (currentPub && historyPub !== currentPub) {
+          nextLoc = { ...nextLoc, cursor: 0, trail: [] };
+          window.history.replaceState?.({ ...historyState, publicationId: currentPub }, "", makeHref(nextLoc));
+        }
+      }
       locationRef.current = nextLoc;
       const nextId = ++activeScanSeq.current;
       setScanIntent({ id: nextId, table: nextLoc.id, filters: nextLoc.filters, isTool: false });
@@ -348,22 +374,19 @@ export default function Explorer() {
     if (!table && (!catalog.length || publicationsPending)) {
       return;
     }
-    if (table && activeBinding) {
-      const prevBinding = tableBindingsRef.current.get(table.id);
-      tableBindingsRef.current.set(table.id, activeBinding);
-      if (prevBinding !== undefined && prevBinding !== activeBinding) {
-        const columnNames = new Set(table.columns.map(column => column.name));
-        const nextFilters = columnNames.size
-          ? location.filters.filter(filter => columnNames.has(filter.column))
-          : location.filters;
-        const nextSort = columnNames.size && location.sort && !columnNames.has(location.sort.column)
-          ? undefined
-          : location.sort;
-        if (location.cursor !== 0 || location.trail?.length ||
-          nextFilters.length !== location.filters.length || nextSort !== location.sort) {
-          const nextLoc = { ...location, cursor: 0, trail: [], filters: nextFilters, sort: nextSort };
+    if (table && activeBinding && physicalPublication) {
+      const previousPublication = tableBindingsRef.current.get(table.id);
+      tableBindingsRef.current.set(table.id, physicalPublication);
+      if (previousPublication !== undefined && previousPublication !== physicalPublication) {
+        const missingSort = Boolean(location.sort && availableColumns?.size && !availableColumns.has(location.sort.column));
+        if (location.cursor !== 0 || location.trail?.length || missingSort) {
+          const nextLoc = { ...location, cursor: 0, trail: [], sort: missingSort ? undefined : location.sort };
           locationRef.current = nextLoc;
-          window.history.replaceState?.(window.history.state, "", makeHref(nextLoc));
+          const historyState = window.history.state;
+          window.history.replaceState?.({
+            ...(historyState && typeof historyState === 'object' ? historyState : {}),
+            publicationId: physicalPublication,
+          }, "", makeHref(nextLoc));
           setLocation(nextLoc);
           setNext(0);
           setError("");
@@ -409,6 +432,17 @@ export default function Explorer() {
       setList(null);
       setError('');
       setSettledScanId(scanSeq);
+      return;
+    }
+    const missingFilters = availableColumns?.size
+      ? location.filters.filter(filter => !availableColumns.has(filter.column)).map(filter => filter.column)
+      : [];
+    if (missingFilters.length) {
+      setList({ binding: activeBinding, rows: [], positions: [], done: false });
+      setBusy(false);
+      setDone(false);
+      setSettledScanId(scanSeq);
+      setError(`Remove the filter chips for ${missingFilters.join(', ')} to read matching records. These fields are unavailable in this publication.`);
       return;
     }
     const binding = activeBinding;
@@ -477,6 +511,7 @@ export default function Explorer() {
   }, [
     // Descriptions arriving must not cancel or restart an in-progress file scan.
     activeBinding,
+    physicalPublication,
     table ? false : publicationsPending,
     location.id,
     location.detail,
