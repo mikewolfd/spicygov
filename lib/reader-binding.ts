@@ -1,11 +1,10 @@
 import type { Dataset } from './catalog';
 
-/** File and schema inputs that determine whether a saved cursor still applies. */
+/** Ordered file identities that determine whether a saved cursor still applies. */
 export function physicalPublicationIdentity(table: Dataset): string {
   return JSON.stringify([
-    'physical-publication/1', table.id, table.rows, table.artifactDigest, table.publicationIdentity,
-    (table.physicalColumns ?? table.columns).map(c => [c.name, c.type]),
-    table.members.map(m => [m.url, m.rows, m.byteSize, m.sha256, m.etag]),
+    'physical-publication/2', table.id, table.artifactDigest, table.publicationIdentity,
+    table.members.map(m => [m.url, m.sha256, m.etag]),
   ]);
 }
 

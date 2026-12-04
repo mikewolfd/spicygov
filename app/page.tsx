@@ -37,9 +37,9 @@ import { TableProvenance } from "@/components/table-provenance";
 import { createExplorerOpenHandler, useExplorerTools } from "@/lib/webmcp";
 import {
   canReturnInHistory,
-  initial,
   makeHref,
   readLocation,
+  reconcileLocation,
   type ExplorerHistoryState,
   type LocationState,
   type View,
@@ -47,7 +47,7 @@ import {
 import { requiresCatalogReload } from '@/lib/reader';
 import type { RecordSort } from '@/lib/record-sort';
 import {completeIdentity,type LookupResult} from '@/lib/record-lookup';
-import {physicalPublicationIdentity, subjectBinding} from '@/lib/reader-binding';
+import {subjectBinding} from '@/lib/reader-binding';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -101,7 +101,7 @@ function shortSummary(table: Dataset) {
   );
 }
 export default function Explorer() {
-  const [location, setLocation] = useState<LocationState>(initial),
+  const [location, setLocation] = useState(() => readLocation()),
     [search, setSearch] = useState("");
   const [list, setList] = useState<{ binding: string; rows: Row[]; positions: number[]; done: boolean } | null>(null),
     [error, setError] = useState(""),
@@ -134,7 +134,7 @@ export default function Explorer() {
     table: string;
     filters: Filter[];
     isTool: boolean;
-  }>({ id: 1, table: initial.id, filters: initial.filters, isTool: false });
+  }>({ id: 1, table: location.id, filters: location.filters, isTool: false });
   const [settledScanId, setSettledScanId] = useState(0);
   const locationRef = useRef(location);
   locationRef.current = location;
@@ -148,16 +148,21 @@ export default function Explorer() {
   const table = catalog.find((t) => t.id === location.id),
     connections = table ? related(table.id, joins) : [];
   const activeBinding = table ? subjectBinding(table) : undefined;
-  const physicalPublication = table?.id && Array.isArray(table.members)
-    ? physicalPublicationIdentity(table)
-    : undefined;
   const activeBindingRef = useRef(activeBinding);
-  const tableBindingsRef = useRef(new Map<string, string>());
+  const locationBeforeReconciliation = useRef<LocationState | null>(null);
   // Worker callbacks need the committed binding before passive cleanup runs.
   useLayoutEffect(() => {
     activeBindingRef.current = activeBinding;
     return () => { activeBindingRef.current = undefined; };
   }, [activeBinding]);
+  useLayoutEffect(() => {
+    const nextLoc = reconcileLocation(location, table, window.history);
+    if (nextLoc !== location) {
+      locationBeforeReconciliation.current = location;
+      locationRef.current = nextLoc;
+      setLocation(nextLoc);
+    }
+  }, [location, table]);
   const activeList = list?.binding === activeBinding ? list : null;
   const rows = activeList?.rows ?? [];
   const positions = activeList?.positions ?? [];
@@ -203,9 +208,10 @@ export default function Explorer() {
       state = { ...state, mark: undefined, markText: undefined, markField: undefined };
     }
     locationRef.current = state;
+    const publicationId = state.id === prev.id ? window.history.state?.publicationId : undefined;
     const historyState: ExplorerHistoryState = {
       ...(state.detail && state.from ? { explorerReturn: true } : {}),
-      ...(physicalPublication && state.id === table?.id ? { publicationId: physicalPublication } : {}),
+      ...(publicationId ? { publicationId } : {}),
     };
     window.history.pushState(historyState, "", makeHref(state));
     setLocation(state);
@@ -341,23 +347,10 @@ export default function Explorer() {
     }
   }
   useEffect(() => {
-    const initialLoc = readLocation();
-    locationRef.current = initialLoc;
-    setLocation(initialLoc);
     const pop = () => {
-      let nextLoc = readLocation();
-      const historyState = window.history.state;
-      const historyPub = historyState?.publicationId;
-      if (typeof historyPub === 'string' && historyPub && (nextLoc.cursor !== 0 || nextLoc.trail?.length)) {
-        const currentTable = catalogRef.current.find(d => d.id === nextLoc.id);
-        const currentPub = currentTable?.id && Array.isArray(currentTable.members)
-          ? physicalPublicationIdentity(currentTable)
-          : tableBindingsRef.current.get(nextLoc.id);
-        if (currentPub && historyPub !== currentPub) {
-          nextLoc = { ...nextLoc, cursor: 0, trail: [] };
-          window.history.replaceState?.({ ...historyState, publicationId: currentPub }, "", makeHref(nextLoc));
-        }
-      }
+      const saved = readLocation();
+      const currentTable = catalogRef.current.find(d => d.id === saved.id);
+      const nextLoc = reconcileLocation(saved, currentTable, window.history);
       locationRef.current = nextLoc;
       const nextId = ++activeScanSeq.current;
       setScanIntent({ id: nextId, table: nextLoc.id, filters: nextLoc.filters, isTool: false });
@@ -371,31 +364,10 @@ export default function Explorer() {
     return () => window.removeEventListener("popstate", pop);
   }, []);
   useEffect(() => {
+    // A layout effect can replace this render's saved position before the scan starts.
+    if (locationBeforeReconciliation.current === location) return;
     if (!table && (!catalog.length || publicationsPending)) {
       return;
-    }
-    if (table && activeBinding && physicalPublication) {
-      const previousPublication = tableBindingsRef.current.get(table.id);
-      tableBindingsRef.current.set(table.id, physicalPublication);
-      if (previousPublication !== undefined && previousPublication !== physicalPublication) {
-        const missingSort = Boolean(location.sort && availableColumns?.size && !availableColumns.has(location.sort.column));
-        if (location.cursor !== 0 || location.trail?.length || missingSort) {
-          const nextLoc = { ...location, cursor: 0, trail: [], sort: missingSort ? undefined : location.sort };
-          locationRef.current = nextLoc;
-          const historyState = window.history.state;
-          window.history.replaceState?.({
-            ...(historyState && typeof historyState === 'object' ? historyState : {}),
-            publicationId: physicalPublication,
-          }, "", makeHref(nextLoc));
-          setLocation(nextLoc);
-          setNext(0);
-          setError("");
-          setDone(false);
-          setBusy(true);
-          setList({ binding: activeBinding, rows: [], positions: [], done: false });
-          return;
-        }
-      }
     }
     // Bind this effect strictly to its own committed render's `scanIntent` state so
     // an older delayed passive effect can never discard or supersede a newer WebMCP
@@ -511,7 +483,6 @@ export default function Explorer() {
   }, [
     // Descriptions arriving must not cancel or restart an in-progress file scan.
     activeBinding,
-    physicalPublication,
     table ? false : publicationsPending,
     location.id,
     location.detail,
@@ -601,7 +572,7 @@ export default function Explorer() {
   }, [activeBinding, table?.id, table?.fecCompatibility?.sha256]);
   useEffect(() => {
     if (!location.detail) return;
-    if (table && table.metadataState !== 'loading') findRecord();
+    if (table && table.recordsAvailable !== false && table.metadataState !== 'loading') findRecord();
     return () => stopLookup();
   }, [location.detail, location.id, JSON.stringify(location.filters), activeBinding, JSON.stringify(table?.recordIdentity), table?.metadataState, scanRetry]);
   function clearMarkLocation() {

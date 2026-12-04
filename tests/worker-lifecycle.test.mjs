@@ -25,7 +25,7 @@ async function loadCjs(path) {
 }
 
 const { mergePendingCatalog } = await loadCjs('lib/use-collection.ts');
-const { physicalPublicationIdentity, subjectBinding } = await loadCjs('lib/reader-binding.ts');
+const { subjectBinding } = await loadCjs('lib/reader-binding.ts');
 const { FILE_IDENTITY_CHANGED_MESSAGE, requiresCatalogReload } = await loadCjs('lib/reader.ts');
 
 // Execute the actual effect/cancel/retry bodies with controlled Worker replies.
@@ -53,12 +53,10 @@ function harness(){
     stopRecordRead(){},disposeLookup(){},
     table:{id:'fixture',columns:[],members:[],rows:3},catalog:[],publicationsPending:false,
     get activeBinding(){return this.table ? subjectBinding(this.table) : undefined;},
-    get physicalPublication(){return this.table ? physicalPublicationIdentity(this.table) : undefined;},
     get availableColumns(){return this.table ? new Set(this.table.columns.map(column=>column.name)) : undefined;},
     activeBindingRef:{current:undefined},
-    tableBindingsRef:{current:new Map()},
     location:{id:'fixture',cursor:0,filters:[]},locationRef:{current:{id:'fixture',cursor:0,filters:[]}},
-    makeHref(){return '/';},window:{history:{state:null,replaceState(){}}},
+    locationBeforeReconciliation:{current:null},
     activeColumns:['id'],navigation:[],URL,LOBBYING_TABLES:[],
     scanRetry:0,catalogError:'',publicationWarnings:[],error:'',
     subjectBinding,requiresCatalogReload,

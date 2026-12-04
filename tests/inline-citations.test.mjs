@@ -597,7 +597,6 @@ test('F1, F3, F4 & F7: producer shapes enforce verified digest/slice bounds, Eng
       setMobile: noop,
       setError: noop,
       table: { label: fromLabel },
-      physicalPublication: undefined,
       clearMarkLocation: () => { clearMarkCalls++; },
     };
     // Bind `location` dynamically via getter inside an enclosing scope so `showRelatedRecords`/`closeRecordDrawer` read latest committed state.

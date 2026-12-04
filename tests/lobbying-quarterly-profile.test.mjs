@@ -34,6 +34,8 @@ const { DATA_BASE, applyMetadata, defaultColumns, loadCollection } = await load(
 const { bindFecCompatibility } = await load('lib/fec-compatibility.ts');
 const { readPage } = await load('lib/reader.ts');
 const { physicalPublicationIdentity, subjectBinding, versionBound } = await load('lib/reader-binding.ts');
+const { bindExtraTables, descriptorIdentity, publicationDescriptor } = await load('lib/separate-publications.ts');
+const { parseComments } = await load('lib/source-directory.ts');
 const { mergePendingCatalog } = await load('lib/use-collection.ts');
 const { makeHref, readLocation } = await load('lib/explorer-location.ts');
 const { rows } = JSON.parse(readFileSync(new URL('./fixtures/lobbying-quarterly-profiles.json', import.meta.url), 'utf8'));
@@ -477,7 +479,7 @@ const { outputFiles: [workerBundle] } = await build({
 
 // Run Explorer's full JSX and handlers with controlled workers and catalog snapshots.
 // Commit layout work immediately and let tests advance passive effects separately.
-function mountExplorer(location, collection) {
+function mountExplorer(location, collection, historyState = null) {
   const require = createRequire(import.meta.url);
   const react = require('react');
   const requests = [], workers = [], history = [], hooks = [], layout = [], passive = [];
@@ -517,7 +519,7 @@ function mountExplorer(location, collection) {
     },
   };
   const module = { exports: {} };
-  const entries = [{ state: null, href: makeHref(location) }];
+  const entries = [{ state: historyState, href: makeHref(location) }];
   let historyIndex = 0;
   const events = new Map();
   const urlFor = href => new URL(href, 'https://spicygov.ai');
@@ -531,8 +533,8 @@ function mountExplorer(location, collection) {
         history.push(href);
       },
       replaceState(state, _title, href) {
-        entries[historyIndex] = { state, href };
-        history.push(href);
+        entries[historyIndex] = { state, href: href ?? entries[historyIndex].href };
+        if (href !== undefined) history.push(href);
       },
       back() {
         if (!historyIndex) return;
@@ -886,7 +888,7 @@ test('Explorer keeps a shared FEC page 2 through compatibility and metadata load
   assert.deepEqual(upgradedRead.sort, sort);
   assert.deepEqual(readLocation(explorer.window.location.search), { ...shared, from: undefined });
   assert.deepEqual(explorer.history, []);
-  assert.equal(explorer.window.history.state, null);
+  assert.equal(explorer.window.history.state.publicationId, physicalPublicationIdentity(raw));
   const boundPage = (await respondToLatest(explorer)).at(-1);
   assert.equal(boundPage.type, 'result');
   assert.deepEqual(boundPage.positions, rawPage.positions);
@@ -954,6 +956,102 @@ test('Explorer Back keeps pagination within a publication and resets stale histo
   }
   assert.equal((await respondToLatest(explorer)).at(-1).type, 'result');
   assert.equal(explorer.view.toolState.error, '');
+});
+
+test('Explorer reload resets a saved cursor before reading a replacement publication', async () => {
+  const a = profileRelease('A', profileMembers);
+  const filters = [{ column: 'filing_year', value: '2025' }];
+  const sort = { column: 'expenses', direction: 'asc' };
+  const start = { id: a.id, view: 'records', filters, sort, cursor: 0 };
+  const first = await readPage({ table: a, columns: defaultColumns(a), filters, sort, cursor: 0, limit: 3 });
+  const saved = { ...start, cursor: first.cursor, trail: [0] };
+  assert.ok(saved.cursor > profileMembers[1].rows);
+
+  for (const [name, members] of [
+    ['reordered', [...profileMembers].reverse()],
+    ['shorter', [profileMembers[1]]],
+  ]) {
+    const b = profileRelease(name, members);
+    const explorer = mountExplorer(saved, collectionFor(b), { publicationId: physicalPublicationIdentity(a) });
+    assert.equal(explorer.window.location.search, makeHref(start).slice(1), name);
+    assert.equal(explorer.window.history.state.publicationId, physicalPublicationIdentity(b));
+    assert.equal(explorer.requests.length, 1);
+    const { request } = explorer.requests[0];
+    assert.equal(request.table, b);
+    assert.equal(request.cursor, 0);
+    assert.deepEqual(request.sort, sort);
+    assert.deepEqual(request.filters, filters);
+    assert.equal((await respondToLatest(explorer)).at(-1).type, 'result');
+  }
+});
+
+test('Explorer Back drops a retired sort from a saved page-one URL before reading', async () => {
+  const a = profileRelease('A', profileMembers);
+  const b = { ...profileRelease('B', profileMembers), columns: a.columns.filter(column => column.name !== 'expenses') };
+  const start = { id: a.id, view: 'records', filters: [], sort: { column: 'expenses', direction: 'asc' }, cursor: 0 };
+  const explorer = mountExplorer(start, collectionFor(a), { publicationId: physicalPublicationIdentity(a) });
+  const { worker, request } = latestRead(explorer);
+  const first = await readPage({ ...request, limit: 2 });
+  worker.onmessage({ data: { type: 'result', ...first } });
+  explorer.settle();
+  explorer.view.next.props.onClick();
+  explorer.settle();
+
+  explorer.setCollection(collectionFor(b));
+  explorer.settle();
+  const beforeBack = explorer.requests.length;
+  explorer.window.history.back();
+  explorer.settle();
+
+  assert.equal(explorer.window.location.search, makeHref({ ...start, sort: undefined }).slice(1));
+  assert.equal(explorer.window.history.state.publicationId, physicalPublicationIdentity(b));
+  assert.equal(explorer.requests.length, beforeBack + 1);
+  const { request: back } = explorer.requests[beforeBack];
+  assert.equal(back.table, b);
+  assert.equal(back.cursor, 0);
+  assert.equal(back.sort, undefined);
+  assert.equal((await respondToLatest(explorer)).at(-1).type, 'result');
+  assert.equal(explorer.view.toolState.error, '');
+});
+
+test('Explorer resumes page two after metadata recovers for the same separate publication', async () => {
+  const [raw] = parseComments({ format_version: 1, source: {}, files: {
+    'comments.parquet': { rows: 75, bytes: 1200, sha256: sha256('comments fixture'), etag: '"comments-v1"' },
+  } });
+  const descriptor = publicationDescriptor(raw);
+  const publicationIdentity = await descriptorIdentity(descriptor);
+  const publicationSchema = [['comment_id', 'VARCHAR']];
+  const details = { family: raw.family, publicationIdentity, publicationSchema };
+  const metadata = { tables: { [raw.id]: details }, extra_tables: { [raw.id]: { ...details, descriptor } } };
+  const [readable] = await bindExtraTables([raw], metadata);
+  const [paused] = await bindExtraTables([raw], null);
+  assert.equal(readable.recordsAvailable, true);
+  assert.equal(paused.recordsAvailable, false);
+  assert.deepEqual(paused.columns, []);
+
+  const sort = { column: 'comment_id', direction: 'asc' };
+  const saved = { id: raw.id, view: 'records', filters: [], cursor: 25, trail: [0], sort };
+  const href = makeHref(saved).slice(1);
+  const explorer = mountExplorer(saved, collectionFor(readable));
+  assert.equal(explorer.window.location.search, href);
+  assert.equal(explorer.requests.length, 1);
+  assert.equal(explorer.requests[0].request.cursor, saved.cursor);
+
+  explorer.setCollection(collectionFor(paused));
+  explorer.settle();
+  assert.equal(explorer.window.location.search, href);
+  assert.equal(explorer.requests.length, 1);
+  assert.match(explorer.view.toolState.error, /Records are paused/);
+
+  explorer.setCollection(collectionFor(readable));
+  explorer.settle();
+  assert.equal(explorer.window.location.search, href);
+  assert.equal(explorer.window.history.state.publicationId, physicalPublicationIdentity(readable));
+  assert.equal(explorer.requests.length, 2);
+  const { request } = explorer.requests[1];
+  assert.equal(request.table, readable);
+  assert.equal(request.cursor, saved.cursor);
+  assert.deepEqual(request.sort, sort);
 });
 
 test('Explorer reconciles selected fields with the replacement publication', async t => {
