@@ -23,22 +23,22 @@ const amountStatuses: Record<string, string> = {
   below_threshold_or_zero_unresolved: 'Below-threshold or zero amount is unresolved',
   invalid_amount: 'Invalid reported amount',
   unsupported_amount: 'Reported amount could not be read',
-  unsupported_number: 'Reported precision could not be preserved',
-  both_measures_reported_unresolved: 'Both income and expenses were reported; neither amount is selected',
+  unsupported_number: 'Unsupported source value type',
+  both_measures_reported_unresolved: 'Income and expense fields both contain source values. Both estimates are unresolved',
   unresolved_selection: 'No filing selected',
   reporting_method_unresolved: 'Expense reporting method is unresolved',
 };
 
 const reasons: Record<string, string> = {
   unique_original: 'One original quarterly report is selected.',
-  unique_amendment_restatement: 'One amendment restates the original quarter; the two amounts are not added.',
+  unique_amendment_restatement: 'One amendment restates the original quarter.',
   competing_amendments_no_predecessor_link: 'Several amendments compete. The source supplies no predecessor link to resolve them.',
   competing_originals: 'Several original reports compete for this native client and quarter.',
-  missing_original: 'An amendment is retained without its original report.',
-  amendment_order_unresolved: 'Posting dates do not establish the original and amendment order.',
+  missing_original: 'No eligible original was available by this cutoff.',
+  amendment_order_unresolved: 'The amendment’s posting time is at or before the original’s.',
   unresolved_posting_time: 'A missing or anomalous posting date prevents selection.',
   missing_native_identity: 'A native registrant or client identifier is missing.',
-  unsupported_quarterly_type: 'The retained filing type does not support this quarterly decision.',
+  unsupported_quarterly_type: 'At least one filing considered for this decision has an unsupported quarterly type.',
   no_filing_before_cutoff: 'Every retained filing was posted after this cutoff.',
 };
 
@@ -178,7 +178,7 @@ export function LobbyingQuarterlyProfile({ table, row, catalog, onOpen }: {
             <h3>{measure === 'income' ? 'Registrant income' : 'In-house expenses'}</h3>
             <p>{qualifiedAmount ?? 'No qualified amount'}{qualifiedAmount && restatement && ' (reported estimate)'}</p>
             <p className="financial-profile-note">
-              {label(amountStatuses, status) ?? `Unrecognized amount status: ${stated(status)}`}. A missing or below-threshold amount is not zero.
+              {label(amountStatuses, status) ?? `Unrecognized amount status: ${stated(status)}`}. Missing, below-threshold, and zero entries yield no qualified estimate.
             </p>
             {restatement && (originalEstimate != null || status === 'reported_estimate') && (
               <p>
@@ -192,13 +192,13 @@ export function LobbyingQuarterlyProfile({ table, row, catalog, onOpen }: {
         );
       })}
       <p className="financial-profile-note">
-        Expense reporting method as filed: {!selected && row.expenses_method == null ? 'No filing selected' : stated(row.expenses_method)}. A uses LDA definitions; B and C use different tax-law definitions.
+        Expense reporting method as filed: {!selected && row.expenses_method == null ? 'No filing selected' : stated(row.expenses_method)}. A uses Lobbying Disclosure Act definitions. B and C use different tax-law definitions.
       </p>
       <p className="financial-profile-note">
         Expenses may include outside lobbying firm fees reported separately as income. Keep these measures separate. Activity, issue and lobbyist records do not allocate filing amounts.
       </p>
       {row.termination_date != null && (
-        <p>Reported termination date: {stated(row.termination_date)}. The quarter’s report still applies.</p>
+        <p>Reported termination date: {stated(row.termination_date)}.</p>
       )}
       {selected && (
         <p>
@@ -221,8 +221,8 @@ export function LobbyingQuarterlyProfile({ table, row, catalog, onOpen }: {
         <p className="financial-profile-note">
           Registrant ID: {stated(row.registrant_id)} · Client record ID: {stated(row.client_id)}. Client IDs stay within their registrant; names do not merge organizations across firms.
         </p>
-        <p>Source generation: {stated(row.source_table_generation)} · Selection: {stated(row.selection_sha256)}</p>
-        <p>Retained filings: {stated(row.filing_count)} · Amendments at cutoff: {stated(row.amendment_count)}</p>
+        <p>Source generation: {stated(row.source_table_generation)} · Selection scope digest: {stated(row.selection_sha256)}</p>
+        <p>Retained filings: {stated(row.filing_count)} · Amendments considered in this decision: {stated(row.amendment_count)}</p>
         {!records ? (
           <p>Filing evidence could not be read. See witnesses_json in the raw fields.</p>
         ) : !evidenceCountMatches ? (

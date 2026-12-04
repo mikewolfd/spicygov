@@ -646,7 +646,8 @@ export function defaultColumns(table: Dataset): string[] {
       "agency_slugs",
     ],
   };
-  return (
-    preferred[table.id] ?? table.columns.slice(0, 6).map((c) => c.name)
-  ).filter((n) => table.columns.some((c) => c.name === n));
+  const availablePreferred = Object.hasOwn(preferred, table.id)
+    ? preferred[table.id].filter((name) => table.columns.some((column) => column.name === name))
+    : [];
+  return availablePreferred.length ? availablePreferred : table.columns.slice(0, 6).map((column) => column.name);
 }

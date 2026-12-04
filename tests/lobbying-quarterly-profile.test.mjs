@@ -8,6 +8,7 @@ import { createServer } from 'node:http';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { build } from 'esbuild';
+import ts from 'typescript';
 
 async function load(path) {
   const { outputFiles } = await build({
@@ -32,7 +33,7 @@ const { LobbyingQuarterlyProfile } = await load('components/lobbying-quarterly-p
 const { DATA_BASE, defaultColumns, loadCollection } = await load('lib/catalog.ts');
 const { readPage } = await load('lib/reader.ts');
 const { versionBound } = await load('lib/reader-binding.ts');
-const { readLocation } = await load('lib/explorer-location.ts');
+const { makeHref, readLocation } = await load('lib/explorer-location.ts');
 const { rows } = JSON.parse(readFileSync(new URL('./fixtures/lobbying-quarterly-profiles.json', import.meta.url), 'utf8'));
 const regDefs = JSON.parse(readFileSync(new URL('../content/coverage-definitions/regulation.json', import.meta.url), 'utf8'));
 const definition = regDefs.tables.lobbying_quarterly_profiles;
@@ -147,7 +148,7 @@ test('unresolved competitors never produce a chosen amount and every witness sta
   }
   assert.match(
     render({ ...rows[0], income: null, income_status: 'below_threshold_or_zero_unresolved' }),
-    /A missing or below-threshold amount is not zero/,
+    /Missing, below-threshold, and zero entries yield no qualified estimate/,
   );
   // Corrupted unresolved or mismatched status rows never surface amendment change or "(reported estimate)".
   const badSelected = render({ ...rows[2], income_amendment_change: '100.00', income_status: 'reported_estimate' });
@@ -350,7 +351,7 @@ test('witness roles use the published selected and excluded IDs and keep unreada
   }
 });
 
-test('a retained filing with a null posting time leaves cutoff presence uncertain', () => {
+test('an undated amendment counts toward the decision without establishing cutoff presence', () => {
   const filingId = '00000000-0000-4000-8000-000000000001';
   const html = render({
     ...rows[2],
@@ -363,20 +364,42 @@ test('a retained filing with a null posting time leaves cutoff presence uncertai
     selected_filing_uuid: null,
     excluded_filing_uuids_json: '[]',
     filing_count: 1,
+    amendment_count: 1,
+    original_income: null,
     witnesses_json: JSON.stringify([{
       filing_uuid: filingId,
-      filing_type: 'Q1',
+      filing_type: '1A',
       dt_posted: null,
     }]),
   });
   assert.match(html, /Selection unresolved\. A missing or anomalous posting date prevents selection\./);
+  assert.match(html, /Amendments considered in this decision: 1/);
   assert.ok(html.includes(`<li><p><strong>Retained filing — not selected</strong> · Filing ${filingId}`));
   assert.match(html, /Posted: Not stated \(null\)/);
-  assert.doesNotMatch(html, /Retained at cutoff|<strong>Selected filing<\/strong>/);
+  assert.doesNotMatch(html, /Amendments at cutoff|Retained at cutoff|<strong>Selected filing<\/strong>/);
   assert.match(html, /Client name unavailable for this selection/);
   assert.match(html, /Registrant name unavailable for this selection/);
   assert.match(html, /Expense reporting method as filed: No filing selected/);
   assert.doesNotMatch(html, /Reported termination date/);
+});
+
+test('an original posted after the cutoff stays in the evidence when no original is eligible', () => {
+  const html = render({
+    ...rows[2],
+    selection_reason: 'missing_original',
+    filing_count: 2,
+    amendment_count: 1,
+    original_income: null,
+    excluded_filing_uuids_json: '["late-orig-uuid"]',
+    witnesses_json: JSON.stringify([
+      { filing_uuid: 'late-orig-uuid', filing_type: 'Q1', dt_posted: '2026-11-14T00:00:00Z' },
+      { filing_uuid: 'amendment-uuid', filing_type: '1A', dt_posted: '2026-06-20T00:00:00Z' },
+    ]),
+  });
+  assert.match(html, /Selection unresolved\. No eligible original was available by this cutoff\./);
+  assert.match(html, /<strong>Excluded after cutoff<\/strong> · Filing late-orig-uuid/);
+  assert.match(html, /<strong>Retained filing — not selected<\/strong> · Filing amendment-uuid/);
+  assert.doesNotMatch(html, /retained without its original report/);
 });
 
 test('witness fields distinguish omission, null, and empty text', () => {
@@ -415,6 +438,10 @@ test('fixture columns, defaultColumns and unrelated tables match regulation sche
     'expenses',
     'selection_status',
   ]);
+  const reducedTable = names => ({ ...table, columns: names.map(name => schemaColumns.find(column => column.name === name)) });
+  assert.deepEqual(defaultColumns(reducedTable(['profile_id', 'scope_id', 'cutoff'])), ['profile_id', 'scope_id', 'cutoff']);
+  assert.deepEqual(defaultColumns(reducedTable(['profile_id', 'income', 'cutoff'])), ['income']);
+  assert.deepEqual(defaultColumns({ ...table, id: 'constructor' }), schemaColumns.slice(0, 6).map(column => column.name));
   for (const id of ['lobbying_filings', 'unrelated_table', 'constructor']) {
     assert.equal(
       renderToStaticMarkup(createElement(LobbyingQuarterlyProfile, {
@@ -426,6 +453,122 @@ test('fixture columns, defaultColumns and unrelated tables match regulation sche
       '',
     );
   }
+});
+
+test('Explorer opens the full sorted quarterly row in its drawer and browses to the selected filing', async () => {
+  const bytes = readFileSync(new URL('./fixtures/lobbying-quarterly-profiles.parquet', import.meta.url));
+  const dataset = {
+    ...table,
+    label: 'Quarterly lobbying profiles',
+    rows: 8,
+    members: [{ url: `data:application/octet-stream;base64,${bytes.toString('base64')}`, rows: 8, byteSize: bytes.length }],
+  };
+  const request = {
+    table: dataset, columns: defaultColumns(dataset), filters: [], cursor: 0, limit: 3,
+    sort: { column: 'expenses', direction: 'asc' },
+  };
+  const first = await readPage(request);
+  const listing = await readPage({ ...request, cursor: first.cursor });
+  const location = { id: dataset.id, filters: [], cursor: first.cursor, view: 'records', sort: request.sort };
+  const restatement = rows[1];
+  const index = listing.rows.findIndex(row => row.client_name === restatement.client_name);
+  assert.ok(index >= 0);
+  const position = listing.positions[index];
+  assert.ok(position > 0 && position !== index && position !== location.cursor);
+  const summary = listing.rows[index];
+  assert.equal(summary.witnesses_json, undefined);
+
+  // Compile the production handlers and the guarded mount from Explorer's record sheet.
+  const page = new URL('../app/page.tsx', import.meta.url);
+  const ast = ts.createSourceFile('app/page.tsx', readFileSync(page, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const explorer = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'Explorer');
+  assert.ok(explorer?.body);
+  const handlers = ['clearMarkLocation', 'stopLookup', 'openRecord', 'browse', 'navigate'].map(name => {
+    const handler = explorer.body.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name);
+    assert.ok(handler, `Explorer must define ${name}`);
+    return handler.getText(ast);
+  });
+  let mount;
+  function findMount(node) {
+    if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(ast) === 'LobbyingQuarterlyProfile') {
+      let expression = node.parent;
+      while (expression && !ts.isJsxExpression(expression)) expression = expression.parent;
+      let sheet = expression?.parent;
+      while (sheet && !(ts.isJsxElement(sheet) && sheet.openingElement.tagName.getText(ast) === 'SheetContent')) {
+        sheet = sheet.parent;
+      }
+      if (sheet) mount = expression.expression;
+    }
+    ts.forEachChild(node, findMount);
+  }
+  findMount(explorer.body);
+  assert.ok(mount, 'Explorer must mount the quarterly profile within its record drawer');
+
+  const state = { record: null, recordBusy: false, recordError: '' };
+  const history = [];
+  const noop = () => {};
+  const recordWorker = { current: null };
+  const availableTables = [dataset, catalog[1]];
+  const env = {
+    table: dataset, catalog: availableTables, location, positions: listing.positions, recordWorker,
+    createElement, LobbyingQuarterlyProfile, makeHref, URL,
+    window: { history: { pushState(_state, _title, href) { history.push(href); } } },
+    Worker: class {
+      postMessage(request) { this.request = request; }
+      terminate() { this.terminated = true; }
+    },
+    locationRef: { current: location }, listRef: { current: null }, activeScanSeq: { current: 1 },
+    lookupWorker: { current: null }, lookupRunning: { current: false },
+    setRecord: value => { state.record = value; },
+    setRecordBusy: value => { state.recordBusy = value; },
+    setRecordError: value => { state.recordError = value; },
+    setScanIntent: value => { state.scanIntent = value; },
+    setLocation: value => { state.location = value; },
+    setConnectionField: noop, setColumns: noop, setSearch: noop, setLookup: noop, setMobile: noop, setError: noop,
+  };
+  const { outputText } = ts.transpileModule([
+    ...handlers,
+    `function renderProfile({ record, recordBusy, recordError }) { return (${mount.getText(ast)}); }`,
+    'return { openRecord, renderProfile };',
+  ].join('\n').replaceAll('import.meta.url', JSON.stringify(page.href)), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.React, jsxFactory: 'createElement' },
+    fileName: 'drawer.tsx',
+  });
+  const { openRecord, renderProfile } = new Function(...Object.keys(env), outputText)(...Object.values(env));
+  openRecord(summary, index);
+  assert.equal(state.record, summary);
+  assert.equal(state.recordBusy, true);
+  assert.ok(!renderProfile(state));
+
+  const worker = recordWorker.current;
+  assert.deepEqual(worker.request, {
+    table: dataset, columns: dataset.columns.map(column => column.name), filters: [], cursor: position, limit: 1,
+  });
+  const result = await readPage(worker.request);
+  worker.onmessage({ data: { type: 'result', ...result } });
+  assert.equal(worker.terminated, true);
+  const profile = renderProfile(state);
+  assert.equal(profile.type, LobbyingQuarterlyProfile);
+  assert.equal(profile.props.table, dataset);
+  assert.equal(profile.props.catalog, availableTables);
+  assert.deepEqual(profile.props.row, restatement);
+  assert.match(renderToStaticMarkup(profile), /Amendment change in the reported estimate: \$500,000\.00 USD/);
+
+  const link = anchors(profile.type(profile.props)).find(node =>
+    node.props['aria-label']?.endsWith(`for filing ${restatement.selected_filing_uuid}`));
+  assert.ok(link);
+  let prevented = false;
+  link.props.onClick({ preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  const filters = [{ column: 'filing_uuid', value: restatement.selected_filing_uuid }];
+  assert.equal(state.location.id, 'lobbying_filings');
+  assert.equal(state.location.cursor, 0);
+  assert.equal(state.location.view, 'records');
+  assert.equal(state.location.detail, undefined);
+  assert.deepEqual(state.location.filters, filters);
+  assert.deepEqual(state.scanIntent, { id: 2, table: 'lobbying_filings', filters, isTool: false });
+  assert.deepEqual(history, [makeHref(state.location)]);
+  assert.ok(!renderProfile(state), 'following an archive link closes the profile drawer');
 });
 
 const sha256 = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
