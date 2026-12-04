@@ -137,6 +137,45 @@ test("CFR filename year does not substitute for the sampled document edition", a
   assert.ok(html.includes(original));
 });
 
+test("reviewed CFR cover-only edition and missing annual XML appear in the overview", () => {
+  const note = "GovInfo's canonical https://www.govinfo.gov/metadata/pkg/CFR-2025-title1-vol1/mods.xml returned HTTP " +
+    "200 and identifies CFR-2025-title1-vol1 as a cover-only issue dated January 1, 2025 " +
+    "(dateIssued=2025-01-01, isCoverOnly=true) carrying the January 1, 2023 text " +
+    "(originalDateIssued=2023-01-01). Both retained annual XML responses, from the bulkdata and package " +
+    "routes, print that 2023 revision date. The alternate " +
+    "https://www.govinfo.gov/content/pkg/CFR-2025-title1-vol1/mods.xml returned HTTP 404 HTML (146 bytes, " +
+    "sha256:55f7d9e9…). The 488-byte parser-probe request receipt pins that failure (sha256:37c45163…, " +
+    "private-evidence-locator:sha256:e3ba16f7…). GovInfo declares 1,926 granule IDs for " +
+    "CFR-2025-title14-vol4. The reviewed local holdings lack the full annual XML volume. Publisher " +
+    "directory metadata and HTTP HEAD confirmed both XML routes were available on October 27, 2026. The " +
+    "XML body version and digest for that volume remain unknown. Other annual years, titles, and volumes " +
+    "remain unselected. Electronic CFR (eCFR) snapshots are a separate selection. The exact input files " +
+    "for the published cfr_sections table remain unknown.";
+  const summary = "GovInfo issued the 2025 Title 1, volume 1 CFR package as a cover-only edition carrying the January " +
+    "1, 2023 text, while an alternate MODS URL returned a 404 HTML error page. The reviewed local files " +
+    "still lack the full annual XML for Title 14, volume 4. Other annual editions and the electronic Code " +
+    "of Federal Regulations (eCFR) are separate choices.";
+  const coverOnly = "The 2025 Title 1 volume carries the January 2023 text (cover-only issue).";
+  const missingXml = "The reviewed local files still lack the full annual XML for Title 14, volume 4.";
+  const html = render({ ...destination, coverageNote: note });
+  const overview = visible(html);
+
+  assert.ok(overview.includes(coverOnly));
+  assert.ok(overview.includes(missingXml));
+
+  const escapedNote = renderToStaticMarkup(note);
+  assert.ok(html.includes(summary));
+  assert.ok(html.includes(escapedNote));
+  assert.ok(!overview.includes(summary));
+  assert.ok(!overview.includes(escapedNote));
+  assert.doesNotMatch(overview, /404 HTML error page|eCFR|isCoverOnly=true|1,926 granule IDs/);
+
+  const mutatedNote = note + " Extra.";
+  const mutatedHtml = render({ ...destination, coverageNote: mutatedNote });
+  assert.ok(mutatedHtml.includes(renderToStaticMarkup(mutatedNote)));
+  assert.doesNotMatch(visible(mutatedHtml), /Title 1|Title 14|Extra\./);
+});
+
 test("older raw reviews use one short label while detailed qualification stays collapsed", async () => {
   const fs = await import("node:fs/promises");
   const copy = JSON.parse(await fs.readFile("content/catalog-coverage-copy.json", "utf8"));
