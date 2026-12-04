@@ -50,17 +50,19 @@ function harness(){
   const values={
     worker:{current:null},listRunning:{current:false},activeScanSeq:{current:1},
     scanIntent:{id:1,table:'fixture',filters:[],isTool:false},
-    stopRecordRead(){},stopLookup(){},
+    stopRecordRead(){},disposeLookup(){},
     table:{id:'fixture',columns:[],members:[],rows:3},catalog:[],publicationsPending:false,
     get activeBinding(){return this.table ? subjectBinding(this.table) : undefined;},
     activeBindingRef:{current:undefined},
+    tableBindingsRef:{current:new Map()},
     location:{id:'fixture',cursor:0,filters:[]},locationRef:{current:{id:'fixture',cursor:0,filters:[]}},
+    makeHref(){return '/';},window:{history:{state:null,replaceState(){}}},
     activeColumns:['id'],navigation:[],URL,LOBBYING_TABLES:[],
     scanRetry:0,catalogError:'',publicationWarnings:[],error:'',
     subjectBinding,requiresCatalogReload,
     Worker:class {constructor(){this.terminations=0;workers.push(this);}postMessage(value){this.request=value;}terminate(){this.terminations++;}},
   };
-  for(const name of ['setBusy','setList','setError','setProgress','setDone','setNext','setSettledScanId','setScanIntent','setScanRetry','setRetry'])values[name]=v=>changes.push([name,v]);
+  for(const name of ['setBusy','setList','setError','setProgress','setDone','setNext','setSettledScanId','setScanIntent','setScanRetry','setRetry','setLocation'])values[name]=v=>changes.push([name,v]);
   function execute(text){return new Function(...Object.keys(values),`return (${text.replaceAll('import.meta.url',"'file:///fixture/app/page.tsx'")})()`)(...Object.values(values));}
   function evalExpr(text){return new Function(...Object.keys(values),`return (${text})`)(...Object.values(values));}
   function runRetryRead(){

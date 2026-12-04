@@ -126,6 +126,7 @@ const DIRECT_INLINE_MUTATION_NAMES = new Set([
   'setSettledScanId',
   'stopRecordRead',
   'stopLookup',
+  'disposeLookup',
   'clearMarkLocation',
   'restartListScan',
 ]);

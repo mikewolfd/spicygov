@@ -469,13 +469,17 @@ const { outputFiles: [explorerBundle] } = await build({
   define: { 'import.meta.url': JSON.stringify(pageUrl.href) },
   external: ['react', 'react/jsx-runtime', '@/lib/use-collection', '@/lib/webmcp'],
 });
+const { outputFiles: [workerBundle] } = await build({
+  entryPoints: ['lib/parquet.worker.ts'], bundle: true, platform: 'node', format: 'cjs', write: false,
+  define: { 'import.meta.url': JSON.stringify(new URL('../lib/parquet.worker.ts', import.meta.url).href) },
+});
 
 // Run Explorer's full JSX and handlers with controlled workers and catalog snapshots.
 // Commit layout work immediately and let tests advance passive effects separately.
 function mountExplorer(location, collection) {
   const require = createRequire(import.meta.url);
   const react = require('react');
-  const requests = [], history = [], hooks = [], layout = [], passive = [];
+  const requests = [], workers = [], history = [], hooks = [], layout = [], passive = [];
   let cursor, dirty, rendering, tree, toolState, catalogRetry;
   const enqueue = queue => (effect, deps) => {
     const index = cursor++;
@@ -512,15 +516,52 @@ function mountExplorer(location, collection) {
     },
   };
   const module = { exports: {} };
+  const entries = [{ state: null, href: makeHref(location) }];
+  let historyIndex = 0;
+  const events = new Map();
+  const urlFor = href => new URL(href, 'https://spicygov.ai');
   const window = {
-    location: new URL(makeHref(location), 'https://spicygov.ai'),
-    history: { pushState(_state, _title, href) { history.push(href); } },
-    addEventListener() {},
-    removeEventListener() {},
+    get location() { return urlFor(entries[historyIndex].href); },
+    history: {
+      get state() { return entries[historyIndex].state; },
+      get length() { return entries.length; },
+      pushState(state, _title, href) {
+        entries.splice(++historyIndex, entries.length, { state, href });
+        history.push(href);
+      },
+      replaceState(state, _title, href) {
+        entries[historyIndex] = { state, href };
+        history.push(href);
+      },
+      back() {
+        if (!historyIndex) return;
+        historyIndex--;
+        events.get('popstate')?.();
+      },
+    },
+    addEventListener(name, fn) { events.set(name, fn); },
+    removeEventListener(name) { events.delete(name); },
   };
   class Worker {
+    terminated = false;
+    replies = [];
+    constructor() { workers.push(this); }
     postMessage(request) { requests.push({ worker: this, request }); }
     terminate() { this.terminated = true; }
+    async respond(request) {
+      assert.equal(this.terminated, false);
+      if (!this.scope) {
+        this.scope = { postMessage: data => {
+          this.replies.push(data);
+          this.onmessage?.({ data });
+        } };
+        // Give each worker its own reader and lookup caches.
+        new Function('require', 'self', workerBundle.text)(require, this.scope);
+      }
+      const start = this.replies.length;
+      await this.scope.onmessage({ data: request });
+      return this.replies.slice(start);
+    }
   }
   new Function('require', 'module', 'exports', 'window', 'Worker', explorerBundle.text)(
     id => modules[id] ?? require(id), module, module.exports, window, Worker,
@@ -543,7 +584,7 @@ function mountExplorer(location, collection) {
   commit();
   settle();
   return {
-    requests, history, commit, settle,
+    requests, workers, history, window, commit, settle,
     get catalogRetry() { return catalogRetry; },
     setCollection(value) { collection = value; commit(); },
     get view() {
@@ -554,10 +595,11 @@ function mountExplorer(location, collection) {
       const [fields] = elements(sheet, item => item.type === 'dl' && item.props.className === 'record-fields');
       const [list] = elements(tree, item => item.type === 'table' && item.props.className === 'data-table');
       const [reload] = elements(tree, item => item.type === 'button' && item.props.children === 'Reload catalog');
+      const [browse] = elements(tree, item => item.type?.name === 'SharedBrowse');
       return {
         sheet, profile, raw: fields ? renderToStaticMarkup(fields) : '',
         list: elements(list, item => item.type === 'tr' && item.props.onClick),
-        reload, toolState,
+        reload, browse: browse?.props.onOpen, toolState,
       };
     },
   };
@@ -628,6 +670,213 @@ test('Explorer opens the full sorted quarterly row in its drawer and browses to 
 });
 
 const sha256 = bytes => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
+const profileParts = [5, 3].map((rows, i) => ({
+  rows, bytes: readFileSync(new URL(`./fixtures/lobbying-quarterly-profiles-part${i}.parquet`, import.meta.url)),
+}));
+function profileRelease(name, members) {
+  return {
+    ...table, label: 'Quarterly lobbying profiles', summary: '',
+    artifactDigest: sha256(name), rows: members.reduce((total, member) => total + member.rows, 0),
+    members, recordIdentity: { columns: ['profile_id'] },
+  };
+}
+const collectionFor = dataset => ({ tables: [dataset, catalog[1]], joins: [] });
+const latestRead = explorer => explorer.requests.at(-1);
+async function respondToLatest(explorer) {
+  const { worker, request } = latestRead(explorer);
+  const replies = await worker.respond(request);
+  explorer.settle();
+  return replies;
+}
+
+test('Explorer restarts sorted pagination at page 1 when a publication is replaced', async t => {
+  const members = profileParts.map(({ rows, bytes }) => ({
+    rows, byteSize: bytes.length, url: `data:application/octet-stream;base64,${bytes.toString('base64')}`,
+  }));
+  const a = profileRelease('A', members);
+  const filters = [{ column: 'filing_year', value: '2025' }];
+  const sort = { column: 'expenses', direction: 'asc' };
+  const firstLocation = { id: a.id, view: 'records', filters, sort, cursor: 0 };
+  const firstPage = await readPage({ table: a, columns: defaultColumns(a), filters, sort, cursor: 0, limit: 3 });
+  assert.equal(firstPage.cursor, 4);
+  assert.equal(firstPage.done, false);
+  const secondLocation = { ...firstLocation, cursor: firstPage.cursor, trail: [0] };
+
+  for (const { name, parts, positions, pending } of [
+    { name: 'reordered', parts: [members[1], members[0]], positions: [0, 4, 6, 5, 2, 1, 3, 7], pending: false },
+    { name: 'shrunk', parts: [members[1]], positions: [0, 2, 1], pending: true },
+  ]) {
+    await t.test(name, async () => {
+      const b = profileRelease(name, parts);
+      if (pending) assert.ok(b.rows < secondLocation.cursor);
+      const explorer = mountExplorer(secondLocation, collectionFor(a));
+      assert.equal(latestRead(explorer).request.cursor, secondLocation.cursor, 'initial page 2 link retains its cursor');
+      const aPage = (await respondToLatest(explorer)).at(-1);
+      assert.deepEqual(aPage.positions, [2, 7, 0, 4, 6]);
+      assert.equal(explorer.view.toolState.complete, true);
+
+      const readCount = explorer.requests.length;
+      explorer.setCollection(collectionFor({ ...a }));
+      explorer.settle();
+      assert.equal(explorer.requests.length, readCount, 'unchanged binding retains page 2');
+      assert.equal(explorer.window.location.searchParams.get('at'), '4');
+      assert.equal(explorer.window.location.searchParams.get('prev'), '0');
+      if (pending) {
+        explorer.setCollection({ tables: [catalog[1]], joins: [], publicationsPending: true });
+        explorer.settle();
+        assert.equal(explorer.requests.length, readCount);
+        assert.deepEqual(explorer.view.toolState.rows, []);
+        assert.equal(explorer.view.toolState.complete, false);
+        assert.equal(explorer.view.toolState.busy, true);
+        assert.equal(explorer.view.toolState.error, '');
+      }
+
+      explorer.setCollection(collectionFor(b));
+      assert.equal(explorer.view.toolState.complete, false);
+      explorer.settle();
+      const requests = explorer.requests.slice(readCount).map(({ request }) => request);
+      assert.equal(requests.length, 1);
+      assert.equal(requests[0].table, b);
+      assert.equal(requests[0].cursor, 0);
+      assert.deepEqual(requests[0].filters, filters);
+      assert.deepEqual(requests[0].sort, sort);
+      assert.equal(explorer.window.history.length, 1);
+      assert.deepEqual(explorer.history, [makeHref(firstLocation)]);
+      assert.equal(explorer.window.location.search, new URL(makeHref(firstLocation), DATA_BASE).search);
+
+      const page = (await respondToLatest(explorer)).at(-1);
+      assert.equal(page.type, 'result');
+      assert.deepEqual(page.positions, positions);
+      const physical = await readPage({ table: b, columns: defaultColumns(b), filters, cursor: 0 });
+      assert.deepEqual(explorer.view.toolState.rows, positions.map(position => physical.rows[position]));
+      assert.deepEqual(explorer.view.list.map(row => Number(row.key)), positions);
+      assert.equal(explorer.view.toolState.error, '');
+      assert.equal(explorer.view.toolState.complete, true);
+    });
+  }
+
+  for (const trail of [[], [0]]) {
+    await t.test(trail.length ? 'clears a trail at cursor zero' : 'drops removed filter and sort columns', async () => {
+      const start = {
+        ...firstLocation, trail,
+        filters: trail.length ? filters : [...filters, { column: 'filing_period', value: 'first_quarter' }],
+      };
+      const b = trail.length ? profileRelease('trail', members) : {
+        ...profileRelease('schema change', members),
+        columns: a.columns.filter(column => !['expenses', 'filing_period'].includes(column.name)),
+      };
+      const explorer = mountExplorer(start, collectionFor(a));
+      await respondToLatest(explorer);
+      const readCount = explorer.requests.length;
+      explorer.setCollection(collectionFor(b));
+      explorer.settle();
+      assert.equal(explorer.requests.length, readCount + 1);
+      assert.deepEqual(latestRead(explorer).request.filters, filters);
+      assert.deepEqual(latestRead(explorer).request.sort, trail.length ? sort : undefined);
+      assert.deepEqual(explorer.history, [makeHref({ ...firstLocation, sort: trail.length ? sort : undefined })]);
+      assert.equal((await respondToLatest(explorer)).at(-1).type, 'result');
+    });
+  }
+});
+
+test('Explorer cancels active exact lookups and reuses idle lookup caches until publication replacement', async t => {
+  const files = new Map();
+  const members = profileParts.map(({ rows, bytes }, i) => {
+    const url = `${DATA_BASE}/test/quarterly-part${i}.parquet`;
+    const etag = `test-quarterly-part${i}`;
+    files.set(url, { bytes, etag });
+    return { url, etag, rows, byteSize: bytes.length };
+  });
+  const fetch = t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const { bytes, etag } = files.get(String(input));
+    const headers = new Headers(init.headers);
+    assert.equal(headers.get('If-Match'), `"${etag}"`);
+    const [, first, last] = /^bytes=(\d+)-(\d*)$/.exec(headers.get('Range'));
+    const start = Number(first), end = last ? Number(last) : bytes.length - 1;
+    return new Response(bytes.subarray(start, end + 1), { status: 206, headers: {
+      ETag: `"${etag}"`, 'Content-Range': `bytes ${start}-${end}/${bytes.length}`,
+    } });
+  });
+  const a = profileRelease('lookup A', members);
+  const b = profileRelease('lookup B', [members[1]]);
+  const location = { id: a.id, cursor: 0, filters: [], view: 'records' };
+  const explorer = mountExplorer(location, collectionFor(a));
+  const open = (row = rows[0]) => {
+    explorer.view.browse(a.id, [{ column: 'profile_id', value: row.profile_id }], undefined, true);
+    explorer.settle();
+    assert.equal(explorer.window.history.state.explorerReturn, true);
+    assert.equal(latestRead(explorer).request.type, 'lookup');
+    return latestRead(explorer);
+  };
+  const close = () => {
+    explorer.view.sheet.props.onOpenChange(false);
+    explorer.settle();
+    assert.equal(explorer.window.location.searchParams.get('detail'), null);
+    assert.equal(explorer.view.sheet.props.open, false);
+  };
+
+  await respondToLatest(explorer);
+  const active = open();
+  const { onmessage, onerror } = active.worker;
+  const late = active.worker.respond(active.request);
+  close();
+  assert.equal(active.worker.terminated, true);
+  assert.equal(active.worker.onmessage, null);
+  assert.equal(active.worker.onerror, null);
+  const lateResult = (await late).at(-1);
+  assert.equal(lateResult.status, 'found');
+  onmessage({ data: lateResult });
+  onerror();
+  explorer.settle();
+  assert.equal(explorer.view.sheet.props.open, false);
+  assert.equal(explorer.view.profile, undefined);
+
+  await respondToLatest(explorer);
+  const cold = open();
+  assert.notEqual(cold.worker, active.worker);
+  const beforeCold = fetch.mock.callCount();
+  const coldReplies = await respondToLatest(explorer);
+  const coldFetches = fetch.mock.callCount() - beforeCold;
+  assert.equal(coldReplies.filter(reply => reply.type === 'progress').at(-1)?.scanned, a.rows);
+  assert.deepEqual(explorer.view.profile.props.row, rows[0]);
+
+  close();
+  assert.equal(cold.worker.terminated, false);
+  assert.equal(cold.worker.onmessage, null);
+  assert.equal(cold.worker.onerror, null);
+  await respondToLatest(explorer);
+  const workerCount = explorer.workers.length;
+  assert.equal(open().worker, cold.worker);
+  assert.equal(explorer.workers.length, workerCount);
+  const beforeWarm = fetch.mock.callCount();
+  const warmReplies = await respondToLatest(explorer);
+  assert.deepEqual(warmReplies, [coldReplies.at(-1)], 'the cached key map avoids a second population scan');
+  assert.ok(fetch.mock.callCount() - beforeWarm < coldFetches);
+  assert.deepEqual(explorer.view.profile.props.row, rows[0]);
+
+  close();
+  await respondToLatest(explorer);
+  explorer.setCollection(collectionFor(b));
+  explorer.settle();
+  assert.equal(cold.worker.terminated, true, 'replacement disposes the completed lookup worker');
+  await respondToLatest(explorer);
+  const replacement = open();
+  assert.notEqual(replacement.worker, cold.worker);
+  assert.equal(replacement.request.table, b);
+  const replacementReplies = await respondToLatest(explorer);
+  assert.equal(replacementReplies.filter(reply => reply.type === 'progress').at(-1)?.scanned, b.rows);
+  assert.equal(replacementReplies.at(-1).status, 'missing');
+  assert.equal(explorer.view.profile, undefined);
+  assert.ok(!explorer.view.raw.includes(rows[0].profile_id));
+
+  close();
+  await respondToLatest(explorer);
+  assert.equal(open(rows[2]).worker, replacement.worker);
+  const changed = (await respondToLatest(explorer)).at(-1);
+  assert.equal(changed.status, 'found');
+  assert.deepEqual(changed.positions, [1]);
+  assert.deepEqual(explorer.view.profile.props.row, rows[2]);
+});
 
 test('Explorer keeps list positions, record details and exact lookups in their publication generation', async t => {
   function generation(name, row, position, amount) {
@@ -707,6 +956,7 @@ test('Explorer keeps list positions, record details and exact lookups in their p
       startReload(explorer);
       assert.deepEqual(latest(explorer).request.sort, sort);
       reply(explorer, a.listResult);
+      assert.equal(explorer.view.toolState.complete, true);
       const clickA = explorer.view.list[0].props.onClick;
       clickA();
       explorer.settle();
@@ -732,15 +982,20 @@ test('Explorer keeps list positions, record details and exact lookups in their p
       checkTransition(atCommit);
       assert.deepEqual(explorer.view.list, []);
       assert.deepEqual(explorer.view.toolState.rows, []);
+      assert.equal(atCommit.toolState.complete, false);
+      assert.equal(explorer.view.toolState.complete, false);
       const readCount = explorer.requests.length;
       clickA();
       assert.equal(explorer.requests.length, readCount, 'a queued click cannot use an A position after B commits');
       explorer.settle();
       assert.equal(worker.terminated, true);
       checkTransition(explorer.view);
+      assert.deepEqual(explorer.view.toolState.rows, []);
+      assert.equal(explorer.view.toolState.complete, false);
 
       assert.equal(latest(explorer).request.table, b.dataset);
       reply(explorer, b.listResult);
+      assert.equal(explorer.view.toolState.complete, true);
       explorer.view.list[0].props.onClick();
       explorer.settle();
       assert.equal(latest(explorer).request.table, b.dataset);
@@ -756,7 +1011,7 @@ test('Explorer keeps list positions, record details and exact lookups in their p
 
   await t.test('exact record link starts a new lookup and ignores the obsolete lookup', () => {
     const filters = [{ column: 'profile_id', value: a.row.profile_id }];
-    const explorer = mountExplorer({ ...location, filters, detail: true, sort: undefined }, a.collection);
+    const explorer = mountExplorer({ ...location, filters, detail: true, sort: undefined, cursor: 5, trail: [0] }, a.collection);
     startReload(explorer);
     const { worker, request } = latest(explorer);
     assert.deepEqual(request, { type: 'lookup', table: a.dataset, filters, cursor: 0, positions: [] });
@@ -774,6 +1029,7 @@ test('Explorer keeps list positions, record details and exact lookups in their p
     assert.equal(worker.onmessage, null);
     assert.equal(worker.onerror, null);
     assert.deepEqual(latest(explorer).request, { ...request, table: b.dataset });
+    assert.equal(explorer.window.location.search, new URL(makeHref({ ...location, filters, detail: true, sort: undefined }), DATA_BASE).search);
     obsoleteReplies(onmessage, onerror, a.lookupResult);
     explorer.settle();
     checkTransition(explorer.view, true);

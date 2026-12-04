@@ -103,7 +103,7 @@ function shortSummary(table: Dataset) {
 export default function Explorer() {
   const [location, setLocation] = useState<LocationState>(initial),
     [search, setSearch] = useState("");
-  const [list, setList] = useState<{ binding: string; rows: Row[]; positions: number[] } | null>(null),
+  const [list, setList] = useState<{ binding: string; rows: Row[]; positions: number[]; done: boolean } | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(true),
     [progress, setProgress] = useState(0),
@@ -147,6 +147,7 @@ export default function Explorer() {
     connections = table ? related(table.id, joins) : [];
   const activeBinding = table ? subjectBinding(table) : undefined;
   const activeBindingRef = useRef(activeBinding);
+  const tableBindingsRef = useRef(new Map<string, string>());
   // Worker callbacks need the committed binding before passive cleanup runs.
   useLayoutEffect(() => {
     activeBindingRef.current = activeBinding;
@@ -155,7 +156,7 @@ export default function Explorer() {
   const activeList = list?.binding === activeBinding ? list : null;
   const rows = activeList?.rows ?? [];
   const positions = activeList?.positions ?? [];
-  const listPending = !!activeBinding && !activeList && !location.detail && table?.recordsAvailable !== false;
+  const listPending = !activeList && !location.detail && (table ? table.recordsAvailable !== false : !!publicationsPending);
   const displayError = (listPending ? "" : error) || catalogError;
   const displayBusy = (busy || listPending) && !catalogError;
   const activeRecordState = recordState?.binding === activeBinding ? recordState : null;
@@ -337,6 +338,7 @@ export default function Explorer() {
       setLocation(nextLoc);
       setColumns([]);
       stopRecordRead();
+      stopLookup();
       setRecord(null);
     };
     window.addEventListener("popstate", pop);
@@ -345,6 +347,32 @@ export default function Explorer() {
   useEffect(() => {
     if (!table && (!catalog.length || publicationsPending)) {
       return;
+    }
+    if (table && activeBinding) {
+      const prevBinding = tableBindingsRef.current.get(table.id);
+      tableBindingsRef.current.set(table.id, activeBinding);
+      if (prevBinding !== undefined && prevBinding !== activeBinding) {
+        const columnNames = new Set(table.columns.map(column => column.name));
+        const nextFilters = columnNames.size
+          ? location.filters.filter(filter => columnNames.has(filter.column))
+          : location.filters;
+        const nextSort = columnNames.size && location.sort && !columnNames.has(location.sort.column)
+          ? undefined
+          : location.sort;
+        if (location.cursor !== 0 || location.trail?.length ||
+          nextFilters.length !== location.filters.length || nextSort !== location.sort) {
+          const nextLoc = { ...location, cursor: 0, trail: [], filters: nextFilters, sort: nextSort };
+          locationRef.current = nextLoc;
+          window.history.replaceState?.(window.history.state, "", makeHref(nextLoc));
+          setLocation(nextLoc);
+          setNext(0);
+          setError("");
+          setDone(false);
+          setBusy(true);
+          setList({ binding: activeBinding, rows: [], positions: [], done: false });
+          return;
+        }
+      }
     }
     // Bind this effect strictly to its own committed render's `scanIntent` state so
     // an older delayed passive effect can never discard or supersede a newer WebMCP
@@ -385,7 +413,7 @@ export default function Explorer() {
     }
     const binding = activeBinding;
     setBusy(true);
-    setList({ binding, rows: [], positions: [] });
+    setList({ binding, rows: [], positions: [], done: false });
     setError("");
     setProgress(location.sort ? 0 : location.cursor);
     setDone(false);
@@ -399,7 +427,7 @@ export default function Explorer() {
       if (d.type === "progress") setProgress(d.scanned);
       if (d.type === "result") {
         listRunning.current = false;
-        setList({ binding, rows: d.rows, positions: d.positions });
+        setList({ binding, rows: d.rows, positions: d.positions, done: Boolean(d.done) });
         setNext(d.cursor);
         setDone(d.done);
         setError("");
@@ -456,6 +484,7 @@ export default function Explorer() {
     JSON.stringify(location.connection),
     JSON.stringify(location.connection ? navigation.find(s=>s.id===location.connection?.id) : null),
     location.cursor,
+    Boolean(location.trail?.length),
     location.sort?.column,
     location.sort?.direction,
     JSON.stringify(activeColumns),
@@ -467,7 +496,7 @@ export default function Explorer() {
     worker.current = null;
     listRunning.current = false;
     stopRecordRead();
-    stopLookup();
+    disposeLookup();
   }, []);
   function stopRecordRead() {
     const w = recordWorker.current;
@@ -478,12 +507,22 @@ export default function Explorer() {
     w.terminate();
   }
   function stopLookup() {
+    if (lookupRunning.current) {
+      disposeLookup();
+      return;
+    }
     const w = lookupWorker.current;
     if (!w) return;
-    lookupWorker.current = null;
-    lookupRunning.current = false;
     w.onmessage = null;
     w.onerror = null;
+  }
+  function disposeLookup() {
+    const w = lookupWorker.current;
+    if (!w) return;
+    w.onmessage = null;
+    w.onerror = null;
+    lookupRunning.current = false;
+    lookupWorker.current = null;
     w.terminate();
   }
   function findRecord(cursor = 0, positions: number[] = []) {
@@ -516,13 +555,13 @@ export default function Explorer() {
     w.onerror = () => {
       if (!isCurrent()) return;
       setRecord({ binding, row: null, busy: false, error: 'The record lookup stopped. Retry this lookup.' });
-      stopLookup();
+      disposeLookup();
     };
     w.postMessage({ type: 'lookup', table, filters: location.filters, cursor, positions });
   }
   useEffect(() => {
     stopRecordRead();
-    stopLookup();
+    disposeLookup();
     setRecord(null);
   }, [activeBinding, table?.id, table?.fecCompatibility?.sha256]);
   useEffect(() => {
@@ -617,7 +656,7 @@ export default function Explorer() {
       rows,
       columns: activeColumns,
       sort: location.sort,
-      complete: done,
+      complete: Boolean(activeList?.done && done),
       ...(catalogError ? { catalogError } : {}),
       activeScanId: activeScanSeq.current,
       scanId: settledScanId,
