@@ -81,7 +81,7 @@ test('real late amendment shows one reported estimate, change, exact filing and 
   assert.equal((html.match(/>View publisher filing<\/a>/g) ?? []).length, 3);
   assert.doesNotMatch(html, /Original publisher filing/);
   assert.match(html, /Selected filing<\/strong> · Filing 3f7f004d/);
-  assert.match(html, /Retained at cutoff \(not selected\)/);
+  assert.match(html, /Retained filing — not selected/);
   assert.match(html, /Expense reporting method as filed: Not stated \(null\)/);
   assert.match(html, /Expense method: Not stated \(null\)/);
   assert.match(html, /Filings excluded after cutoff: 0/);
@@ -171,13 +171,19 @@ test('an unresolved profile leaves the reported expense methods on their filing 
   assert.equal((html.match(/Expense method: A<\/p>/g) ?? []).length, 3);
 });
 
-test('an unresolved profile labels conflicting filing names as unavailable', () => {
+test('an unresolved profile shows conflicting names on their individual filings', () => {
   const row = rows[2];
   const witnesses = JSON.parse(row.witnesses_json);
   witnesses[1] = { ...witnesses[1], client_name: 'Street Grace Inc.', registrant_name: 'Ascend Consulting LLC' };
   const html = render({ ...row, client_name: null, registrant_name: null, witnesses_json: JSON.stringify(witnesses) });
   assert.match(html, /Selection unresolved/);
   assert.match(html, /<strong>Client name unavailable for this selection<\/strong> · Registrant name unavailable for this selection<\/p>/);
+  const items = html.match(/<li>.*?<\/li>/g);
+  assert.equal(items?.length, witnesses.length);
+  for (const [index, witness] of witnesses.entries()) {
+    assert.ok(items[index].includes(`Filing ${witness.filing_uuid}`));
+    assert.ok(items[index].includes(`<p>Client: ${witness.client_name} · Registrant: ${witness.registrant_name}</p>`));
+  }
   const emptyNames = render({ ...row, client_name: '', registrant_name: '' });
   assert.match(emptyNames, /<strong>Empty source text<\/strong> · Registrant: Empty source text<\/p>/);
 });
@@ -327,7 +333,10 @@ test('witness roles use the published selected and excluded IDs and keep unreada
   assert.match(html, /Filings excluded after cutoff: 1/);
   assert.match(html, /<li><p><strong>Excluded after cutoff<\/strong>[^<]*test-only-late-amendment.*?Income as reported: 11000\.000000 USD/);
   assert.match(html, /<li><p><strong>Selected filing<\/strong>/);
-  assert.match(html, /<li><p><strong>Retained at cutoff \(not selected\)<\/strong>/);
+  assert.match(html, /<li><p><strong>Retained filing — not selected<\/strong>/);
+
+  const unresolved = render({ ...withLateWitness, selection_status: 'unresolved' });
+  assert.doesNotMatch(unresolved, /<strong>Selected filing<\/strong>/);
 
   for (const field of [
     null, [lateId], 'broken', '{"id":"a","id":"b"}', '['.repeat(130) + ']'.repeat(130),
@@ -337,8 +346,53 @@ test('witness roles use the published selected and excluded IDs and keep unreada
     assert.match(unreadable, /role="status">Cutoff exclusions could not be read/);
     assert.match(unreadable, /Cutoff role unavailable/);
     assert.match(unreadable, /11000\.000000 USD/);
-    assert.doesNotMatch(unreadable, /Filings excluded after cutoff:|<strong>(Selected filing|Excluded after cutoff|Retained at cutoff)/);
+    assert.doesNotMatch(unreadable, /Filings excluded after cutoff:|<strong>(Selected filing|Excluded after cutoff|Retained filing)/);
   }
+});
+
+test('a retained filing with a null posting time leaves cutoff presence uncertain', () => {
+  const filingId = '00000000-0000-4000-8000-000000000001';
+  const html = render({
+    ...rows[2],
+    client_name: undefined,
+    registrant_name: undefined,
+    expenses_method: undefined,
+    termination_date: undefined,
+    selection_status: 'unresolved',
+    selection_reason: 'unresolved_posting_time',
+    selected_filing_uuid: null,
+    excluded_filing_uuids_json: '[]',
+    filing_count: 1,
+    witnesses_json: JSON.stringify([{
+      filing_uuid: filingId,
+      filing_type: 'Q1',
+      dt_posted: null,
+    }]),
+  });
+  assert.match(html, /Selection unresolved\. A missing or anomalous posting date prevents selection\./);
+  assert.ok(html.includes(`<li><p><strong>Retained filing — not selected</strong> · Filing ${filingId}`));
+  assert.match(html, /Posted: Not stated \(null\)/);
+  assert.doesNotMatch(html, /Retained at cutoff|<strong>Selected filing<\/strong>/);
+  assert.match(html, /Client name unavailable for this selection/);
+  assert.match(html, /Registrant name unavailable for this selection/);
+  assert.match(html, /Expense reporting method as filed: No filing selected/);
+  assert.doesNotMatch(html, /Reported termination date/);
+});
+
+test('witness fields distinguish omission, null, and empty text', () => {
+  const html = render({
+    ...rows[2],
+    filing_count: 1,
+    witnesses_json: JSON.stringify([{
+      filing_uuid: 'test-only-partial-witness',
+      income: null,
+      expenses_method: '',
+      registrant_name: null,
+    }]),
+  });
+  assert.match(html, /Type: Field unavailable · Posted: Field unavailable<\/p>/);
+  assert.match(html, /<p>Client: Field unavailable · Registrant: Not stated \(null\)<\/p>/);
+  assert.match(html, /<p>Income as reported: Not stated \(null\) · Expenses as reported: Field unavailable · Expense method: Empty source text<\/p>/);
 });
 
 test('decimal text preserves amounts beyond JavaScript integer precision and fractional cents', () => {
@@ -510,6 +564,7 @@ test('Explorer loads, pages and renders a single-file quarterly publication offl
   assert.match(cutoffHtml, /Filings excluded after cutoff: 1/);
   assert.match(cutoffHtml, /<strong>Excluded after cutoff<\/strong> · Filing test-only-late-amendment/);
   assert.match(cutoffHtml, /<strong>Selected filing<\/strong> · Filing test-only-original/);
+  assert.match(cutoffHtml, /Expenses as reported: Field unavailable · Expense method: Field unavailable/);
   assert.match(cutoffHtml, /aria-label="Find in current archive \(source pins match\) for filing test-only-original"/);
   assert.match(cutoffHtml, /<h3>Registrant income<\/h3><p>\$9,000\.00 USD<\/p>/);
   assert.doesNotMatch(cutoffHtml, /\(reported estimate\)|Amendment change in the reported estimate|No comparable amendment change/);

@@ -5,8 +5,12 @@ import { parseExact } from '../lib/exact-json';
 import { makeHref } from '../lib/explorer-location';
 import { digest } from '../lib/publication-evidence';
 
-const stated = (value: unknown) =>
-  value == null ? 'Not stated (null)' : value === '' ? 'Empty source text' : display(value);
+function stated(value: unknown): string {
+  if (value === undefined) return 'Field unavailable';
+  if (value === null) return 'Not stated (null)';
+  if (value === '') return 'Empty source text';
+  return display(value);
+}
 const witnessAmount = (value: unknown): string =>
   typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value) ? `${value} USD` : stated(value);
 const label = (labels: Record<string, string>, value: unknown): string | undefined =>
@@ -233,11 +237,14 @@ export function LobbyingQuarterlyProfile({ table, row, catalog, onOpen }: {
               const id = record.filing_uuid;
               const role = !excluded || typeof id !== 'string' || !id ? 'Cutoff role unavailable'
                 : excluded.has(id) ? 'Excluded after cutoff'
-                : id === row.selected_filing_uuid ? 'Selected filing'
-                : 'Retained at cutoff (not selected)';
+                : selected && id === row.selected_filing_uuid ? 'Selected filing'
+                : 'Retained filing — not selected';
               return (
                 <li key={index}>
                   <p><strong>{role}</strong> · {filingLink(id)} · Type: {stated(record.filing_type)} · Posted: {stated(record.dt_posted)}</p>
+                  {(record.client_name !== undefined || record.registrant_name !== undefined) && (
+                    <p>Client: {stated(record.client_name)} · Registrant: {stated(record.registrant_name)}</p>
+                  )}
                   <p>
                     Income as reported: {witnessAmount(record.income)} · Expenses as reported: {witnessAmount(record.expenses)} · Expense method: {stated(record.expenses_method)}
                   </p>
