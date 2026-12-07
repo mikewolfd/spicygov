@@ -16,6 +16,7 @@ import {
   type TextRange,
 } from '../lib/inline-citations';
 import { at, readNavigationSource, forwardLinks, fccDocumentOutcome, type Connection, type Navigation, type Target } from '../lib/navigation';
+import { extractRowEntityKeys } from '../lib/spicyentities';
 import { CitationPreviewLayer, RecordText, type CitationPreviewResolver } from './record-text';
 
 export type RankedIncomingConnection =
@@ -131,7 +132,8 @@ export function SourceConnections({
   const incomingJoins=related(table.id,joins).filter(join=>isIncomingJoin(join,table.id));
   const rankedIncoming = rankIncomingConnections(incomingJoins, incoming);
   const hasPassage = typeof row.record_entry_text === 'string' && row.record_entry_text.length > 0;
-  if(!outgoing.length&&!rankedIncoming.length&&!hasPassage)return null;
+  const entityKeys = extractRowEntityKeys(row, table.id, catalog);
+  if(!outgoing.length&&!rankedIncoming.length&&!hasPassage&&!entityKeys.length)return null;
   const current=row;
 
   // Reuse caller-parsed navigation source or parse each outgoing spec ONCE for
@@ -187,6 +189,23 @@ export function SourceConnections({
         </div>;
       })}
       {hasPassage&&<details open={passageMark !== null ? true : undefined}><summary>Congressional Record source passage</summary><p>{String(current.record_granule_id??'')}</p><pre className="source-passage"><RecordText column="record_entry_text" value={current.record_entry_text} citations={passageCitations} mark={mark} markText={markText} readMarkFromUrl={mark === undefined} onCiteClick={handleCiteClick} /></pre></details>}
+      {entityKeys.length>0&&<details open data-spicyentities-panel="true"><summary>Entity identifiers (SpicyEntities / RefSpec)</summary>
+        {entityKeys.map((item)=><div className="source-reference" key={`${item.scheme.system}:${item.value}`}>
+          <p>
+            <strong>{item.scheme.label}:</strong> <code>{item.value}</code>{' '}
+            <small>
+              ({item.scheme.multiplicity==='once_per_entity'?'unique per entity':'shared/reusable identifier'})
+            </small>
+          </p>
+          <div className="record-join-list">
+            {item.tableHops.map((hop)=><button key={`${hop.table}:${item.value}`} onClick={()=>onOpen(hop.table,hop.filters)}>
+              <span>{hop.label}<small>{hop.table} · {hop.filters[0]?.column}: {item.value}</small></span>
+            </button>)}
+            {item.congressionalTechUrl&&<a href={item.congressionalTechUrl} target="_blank" rel="noreferrer">Open in Congressional Tech ↗</a>}
+            {item.externalUrl&&<a href={item.externalUrl} target="_blank" rel="noreferrer">Open authoritative {item.scheme.label} record ↗</a>}
+          </div>
+        </div>)}
+      </details>}
       {rankedIncoming.length>0&&<details open><summary>Records that reference this record</summary>
         {rankedIncoming.map((item)=>{
           if(item.kind==='join') {
