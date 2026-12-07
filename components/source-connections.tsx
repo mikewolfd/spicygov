@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import type { Dataset, Filter, Row, Join } from '../lib/catalog';
 import { pretty, display, related, isIncomingJoin, joinTarget, connectionFilters, connectionLabel } from '../lib/catalog';
 import {
@@ -16,7 +16,8 @@ import {
   type TextRange,
 } from '../lib/inline-citations';
 import { at, readNavigationSource, forwardLinks, fccDocumentOutcome, type Connection, type Navigation, type Target } from '../lib/navigation';
-import { extractRowEntityKeys } from '../lib/spicyentities';
+import { extractRowEntityKeys, type ExtractedEntityKey } from '../lib/spicyentities';
+import { resolveEntityFromLookupPack, type EntityLookupResult } from '../lib/spicyentities-lookup';
 import { CitationPreviewLayer, RecordText, type CitationPreviewResolver } from './record-text';
 
 export type RankedIncomingConnection =
@@ -113,6 +114,89 @@ export function FccDocumentReference({link,row,fieldAvailable}:{link:ReturnType<
   </>;
 }
 
+function SpicyEntitiesLiveLookup({ item }: { item: ExtractedEntityKey }) {
+  const [state, setState] = useState<
+    | { status: 'idle' }
+    | { status: 'loading' }
+    | { status: 'done'; result: EntityLookupResult }
+    | { status: 'error'; message: string }
+  >({ status: 'idle' });
+
+  async function handleResolve() {
+    setState({ status: 'loading' });
+    try {
+      const result = await resolveEntityFromLookupPack(item.scheme.system, item.value);
+      setState({ status: 'done', result });
+    } catch (err) {
+      setState({
+        status: 'error',
+        message: err instanceof Error ? err.message : 'Unable to reach SpicyEntities lookup pack.',
+      });
+    }
+  }
+
+  return (
+    <div data-spicyentities-live-lookup="true">
+      {state.status === 'idle' && (
+        <button type="button" onClick={handleResolve}>
+          <span>Resolve canonical identity<small>Queries published SpicyEntities lookup pack on demand</small></span>
+        </button>
+      )}
+      {state.status === 'loading' && <small>Resolving canonical identity from SpicyEntities…</small>}
+      {state.status === 'error' && (
+        <small>
+          SpicyEntities lookup unavailable ({state.message}).{' '}
+          <button type="button" onClick={handleResolve}>Retry</button>
+        </small>
+      )}
+      {state.status === 'done' && !state.result.resolved && (
+        <small>No publishable match in SpicyEntities ({state.result.asOf ?? 'latest'}).</small>
+      )}
+      {state.status === 'done' && state.result.resolved && (
+        <div>
+          {state.result.entities.map((ent) => (
+            <div key={ent.entity_id}>
+              <p>
+                <strong>{ent.canonical_name}</strong> <code>{ent.entity_id}</code>
+                {ent.kind_detail ? ` · ${ent.kind_detail}` : ''}
+                {ent.resolution_status && ent.resolution_status !== 'current' ? ` · ${ent.resolution_status}` : ''}
+                {ent.current_successor_entity_ids.length > 0
+                  ? ` → successors: ${ent.current_successor_entity_ids.join(', ')}`
+                  : ''}
+              </p>
+              {ent.identifiers.length > 0 && (
+                <small>
+                  Cross-system IDs ({ent.identifier_count}):{' '}
+                  {ent.identifiers.slice(0, 10).map((cid, idx) => (
+                    <span key={`${cid.source_system}:${cid.source_identifier}`}>
+                      {idx > 0 ? ' · ' : ''}
+                      {cid.externalUrl ? (
+                        <a href={cid.externalUrl} target="_blank" rel="noreferrer">
+                          {cid.source_system}: {cid.source_identifier} ↗
+                        </a>
+                      ) : (
+                        `${cid.source_system}: ${cid.source_identifier}`
+                      )}
+                    </span>
+                  ))}
+                </small>
+              )}
+            </div>
+          ))}
+          {state.result.witnessDecisions && state.result.witnessDecisions.length > 0 && (
+            <small>
+              Reviewed witness–lobbyist links (REF-085):{' '}
+              {state.result.witnessDecisions
+                .map((d) => `${d.decision}${d.lda_lobbyist_id ? ` (LDA ${d.lda_lobbyist_id})` : ''}`)
+                .join(' · ')}
+            </small>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function SourceConnections({
   table,
   catalog,
@@ -204,6 +288,7 @@ export function SourceConnections({
             {item.congressionalTechUrl&&<a href={item.congressionalTechUrl} target="_blank" rel="noreferrer">Open in Congressional Tech ↗</a>}
             {item.externalUrl&&<a href={item.externalUrl} target="_blank" rel="noreferrer">Open authoritative {item.scheme.label} record ↗</a>}
           </div>
+          <SpicyEntitiesLiveLookup item={item} />
         </div>)}
       </details>}
       {rankedIncoming.length>0&&<details open><summary>Records that reference this record</summary>
