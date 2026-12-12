@@ -38,6 +38,11 @@ DIMENSIONS = {
 ADMIN = "historical_veto_administrations"
 SNAPSHOT = "historical_veto_snapshots"
 CATEGORIES = ("regular_vetoes", "pocket_vetoes", "total_vetoes", "overridden_vetoes")
+# Keep captures readable by lib/metadata.ts validDate. Python alone accepts
+# other separators and normalizes invalid offset minutes.
+OBSERVED_AT = re.compile(
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)", re.ASCII
+)
 # The selected publication covers one capture, including its scope and exclusions.
 SCOPE = ("Senate Summary of Bills Vetoed, 1789 to Present, as captured; rows are publisher administration "
          "spans, which may cover several terms. Current administration counts are provisional at observation "
@@ -155,8 +160,9 @@ def veto_totals(name, fields, counts, expected):
         if name == SNAPSHOT:
             if (row["title"] != "Vetoes, 1789 to Present" or row["scope"] != SCOPE
                     or not re.fullmatch(r"sha256:[0-9a-f]{64}", row["snapshot_id"])
-                    or not row["observed_at"] or datetime.fromisoformat(row["observed_at"]).tzinfo is None):
+                    or not OBSERVED_AT.fullmatch(row["observed_at"] or "")):
                 raise ValueError("Unexpected veto snapshot or scope")
+            datetime.fromisoformat(row["observed_at"])  # Validate calendar date and clock time.
             totals["administration_rows"] = row["administration_rows"]
     return totals
 
