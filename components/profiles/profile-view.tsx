@@ -1,0 +1,138 @@
+import { useState } from 'react';
+import { ArrowUpRight, BookOpen, Check, Link2 } from 'lucide-react';
+import { count, pretty, publicationDate, tableMetadataMessage, type Dataset, type Row } from '../../lib/catalog';
+import { makeHref } from '../../lib/explorer-location';
+import { profileRoute } from '../../lib/profile-keys';
+import type { ProfileViewProps } from '../../lib/profile-types';
+import { chamber, joined, ProfileLink, RecordLink, relatedHref, text } from './record-links';
+
+function CopyLink({href}: {href: string}) {
+  const [result, setResult] = useState('');
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(new URL(href, window.location.origin).href);
+      setResult('Copied');
+    } catch {
+      setResult('Copy the address from your browser');
+    }
+  }
+  return <button type="button" onClick={copy} className="profile-btn" aria-live="polite">
+    {result === 'Copied' ? <Check size={15}/> : <Link2 size={15}/>} {result || 'Copy link'}
+  </button>;
+}
+
+function MemberSummary({row, sections, onNavigate}: ProfileViewProps & {row: Row}) {
+  const current = row.roster === 'current';
+
+  const ids = Array.isArray(row.fec_ids) ? row.fec_ids.filter(id => typeof id === 'string' && id.trim()) : [];
+  return <>
+    <h1>{text(row.name_official_full) || [row.name_first,row.name_middle,row.name_last,row.name_suffix].filter(Boolean).join(' ') || text(row.bioguide_id)}</h1>
+    <p className="profile-byline">{joined(current ? 'Current roster' : row.roster === 'historical' ? 'Historical roster' : row.roster,
+      chamber(row.current_term_type), row.current_term_state, row.current_term_party)}</p>
+    <dl className="profile-facts">
+      <div><dt>Bioguide ID</dt><dd>{text(row.bioguide_id)}</dd></div>
+      <div><dt>First term began</dt><dd>{text(row.first_term_start) || 'Unknown'}</dd></div>
+      <div><dt>{current ? 'Scheduled term end' : 'Last recorded term end'}</dt><dd>{text(row.last_term_end) || 'Unknown'}</dd></div>
+      {ids.length > 0 && <div><dt>Reported FEC candidate IDs</dt><dd>{ids.map((id,i) => {
+        // The section builder has already applied source guards and checked the forward direction.
+        const candidate = sections.find(s => !s.unavailable && s.table.id === 'fec_candidate_history' &&
+          s.filters.length === 1 && s.filters[0].column === 'candidate_id' && s.filters[0].value === id);
+        const link = candidate && profileRoute(candidate.table, candidate.filters, 'collection');
+        return <span key={i}>{i ? ', ' : ''}{link?.kind === 'collection' ? <ProfileLink href={link.href} onNavigate={onNavigate}>{id}</ProfileLink> : id}</span>;
+      })}</dd></div>}
+    </dl>
+  </>;
+}
+
+function BillSummary({row, table, collection, onNavigate}: ProfileViewProps & {row: Row; table: Dataset}) {
+  const href = relatedHref(collection, table, row, 'members', 'sponsor_bioguide_id');
+  const sponsor = joined(row.sponsor_full_name, row.sponsor_bioguide_id);
+  return <>
+    <h1 className="profile-bill-title">{text(row.title) || text(row.bill_id)}</h1>
+    <p className="profile-byline">{joined(row.bill_id, row.origin_chamber, row.policy_area)}</p>
+    <dl className="profile-facts">
+      <div><dt>Sponsor</dt><dd>{href ? <ProfileLink href={href} onNavigate={onNavigate}>{sponsor}</ProfileLink> : sponsor || 'Not listed'}</dd></div>
+      <div><dt>Introduced</dt><dd>{text(row.introduced_date) || 'Unknown'}</dd></div>
+      {row.latest_action_text != null && <div><dt>Latest reported action</dt><dd>{joined(row.latest_action_date, row.latest_action_text)}</dd></div>}
+    </dl>
+  </>;
+}
+
+function Connections(props: ProfileViewProps) {
+  const {sections, page, onSelect, onStopSection, onPrevious, onNext, onRetrySection, collection, onNavigate} = props;
+  const active = sections.find(s => s.id === page?.id);
+  if (!sections.length) return <p>No linked sections are available in this release.</p>;
+  return <section className="profile-related" aria-label="Related records">
+    <div className="profile-choices">
+      {sections.map(section => <div key={section.id}>
+        <button type="button" disabled={!!section.unavailable} aria-pressed={section.id === page?.id}
+          onClick={() => onSelect(section.id)}>{section.label}</button>
+        {section.unavailable && <p>{section.unavailable}</p>}
+      </div>)}
+    </div>
+    {active && page ? <div className="profile-section">
+      <h2>{active.label}</h2>
+      <p className="profile-muted">{active.table.label} · {publicationDate(active.table.published)}</p>
+      {tableMetadataMessage(active.table.metadataState) && <p className="profile-muted">{tableMetadataMessage(active.table.metadataState)}</p>}
+      {page.status === 'loading' ? <div role="status">Checking records · {count(page.progress)} rows scanned <button className="profile-btn" onClick={onStopSection}>Stop</button></div>
+        : page.status !== 'ready' ? <div role="status">{page.error || (page.status === 'stopped' ? 'Read stopped.' : 'Records could not be loaded.')} <button className="profile-btn" onClick={onRetrySection}>Retry</button></div>
+        : <>
+          <ul>{page.rows.map((row,i) => <RecordLink key={i} row={row} table={active.table} origin={props.table?.id} collection={collection} onNavigate={onNavigate}/>)}</ul>
+          {!page.rows.length && <p role="status">{!page.done ? 'No matches in this window. Continue checking.' :
+            page.hasPrevious ? 'No matches on this last page.' : 'No matching records in this publication.'}</p>}
+          {(page.hasPrevious || !page.done) && <div className="profile-pages">
+            {page.hasPrevious && <button className="profile-btn" onClick={onPrevious}>Previous</button>}
+            {!page.done && <button className="profile-btn" onClick={onNext}>Next</button>}
+          </div>}
+        </>}
+    </div> : <p className="profile-muted">Select a section to check linked records.</p>}
+  </section>;
+}
+
+function Evidence({table}: {table: Dataset}) {
+  return <details className="profile-evidence">
+    <summary>Sources and coverage</summary>
+    <p>{table.label} · {publicationDate(table.published)}</p>
+    {table.coverage && <p>{table.coverage}</p>}
+    {table.sources.map(source => <p key={source.id}>{source.url ? <a href={source.url}>{source.name} ↗</a> : source.name}</p>)}
+    {(table.artifactDigest || table.publicationIdentity) && <code>{table.artifactDigest || table.publicationIdentity}</code>}
+    {table.connectionNotes.map(note => <p key={note}>{note}</p>)}
+  </details>;
+}
+
+export function ProfileView(props: ProfileViewProps) {
+  const {table,row,route,busy,lookup,progress,error,onNavigate,onRetry,onContinue,onStop} = props;
+  const grouped = route.kind === 'collection';
+  if (busy || error || !table || !('href' in route) || (!grouped && (!row || lookup?.status !== 'found'))) {
+    const incomplete = lookup?.status === 'incomplete';
+    const message = error || ('reason' in route ? route.reason :
+      lookup?.status === 'missing' ? 'No record matches this ID in the current publication.' :
+      lookup?.status === 'ambiguous' ? 'Multiple records match. No single profile was selected.' :
+      incomplete ? 'The identity check is incomplete.' : 'Waiting for an exact match.');
+    return <div className="profile-screen" role="status">
+      <h1>{busy ? 'Checking profile…' : 'Profile unavailable'}</h1>
+      <p>{busy ? count(progress) + ' rows checked' : message}</p>
+      {busy && table && <button className="profile-btn" onClick={onStop}>Stop</button>}
+      {!busy && <button className="profile-btn" onClick={incomplete ? onContinue : onRetry}>{incomplete ? 'Continue checking' : 'Retry'}</button>}
+    </div>;
+  }
+  const detail = makeHref({id:table.id, view:'records', cursor:0, detail:true, filters:route.filters});
+  return <article className="profile-screen" key={route.href}>
+    <div className="profile-toolbar">
+      <span><BookOpen size={15}/> {grouped ? 'Collection' : table.id === 'members' ? 'Member of Congress' : table.id === 'congress_bills' ? 'Congressional bill' : table.label}</span>
+      {!grouped && <ProfileLink href={detail} onNavigate={onNavigate}>View record <ArrowUpRight size={15}/></ProfileLink>}
+      <CopyLink href={route.href}/>
+    </div>
+    {row && !grouped && table.id === 'members' ? <MemberSummary {...props} row={row}/> :
+      row && !grouped && table.id === 'congress_bills' ? <BillSummary {...props} table={table} row={row}/> :
+      <><h1>{table.label}</h1>
+        <p className="profile-byline">{route.filters.map(f => pretty(f.column) + ' ' + f.value).join(' · ')}</p>
+        {row && !grouped && <dl className="profile-facts">{Object.entries(row)
+          .filter(([k,v]) => v != null && !route.filters.some(f => f.column === k) && typeof v !== 'object' && String(v).length <= 220)
+          .slice(0,6).map(([key,v]) => <div key={key}><dt>{pretty(key)}</dt><dd>{text(v)}</dd></div>)}</dl>}
+      </>}
+    <p className="profile-muted">Published {publicationDate(table.published)} · {grouped ? 'Grouped by the selected ID.' : 'One exact match.'} {tableMetadataMessage(table.metadataState)}</p>
+    <Connections {...props}/>
+    <Evidence table={table}/>
+  </article>;
+}
