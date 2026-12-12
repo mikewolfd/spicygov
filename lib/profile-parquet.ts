@@ -94,18 +94,22 @@ function validMetadata(metadata: FileMetaData, groups: Group[], footer: number) 
 
 /** Resolve a single immutable path. A miss or refusal leaves exact lookup to the caller. */
 export async function readParquetProfile(table: string, root: string, key: string, folder: Folder,
-  signal?: AbortSignal): Promise<Record<string,unknown> | undefined> {
+  signal?: AbortSignal, version?: 6): Promise<Record<string,unknown> | undefined> {
   try {
     if (signal?.aborted || (folder !== 'prepared-profiles' && folder !== 'prepared-tables') ||
         !table || typeof table !== 'string' || !hash(root) || !validKey(key)) return;
     const target = encoder.encode(key);
     let node = await loadObject(root,signal,folder);
     let lower: string | undefined, upper: Uint8Array | undefined;
-    if (shape(node,['version','table','children'])) {
+    // Older releases use at most one directory. Each nested directory must
+    // start exactly at its advertised key and respect every ancestor's end.
+    for (let depth = 0; shape(node,['version','table','children']); depth++) {
       const children = node.children;
-      if (node.version !== 1 || node.table !== table || !Array.isArray(children) ||
+      if (depth >= (version === 6 ? 3 : 1) || node.version !== 1 || node.table !== table ||
+          !Array.isArray(children) || (version === 6 && children.length > 768) ||
+          (lower !== undefined && children[0]?.[0] !== lower) ||
           !children.every(c => Array.isArray(c) && c.length === 2 && hash(c[1]))) return;
-      const i = select(children,target);
+      const i = select(children,target,upper);
       if (i === undefined) return;
       lower = children[i][0];
       if (children[i+1]) upper = encoder.encode(children[i+1][0]);
