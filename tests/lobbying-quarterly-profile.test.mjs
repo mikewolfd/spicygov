@@ -479,7 +479,7 @@ const { outputFiles: [workerBundle] } = await build({
 
 // Run Explorer's full JSX and handlers with controlled workers and catalog snapshots.
 // Commit layout work immediately and let tests advance passive effects separately.
-function mountExplorer(location, collection, historyState = null, readProfile) {
+function mountExplorer(location, collection, historyState = null, readProfile, tableOptions = {}) {
   const require = createRequire(import.meta.url);
   const react = require('react');
   const requests = [], workers = [], history = [], hooks = [], layout = [], passive = [];
@@ -574,7 +574,7 @@ function mountExplorer(location, collection, historyState = null, readProfile) {
     cursor = 0;
     dirty = false;
     rendering = true;
-    tree = Explorer({readProfile});
+    tree = Explorer({readProfile, ...tableOptions});
     rendering = false;
     for (const effect of layout.splice(0)) effect();
   }
@@ -1695,6 +1695,65 @@ test('prepared reads replace only full profiles, cancel on Stop and discard stal
     filters:[{column:'bioguide_id',value:'E000295'}]},data('first'),null,reader);
   assert.equal(drawer.requests.length,1);
   assert.equal(pending.length,4);
+});
+
+test('a prepared committee depends on the exact child release and join, even during reads', async () => {
+  const committee = {id:'committees', label:'Committees', summary:'', metadataState:'current',
+    rows:1,members:[],columns:[{name:'system_code',type:'VARCHAR'}],
+    recordIdentity:{basis:'declared_main_key',columns:['system_code']}};
+  const data = (revision, available=true) => ({
+    tables:[committee,{...committee,id:'committee_assignments',artifactDigest:revision}],
+    joins:[{child:'committee_assignments',parent:'committees',child_columns:['system_code'],
+      parent_columns:['system_code'],directions:{reverse:{available}}}],
+  });
+  const start = readLocation('?' + new URLSearchParams({table:committee.id,view:'profile',
+    where:JSON.stringify([{column:'system_code',value:'jslc00'}])}));
+  const pending = [];
+  const readTable = (_c,_t,_f,signal) => new Promise(resolve => pending.push({signal,resolve}));
+  const pin = 'a'.repeat(64);
+  const explorer = mountExplorer(start,data('a'),null,undefined,{readTable,tableManifest:pin});
+  const flush = async () => {await new Promise(resolve=>setImmediate(resolve));explorer.settle();};
+  const hit = {row:{system_code:'jslc00'},counts:{'committee_assignments.system_code':2}};
+  assert.equal(explorer.requests.length,0);
+  assert.equal(pending.length,1);
+  explorer.setCollection(data('b'));explorer.settle();
+  assert.ok(pending[0].signal.aborted);
+  pending[0].resolve(hit);await flush();
+  assert.equal(explorer.view.fullProfile.row,null);
+  explorer.setCollection(data('b',false));explorer.settle();
+  assert.ok(pending[1].signal.aborted);
+  pending[1].resolve(hit);await flush();
+  assert.equal(explorer.view.fullProfile.preparedTable,undefined);
+  pending[2].resolve(undefined);await flush();
+  assert.equal(explorer.requests.length,1);
+  assert.equal(latestRead(explorer).request.type,'lookup');
+  explorer.setCollection(data('b'));explorer.settle();
+  pending[3].resolve(hit);await flush();
+  assert.deepEqual(explorer.view.fullProfile.preparedTable,hit);
+  assert.equal(explorer.view.fullProfile.tableManifest,pin);
+  assert.equal(explorer.view.fullProfile.previews,undefined);
+  assert.equal(explorer.view.fullProfile.busy,false);
+  explorer.setCollection(data('c'));
+  assert.equal(explorer.view.fullProfile.preparedTable,undefined);
+});
+
+test('an allowed collection delegates to list paging, never exact lookup or a dataset scan', () => {
+  const dataset = {id:'sam_entities',label:'SAM',summary:'',metadataState:'current',
+    rows:3,members:[],columns:['uei','entity_eft_indicator'].map(name=>({name,type:'VARCHAR'})),
+    recordIdentity:{basis:'declared_main_key',columns:['uei','entity_eft_indicator']}};
+  const start = readLocation('?' + new URLSearchParams({table:dataset.id,view:'collection',
+    where:JSON.stringify([{column:'uei',value:'C12NSYAH27N4'}])}));
+  const pin = 'b'.repeat(64);
+  const reader = () => assert.fail('a collection cannot request a single row');
+  const data = {tables:[dataset],joins:[]};
+  const grouped = mountExplorer(start,data,null,reader,{readTable:reader,tableManifest:pin});
+  assert.equal(grouped.view.fullProfile.route.kind,'collection');
+  assert.equal(grouped.view.fullProfile.tableManifest,pin);
+  assert.equal(grouped.view.fullProfile.busy,false);
+  assert.equal(grouped.requests.length,0);
+  const ordinary = mountExplorer(start,data);
+  assert.equal(ordinary.view.fullProfile.tableManifest,undefined);
+  assert.equal(ordinary.requests.length,0);
 });
 
 test('a partial amendment row waits for the drawer to load the revision before offering a profile', () => {

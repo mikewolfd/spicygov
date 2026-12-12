@@ -3,7 +3,8 @@ import { ProfilePage } from '../components/profile-page';
 import { IdSearch } from '../components/profiles/id-search';
 import { parseProfileHref, type ProfileRoute } from '../lib/profile-keys';
 import { profileLinks } from '../lib/profile-links';
-import type { PreparedProfile } from '../lib/prepared-profiles';
+import tablePolicy from '../lib/profile-table-policy.json';
+import type { PreparedProfile, PreparedTableRecord } from '../lib/prepared-profiles';
 import type { NavigateProfile } from '../lib/profile-types';
 import { SourceConnections } from '../components/source-connections';
 import { BillPrintingSource } from '../components/bill-printing-source';
@@ -121,9 +122,28 @@ function ProfileLink({href, onNavigate, children}: {
 }
 
 type ProfileReader = (collection: Collection, table: Dataset, filters: Filter[], signal: AbortSignal) =>
-  Promise<PreparedProfile | undefined>;
+  Promise<PreparedProfile | PreparedTableRecord | undefined>;
 
-export default function Explorer({readProfile}: {readProfile?: ProfileReader} = {}) {
+type ExplorerProps = {
+  readProfile?: ProfileReader;
+  readTable?: ProfileReader;
+  tableManifest?: string;
+};
+
+function preparedBinding(collection: Collection, id: string, tableManifest?: string) {
+  const children = tableManifest
+    ? tablePolicy.relations.filter(r => r.parent === id).map(r => r.child)
+    : id === 'members' ? ['member_terms', 'congress_bills'] : ['bill_actions'];
+  const dependencies = new Set([id, ...children]);
+  return [
+    tableManifest,
+    collection.tables.filter(t => dependencies.has(t.id))
+      .map(t => [subjectBinding(t), t.bytes, t.metadataState, t.recordIdentity]),
+    collection.joins.filter(j => j.parent === id && children.includes(j.child)),
+  ];
+}
+
+export default function Explorer({readProfile, readTable, tableManifest}: ExplorerProps = {}) {
   const [location, setLocation] = useState(() => readLocation()),
     [search, setSearch] = useState("");
   const [list, setList] = useState<{ binding: string; rows: Row[]; positions: number[]; done: boolean } | null>(null),
@@ -140,6 +160,7 @@ export default function Explorer({readProfile}: {readProfile?: ProfileReader} = 
       error?: string;
       lookup?: LookupResult;
       previews?: PreparedProfile['sections'];
+      preparedTable?: PreparedTableRecord;
       progress?: number;
     } | null>(null),
     [connectionField, setConnectionField] = useState<string | null>(null),
@@ -181,15 +202,15 @@ export default function Explorer({readProfile}: {readProfile?: ProfileReader} = 
   catalogRef.current = catalog;
   const table = profile && !('id' in profile) ? undefined : catalog.find(t => t.id === location.id),
     connections = table ? related(table.id, joins) : [];
-  // A prepared member also depends on the selected bills publication and vice versa
-  // for its links. Re-check previews if a contributing file or join changes.
-  const prepared = readProfile && profile?.kind === 'profile' && table &&
-    (table.id === 'members' || table.id === 'congress_bills');
-  const previewBinding = prepared && [
-    catalog.filter(t => ['members','member_terms','congress_bills','bill_actions'].includes(t.id))
-      .map(t => [subjectBinding(t), t.metadataState, t.recordIdentity]),
-    joins.filter(j => j.parent === table.id && ['member_terms','congress_bills','bill_actions'].includes(j.child)),
-  ];
+  // Groups use the list reader in ProfilePage. Only complete record routes use a row reader.
+  const tablePin = table && profile && 'href' in profile &&
+    Object.hasOwn(profile.kind === 'collection' ? tablePolicy.groups : tablePolicy.tables, table.id)
+    ? tableManifest : undefined;
+  const prepared = profile?.kind === 'profile' && table
+    ? tablePin ? readTable : (table.id === 'members' || table.id === 'congress_bills') ? readProfile : undefined
+    : undefined;
+  const previewBinding = table && (prepared || tablePin)
+    ? preparedBinding(collection, table.id, tablePin) : undefined;
   // A delayed lookup reply must never cross from one key to another in the same file.
   const activeBinding = table && profile && 'href' in profile
     ? JSON.stringify([subjectBinding(table), table.recordIdentity, profile.href, previewBinding])
@@ -668,17 +689,18 @@ export default function Explorer({readProfile}: {readProfile?: ProfileReader} = 
   useEffect(() => {
     if (!location.detail && profile?.kind !== 'profile') return;
     if (!table || table.recordsAvailable === false || table.metadataState === 'loading') return;
-    if (prepared && activeBinding) {
+    if (prepared && activeBinding && profile?.kind === 'profile') {
       const controller = new AbortController();
       pendingProfile.current = controller;
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(1500)]);
       setRecord({binding: activeBinding, row: null, busy: true});
       // Missing, expired or unverifiable summaries use the same exact lookup as the drawer.
-      readProfile(collection, table, profile.filters, signal).catch(() => undefined).then(result => {
+      prepared(collection, table, profile.filters, signal).catch(() => undefined).then(result => {
         if (pendingProfile.current !== controller || activeBindingRef.current !== activeBinding) return;
         pendingProfile.current = null;
         if (!result || signal.aborted) return findRecord();
-        setRecord({binding: activeBinding, row: result.row, previews: result.sections, busy: false});
+        setRecord({binding: activeBinding, row: result.row, busy: false,
+          ...('sections' in result ? {previews: result.sections} : {preparedTable: result})});
       });
     } else findRecord();
     return () => stopLookup();
@@ -936,7 +958,8 @@ export default function Explorer({readProfile}: {readProfile?: ProfileReader} = 
           {publicationWarnings.map(warning => <p className="metadata-status" role="status" key={warning}>{warning} <button onClick={retryRead}>Reload catalog</button></p>)}
           {profile ? (
             <ProfilePage key={activeBinding ?? location.profileHref} collection={collection} route={profile}
-              previews={activeRecordState?.previews}
+              previews={activeRecordState?.previews} tableManifest={tablePin}
+              preparedTable={activeRecordState?.preparedTable}
               table={table} row={activeRecordState?.row ?? null} lookup={lookup} progress={lookupProgress}
               busy={Boolean(profilePending || recordBusy || (profile.kind === 'profile' && !activeRecordState))}
               error={catalogError || recordError}
