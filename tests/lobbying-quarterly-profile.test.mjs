@@ -594,6 +594,7 @@ function mountExplorer(location, collection, historyState = null) {
       const [sheet] = elements(tree, item => item.props?.open !== undefined &&
         elements(item.props.children, child => child.props?.className === 'record-sheet').length);
       assert.ok(sheet, 'Explorer renders the record Sheet');
+      const [fullProfile] = elements(tree, item => item.type?.name === 'ProfilePage');
       const [profile] = elements(sheet, item => item.type?.name === 'LobbyingQuarterlyProfile');
       const [fields] = elements(sheet, item => item.type === 'dl' && item.props.className === 'record-fields');
       const [list] = elements(tree, item => item.type === 'table' && item.props.className === 'data-table');
@@ -607,7 +608,7 @@ function mountExplorer(location, collection, historyState = null) {
         return [label.props.children, checkbox.props];
       }));
       return {
-        sheet, profile, raw: fields ? renderToStaticMarkup(fields) : '',
+        sheet, profile, fullProfile: fullProfile?.props, raw: fields ? renderToStaticMarkup(fields) : '',
         list: elements(list, item => item.type === 'tr' && item.props.onClick),
         filterChips: elements(chips, item => item.type === 'button'),
         listBusy: scroll?.props['aria-busy'],
@@ -1510,4 +1511,91 @@ test('Explorer loads, pages and renders a single-file quarterly publication offl
     assert.doesNotMatch(html, /reported estimate|\$10,000|Selected filing/);
     assert.deepEqual(raw, restatement);
   }
+});
+
+// Exercise profile transitions through the same controlled Explorer workers as the drawer tests.
+test('profile URLs never start a list scan, and stale same-table lookups cannot fill the next profile', () => {
+  const member = {
+    id: 'members', label: 'Members', summary: '', metadataState: 'current',
+    rows: 2, members: [], columns: [{name:'bioguide_id', type:'VARCHAR'}],
+    recordIdentity: {basis:'declared_main_key', uniqueness:'unknown', columns:['bioguide_id']},
+  };
+  const data = {tables:[member], joins:[]};
+  const link = value => '/?' + new URLSearchParams({
+    table:'members', view:'profile', where:JSON.stringify([{column:'bioguide_id',value}]),
+  });
+  const first = readLocation(link('E000295').slice(1));
+  const explorer = mountExplorer(first, {...data, publicationsPending:true});
+  assert.equal(explorer.requests.length, 0);
+  assert.equal(explorer.view.fullProfile.busy, true);
+  explorer.setCollection(data);
+  explorer.settle();
+  assert.equal(explorer.requests.length, 1);
+  const a = latestRead(explorer);
+  assert.equal(a.request.type, 'lookup');
+  assert.equal(a.request.filters[0].value, 'E000295');
+  const stale = a.worker.onmessage;
+  const firstId = explorer.view.toolState.activeScanId;
+  explorer.view.fullProfile.onNavigate(link('A000001'));
+  explorer.settle();
+  assert.ok(explorer.view.toolState.activeScanId > firstId);
+  assert.equal(a.worker.terminated, true);
+  assert.equal(explorer.requests.length, 2);
+  const b = latestRead(explorer);
+  assert.equal(b.request.filters[0].value, 'A000001');
+  const result = bioguide_id => ({data:{type:'lookup',status:'found',row:{bioguide_id}}});
+  b.worker.onmessage(result('A000001'));
+  stale(result('E000295'));
+  explorer.settle();
+  assert.equal(explorer.view.fullProfile.row.bioguide_id, 'A000001');
+  assert.equal(explorer.view.sheet.props.open, false);
+  assert.deepEqual(explorer.view.toolState.rows, []);
+  assert.equal(explorer.view.toolState.complete, false);
+  explorer.view.fullProfile.onNavigate('/?view=profile&detail=1');
+  explorer.settle();
+  assert.equal(explorer.view.fullProfile.route.kind, 'unavailable');
+  assert.equal(explorer.view.sheet.props.open, false);
+  assert.equal(explorer.requests.length, 2);
+});
+
+test('bounded lists and drawer selection survive a profile visit and Back', () => {
+  const bills = {
+    id: 'congress_bills', label: 'Bills', summary: '', metadataState: 'current',
+    rows: 1000000, members: [], columns: [{name:'bill_id',type:'VARCHAR'}],
+    recordIdentity: {basis:'declared_main_key', uniqueness:'unknown', columns:['bill_id']},
+  };
+  const explorer = mountExplorer({id:bills.id,view:'records',bounded:true,cursor:0,filters:[]}, {tables:[bills], joins:[]});
+  const row = {bill_id:'119-s-4952'};
+  const respond = (rows, positions, cursor = 250000) => {
+    assert.equal(latestRead(explorer).request.maxScanRows, 250000);
+    latestRead(explorer).worker.onmessage({data:{type:'result',rows,positions,cursor,done:false}});
+    explorer.settle();
+  };
+  respond([], []);
+  assert.equal(explorer.view.toolState.complete, false);
+  explorer.view.next.props.onClick();
+  explorer.settle();
+  assert.equal(latestRead(explorer).request.cursor, 250000);
+  respond([row], [250005], 250006);
+  const [entry] = explorer.view.list;
+  const [link] = elements(entry, item => item.type?.name === 'ProfileLink');
+  assert.match(link.props.href, /view=profile/);
+  entry.props.onClick();
+  explorer.settle();
+  latestRead(explorer).worker.onmessage({data:{type:'result',rows:[row]}});
+  explorer.settle();
+  const [full] = elements(explorer.view.sheet, item => item.type?.name === 'ProfileLink');
+  assert.equal(full.props.href, link.props.href);
+  full.props.onNavigate(full.props.href);
+  explorer.settle();
+  assert.equal(latestRead(explorer).request.type, 'lookup');
+  assert.equal(explorer.view.sheet.props.open, false);
+  explorer.window.history.back();
+  explorer.settle();
+  assert.equal(latestRead(explorer).request.cursor, 250000);
+  respond([row], [250005], 250006);
+  assert.equal(latestRead(explorer).request.cursor, 250005);
+  latestRead(explorer).worker.onmessage({data:{type:'result',rows:[row]}});
+  explorer.settle();
+  assert.equal(explorer.view.sheet.props.open, true);
 });

@@ -22,6 +22,16 @@ export const EXPLORER_COMMANDS = {
     symbol: "function choose(",
     summary: "Open a published dataset with optional exact-value filters.",
   },
+  "explorer.open_profile": {
+    source: "app/page.tsx",
+    symbol: "function openProfile(",
+    summary: "Follow a profile link or a reviewed group of records from search or an identifier.",
+  },
+  "explorer.stop_profile_lookup": {
+    source: "app/page.tsx",
+    symbol: "function stopProfileLookup(",
+    summary: "Stop checking a profile identity without declaring a missing record.",
+  },
   "explorer.switch_view": {
     source: "app/page.tsx",
     symbol: "function switchView(",

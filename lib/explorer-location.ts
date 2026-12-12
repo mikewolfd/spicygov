@@ -35,7 +35,20 @@ export function formatMarkParam(range: TextRange | null | undefined): string | n
   return `${range.start}-${range.end}`;
 }
 
+/** UI state is kept in the originating history entry, never in a shared link. */
+export type ExplorerReturnState = {
+  search: string;
+  columns: string[];
+  sidebarTop: number;
+  top: number;
+  left: number;
+  drawerTop?: number;
+  position?: number;
+  field?: string;
+};
+
 export interface ExplorerHistoryState {
+  returnState?: ExplorerReturnState;
   explorerReturn?: boolean;
   publicationId?: string;
 }
@@ -61,11 +74,13 @@ export function canReturnInHistory(
   );
 }
 
-export type View = 'records' | 'connections' | 'about';
+export type View = 'records' | 'connections' | 'about' | 'profile' | 'collection';
 export type LocationState = {
   id: string; filters: Filter[]; cursor: number; view: View;
   connection?: Connection; sort?: RecordSort; from?: string; trail?: number[];
   detail?:boolean;
+  profileHref?: string;
+  bounded?: boolean;
   mark?: string;
   markText?: string;
   markField?: string;
@@ -73,6 +88,12 @@ export type LocationState = {
 export const initial: LocationState = { id: 'congress_bills', filters: [], cursor: 0, view: 'records' };
 export function readLocation(search = window.location.search): LocationState {
   const p = new URLSearchParams(search);
+  // Profiles use strict, catalog-dependent validation. Even malformed or
+  // conflicting links must stay out of the permissive dataset reader.
+  const profile = p.getAll('view').find(v => v === 'profile' || v === 'collection');
+  if (profile) return {
+    id: p.get('table') ?? '', filters: [], cursor: 0, view: profile, profileHref: search,
+  };
   let filters: Filter[] = [];
   try {
     const f = JSON.parse(p.get('where') ?? '[]');
@@ -85,6 +106,7 @@ export function readLocation(search = window.location.search): LocationState {
   const markText = mark ? p.get('mt') ?? undefined : undefined;
   const markField = mark ? p.get('markField') ?? undefined : undefined;
   return {
+    ...(p.get('bounded') === '1' ? {bounded:true} : {}),
     ...(p.get('detail')==='1'?{detail:true}:{}),
     ...(mark ? { mark } : {}),
     ...(markText ? { markText } : {}),
@@ -97,7 +119,9 @@ export function readLocation(search = window.location.search): LocationState {
   };
 }
 export function makeHref(state: LocationState) {
+  if (state.profileHref) return '/' + state.profileHref;
   const p = new URLSearchParams({table: state.id});
+  if (state.bounded) p.set('bounded','1');
   if(state.detail)p.set('detail','1');
   if (state.mark && parseMarkParam(state.mark)) {
     p.set('mark', state.mark);
@@ -131,6 +155,8 @@ export function reconcileLocation(location: LocationState, table: Dataset | unde
       next = { ...location, cursor: 0, trail: [], sort: missingSort ? undefined : sort };
     }
   }
-  history.replaceState({ ...historyState, publicationId }, '', next === location ? undefined : makeHref(next));
+  const updated = { ...historyState, publicationId };
+  if (savedPublication !== publicationId) delete updated.returnState;
+  history.replaceState(updated, '', next === location ? undefined : makeHref(next));
   return next;
 }
