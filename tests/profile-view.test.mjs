@@ -7,6 +7,7 @@ import {build} from 'esbuild';
 
 const {outputFiles} = await build({
   stdin:{resolveDir:process.cwd(), contents:`export * from './components/profiles/profile-view';
+    export {TopicProfileLink} from './components/profiles/topic-profile-link';
     export {resolveSearch} from './components/profiles/id-search';`},
   bundle:true, format:'cjs', platform:'node',
   external:['react','react/jsx-runtime'], write:false,
@@ -141,4 +142,49 @@ test('a prepared overview shows publication counts, labels previews and preserve
   assert.match(html,/Bill 3/);
   assert.doesNotMatch(html,/No service|Profile unavailable/);
   assert.doesNotMatch(render({page,previews:{member_terms:{count:0,rows:[]}}}),/0 records in the/);
+});
+
+test('a term profile links the member through the published relationship',()=>{
+  const seat={id:terms.id,kind:'profile',filters:[{column:'bioguide_id',value:'E000295'},{column:'term_index',value:'0'}],href:'/?scope=term'};
+  const memberJoin={...sponsor,child:terms.id,child_columns:['bioguide_id']};
+  const props={table:terms,route:seat,row:{term_index:0n,bioguide_id:'E000295',term_type:'sen',term_state:'IA',term_start:'2015-01-06'}};
+  const html=render({...props,collection:{...base.collection,joins:[memberJoin]}});
+  assert.match(html,/U.S. Senate · IA · 2015-01-06/);
+  assert.match(html,/Linked records.*table=members.*E000295/);
+  assert.doesNotMatch(render(props),/Linked records/);
+});
+
+test('array references keep source guards, suppress ambiguous candidates and ignore external targets',()=>{
+  const meeting=dataset('committee_meetings','event_id');
+  const target={table:bills.id,columns:['bill_id'],completeKey:true,available:true,directions:{forward:{available:true}},
+    guards:[{from:'element',path:['state'],values:['matched']}],
+    keys:[{parts:[{from:'element',path:['bill']}],separator:'',pattern:'[a-z0-9-]+'}]};
+  const nav={id:'meeting_bills',available:true,mode:'array',field:'listed',fields:['listed'],elementPath:[],
+    source:meeting.id,meaning:'Listed bills',targets:[target]};
+  const listed=[{bill:'119-s-1',state:'matched'},{bill:'119-s-2',state:'pending'}];
+  const reference=(spec,items=listed)=>render({table:meeting,row:{event_id:'14',listed:items},
+    collection:{tables:[meeting,bills],joins:[],navigation:[spec]}});
+  assert.match(reference(nav),/Linked records.*119-s-1/);
+  assert.doesNotMatch(reference(nav),/119-s-2/);
+  assert.doesNotMatch(reference({...nav,targets:[{...target,table:'@url'}]}),/Linked records/);
+  assert.doesNotMatch(reference({...nav,candidates:true},[{candidate_keys:listed}]),/Linked records/);
+  assert.doesNotMatch(reference({...nav,targets:[{...target,completeKey:false}]}),/Linked records/);
+});
+
+test('a specific registration links back to the UEI group with no EFT inferred',()=>{
+  const table=dataset('sam_entities','uei','entity_eft_indicator');
+  const row={uei:'C12NSYAH27N4',entity_eft_indicator:'1234',legal_business_name:'Example Corp'};
+  const html=render({table,row,collection:{tables:[table],joins:[]}});
+  assert.match(html,/view=collection.*All registrations for this UEI/);
+  assert.match(html,/<h1>Example Corp<\/h1>/);
+});
+
+test('topic search requires the active full key before linking a rule or bill',()=>{
+  const rule=dataset('federal_register','document_number','publication_date');
+  const link=(table,row)=>renderToStaticMarkup(createElement(mod.exports.TopicProfileLink,{table,row}));
+  assert.equal(link(rule,{document_number:'123'}),'');
+  assert.equal(link({...rule,metadataState:'incompatible'},{document_number:'123',publication_date:'2025-01-01'}),'');
+  assert.match(link(rule,{document_number:'123',publication_date:'2025-01-01'}),/federal_register.*publication_date.*view=profile/);
+  assert.match(link(bills,{bill_id:'119-s-4952'}),/table=congress_bills.*119-s-4952.*view=profile/);
+  assert.equal(link(undefined,{bill_id:'119-s-4952'}),'');
 });

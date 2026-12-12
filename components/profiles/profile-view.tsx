@@ -3,6 +3,7 @@ import { ArrowUpRight, BookOpen, Check, Link2 } from 'lucide-react';
 import { count, pretty, publicationDate, tableMetadataMessage, type Dataset, type Row } from '../../lib/catalog';
 import { requiresCatalogReload } from '../../lib/reader';
 import { makeHref } from '../../lib/explorer-location';
+import { ProfileReferences } from './profile-references';
 import { profileRoute } from '../../lib/profile-keys';
 import type { ProfileViewProps } from '../../lib/profile-types';
 import { chamber, committeeRole, joined, ProfileLink, RecordLink, registrationSummary, relatedHref, text } from './record-links';
@@ -83,7 +84,7 @@ function Overview({sections, previews, collection, table, onNavigate, onSelect}:
 function Connections(props: ProfileViewProps) {
   const {sections, page, onSelect, onStopSection, onPrevious, onNext, onRetrySection, collection, onNavigate} = props;
   const active = sections.find(s => s.id === page?.id);
-  if (!sections.length) return <p>No linked sections are available in this release.</p>;
+  if (!sections.length) return <p>No additional lists are available in this release.</p>;
   const choices = sections.map(section => <div key={section.id}>
     <button type="button" disabled={!!section.unavailable} aria-pressed={section.id === page?.id}
       onClick={() => onSelect(section.id)}>{section.label}</button>
@@ -132,6 +133,14 @@ function Evidence({table}: {table: Dataset}) {
   </details>;
 }
 
+function recordTitle(table: Dataset, row: Row) {
+  if (table.id === 'member_terms') return joined(chamber(row.term_type), row.term_state, row.term_start);
+  const title = [row.title, row.name, row.legal_business_name, row.committee_name, row.entity_name,
+    row.full_name, row.heading, row.purpose, row.action_text].find(value =>
+      typeof value === 'string' && value.trim() && value.length <= 160);
+  return title ? text(title) : table.label;
+}
+
 function facts(table: Dataset, row: Row): Row {
   if (table.id === 'sam_entities') return {
     name: row.legal_business_name, state: row.state, registration: registrationSummary(row),
@@ -139,7 +148,8 @@ function facts(table: Dataset, row: Row): Row {
   if (table.id === 'committee_assignments') return {
     committee: row.committee_name, chamber: row.chamber, position: committeeRole(row),
   };
-  return row;
+  return Object.fromEntries(Object.entries(row).filter(([name]) =>
+    !name.endsWith('_sha256') && !name.endsWith('_json')));
 }
 
 export function ProfileView(props: ProfileViewProps) {
@@ -158,6 +168,7 @@ export function ProfileView(props: ProfileViewProps) {
       {!busy && <button className="profile-btn" onClick={incomplete ? onContinue : onRetry}>{incomplete ? 'Continue checking' : 'Retry'}</button>}
     </div>;
   }
+  const heading = row && !grouped ? recordTitle(table,row) : table.label;
   const detail = makeHref({id:table.id, view:'records', cursor:0, detail:true, filters:route.filters});
   return <article className="profile-screen" key={route.href}>
     <div className="profile-toolbar">
@@ -167,13 +178,15 @@ export function ProfileView(props: ProfileViewProps) {
     </div>
     {row && !grouped && table.id === 'members' ? <MemberSummary {...props} row={row}/> :
       row && !grouped && table.id === 'congress_bills' ? <BillSummary {...props} table={table} row={row}/> :
-      <><h1>{table.label}</h1>
+      <><h1>{heading}</h1>
         <p className="profile-byline">{route.filters.map(f => pretty(f.column) + ' ' + f.value).join(' · ')}</p>
         {row && !grouped && <dl className="profile-facts">{Object.entries(facts(table, row))
-          .filter(([k,v]) => v != null && !route.filters.some(f => f.column === k) && typeof v !== 'object' && String(v).length <= 220)
+          .filter(([k,v]) => v != null && v !== heading && v !== '' && !route.filters.some(f => f.column === k) && typeof v !== 'object' && String(v).length <= 220)
           .slice(0,6).map(([key,v]) => <div key={key}><dt>{pretty(key)}</dt><dd>{text(v)}</dd></div>)}</dl>}
       </>}
     <p className="profile-muted">Published {publicationDate(table.published)} · {grouped ? 'Grouped by the selected ID.' : 'One exact match.'} {tableMetadataMessage(table.metadataState)}</p>
+    {row && !grouped && <ProfileReferences collection={props.collection} table={table} row={row}
+      current={route.href} onNavigate={onNavigate}/>}
     <Connections {...props}/>
     <Evidence table={table}/>
   </article>;
