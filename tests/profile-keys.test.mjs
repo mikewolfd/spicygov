@@ -91,10 +91,10 @@ test('preserve exact literals and escapes without silently rounding big integers
 
 test('rounding and type coercion cannot manufacture a matching identifier', () => {
   const target = table('target', {id:'INTEGER'});
-  function link(type, value) {
+  function link(type, value, destination = target) {
     const source = table('source', {ref:type});
     const join = {child:source.id, child_columns:['ref'], parent:target.id, parent_columns:['id']};
-    return profileForJoin({tables:[source,target], joins:[join]}, source.id, join, {ref:value});
+    return profileForJoin({tables:[source,destination], joins:[join]}, source.id, join, {ref:value});
   }
   for (const type of ['FLOAT', 'DOUBLE']) {
     const approximate = table('measurements', {id:type});
@@ -103,6 +103,12 @@ test('rounding and type coercion cannot manufacture a matching identifier', () =
     blocked(link(type, 0));
   }
   blocked(link('VARCHAR', '001'));
+  blocked(link('VARCHAR', '-0'));
+  blocked(link('VARCHAR', '2147483648'));
+  assert.deepEqual(link('VARCHAR', '42'), profileForRow(target, {id:42}));
+  const text = table('target', {id:'VARCHAR'});
+  assert.deepEqual(link('DATE', '2025-02-28', text), profileForRow(text, {id:'2025-02-28'}));
+  blocked(link('DATE', '2025-02-29', text));
   blocked(link('BIGINT', 2147483648n));
   assert.deepEqual(link('BIGINT', 42n), profileForRow(target, {id:42}));
 });

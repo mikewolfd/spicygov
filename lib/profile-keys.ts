@@ -104,14 +104,15 @@ export function profileForJoin(collection: Collection, sourceTableId: string, li
       (join.completeKey && join.completeKey.parent !== true) || !hasValues(source, row, join.child_columns)) {
     return unavailable('No complete forward reference is available.');
   }
-  // Only integer widths may differ. profileRoute checks the target range before navigation.
+  // Preserve declared date-to-text and canonical integer links. profileRoute checks the target range.
   const integer = /^U?(?:TINYINT|SMALLINT|INTEGER|BIGINT)$/;
   for (const [index, column] of join.child_columns.entries()) {
     const from = source.columns.find(c => c.name === column)?.type;
     const to = target.columns.find(c => c.name === join.parent_columns[index])?.type;
-    if (!from || !to || (from !== to && !(integer.test(from) && integer.test(to)))) {
-      return unavailable('This reference requires an unverified type conversion.');
-    }
+    if (from && to && (from === to || (from === 'DATE' && to === 'VARCHAR'))) continue;
+    if (from && to && integer.test(to) &&
+        (integer.test(from) || (from === 'VARCHAR' && /^(?:0|-?[1-9]\d*)$/.test(String(row[column]))))) continue;
+    return unavailable('This reference requires an unverified type conversion.');
   }
   const filters = connectionFilters(join, source.id, row);
   return filters ? profileRoute(target, filters) : unavailable('This reference is incomplete.');
