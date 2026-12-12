@@ -7,7 +7,7 @@ import policy from './profile-table-policy.json' with { type: 'json' };
 import type { ProfileSection } from './profile-types';
 import { DATA_BASE, object, size } from './publication-evidence';
 
-export type PreparedTableRecord = {row: Row; counts: Record<string,number>; etags?: Record<string,string>};
+export type PreparedTableRecord = {row: Row; counts: Record<string,number>; indexedSource?: Dataset; etags?: Record<string,string>};
 type Relation = typeof policy.relations[number];
 const tables: Record<string,{family:string; key:string[]; fields:Record<string,string>}> = policy.tables;
 const names = Object.keys(tables);

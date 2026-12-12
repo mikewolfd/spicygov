@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["duckdb==1.5.5"]
+# dependencies = ["duckdb==2.0.1"]
 # ///
 """Build immutable table and paged relationship indexes from a pinned local selection."""
 import argparse
@@ -89,7 +89,7 @@ def load(db, table, path):
         raise ValueError(f"Invalid public columns in {name}")
     source.create_view(name)
     if (type(table["rows"]) is not int or type(member["rows"]) is not int
-            or not table["rows"] == member["rows"] == db.sql(f"SELECT count(*) FROM {name}").fetchone()[0]):
+            or not table["rows"] == member["rows"] == db.sql(f"SELECT count(*) FROM {name}").fetchall()[0][0]):
         raise ValueError(f"Wrong row count in {name}")
     return {"artifactDigest": artifact, **{k: member[k] for k in ("url", "sha256", "etag", "byteSize", "rows")}}
 

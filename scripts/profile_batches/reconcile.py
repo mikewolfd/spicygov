@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["duckdb==1.5.5"]
+# dependencies = ["duckdb==2.0.1"]
 # ///
 """Compare CBO, Senate veto and Census county profiles with local Parquet. Also run
 tests/profile-release/verify.mjs for whole-release inventory and reader compatibility.
@@ -262,7 +262,10 @@ def compare(db, table, spec, root, path, objects):
 
     # Compare unique rows one table at a time. Sorting actual file rows by
     # native ID makes every duplicate visible before inspecting any output.
-    rows = data.select(", ".join((*fields, *evidence, "file_row_number"))).order(", ".join((*keys, "file_row_number")))
+    columns = ", ".join((*fields, *evidence, "file_row_number"))
+    order = ", ".join((*keys, "file_row_number"))
+    rows = db.execute(f"SELECT {columns} FROM read_parquet(?, hive_partitioning=false, "
+                      f"file_row_number=true) ORDER BY {order}", [str(path)])
     stats = dict(rows=0, distinct=0, prepared=0, duplicateRows=0, duplicateGroups=0, incomplete=0,
                  objects=0, bytes=0, sha256=member["sha256"], fields=fields)
     expected = {}

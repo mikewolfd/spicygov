@@ -32,5 +32,9 @@ jobs:
           python -B tests/test_coverage_dimensions.py
           python -B tests/test_published_period_coverage.py
           python -B tests/test_prepare_coverage_refresh.py
+      - name: Verify profile builders with DuckDB 2
+        run: |
+          python -m pip install --no-deps --target "$RUNNER_TEMP/profile-deps" duckdb==2.0.1
+          PYTHONPATH="$RUNNER_TEMP/profile-deps" python -B -m unittest discover -s tests -p 'test_*profile*.py'
       - run: npm test
       - run: npm run build

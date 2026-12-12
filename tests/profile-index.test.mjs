@@ -12,7 +12,7 @@ const {outputFiles} = await build({stdin:{resolveDir:process.cwd(),contents:`
   export {readProfileIndex} from './lib/profile-index';
   export {readParquetProfile} from './lib/profile-parquet';
   export {profileForJoin} from './lib/profile-keys';
-  export {profileSections} from './lib/profile-sections';
+  export {profileSections,sectionRequest} from './lib/profile-sections';
 `}, platform:'browser',bundle:true,format:'esm',write:false,plugins:[{
   name:'test-policy',setup(builder) {
     builder.onLoad({filter:/profile-index-fields\.json$/}, () => ({
@@ -20,7 +20,7 @@ const {outputFiles} = await build({stdin:{resolveDir:process.cwd(),contents:`
     }));
   },
 }]});
-const {readProfileIndex,readParquetProfile,profileForJoin,profileSections} = await import(
+const {readProfileIndex,readParquetProfile,profileForJoin,profileSections,sectionRequest} = await import(
   'data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
 const sha = data => createHash('sha256').update(data).digest('hex');
 const filters = [{column:'seen',value:'1970-01-01T01:00:00.000001+01:00'},
@@ -115,7 +115,7 @@ test('three directories, two ranges, all source versions, and exact values for l
   const result = await read();
   assert.deepEqual(result,{row:{code:'β',seq:9007199254740993n,seen:filters[0].value,
     label:values[0],on_date:values[1],active:false,parent_id:-9223372036854775808n,amount:2147483647,year:-32768,note:null},
-    counts:{}});
+    counts:{}, indexedSource:{...table, members:table.members.map((m,i)=>({...m,etag:'"v'+i+'"'}))}});
   assert.deepEqual(heads,Array.from({length:10},(_,i)=>i));
   assert.equal(ranges.length,2);
   assert.equal(peak(),8);
@@ -177,4 +177,18 @@ test('changed or unavailable trailing files and cancellation invalidate the enti
   const {controller,heads,read} = fixture(t,{head:i=>{if(i===0)controller.abort();}});
   assert.equal(await read(),undefined);
   assert.equal(heads.length,8);
+});
+
+test('a self-reference retains the checked versions and rejects a changed member',async t=>{
+  const {read,table,controller} = fixture(t);
+  const {indexedSource} = await read();
+  assert.ok(table.members.every(m=>m.etag===undefined));
+  const section = {table,filters};
+  const observed = [];
+  t.mock.method(globalThis,'fetch',async (url,options)=>{
+    observed.push(new Headers(options.headers).get('If-Match'));
+    return new Response(null,{status:412});
+  });
+  await assert.rejects(sectionRequest(section,0,indexedSource,controller.signal,indexedSource));
+  assert.deepEqual(observed,['"v0"']);
 });

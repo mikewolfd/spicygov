@@ -4,7 +4,7 @@ This opt-in build puts a verified summary, related counts and dated records on t
 
 ## Build a local candidate for every member and bill
 
-From a clean SpicyGov worktree with the usual Node dependencies installed, use a fresh working directory outside the checkout. The selector reads the public catalog and checks file versions with HEAD. The builder runs offline with Python 3.11 or later and DuckDB 1.5.5.
+From a clean SpicyGov worktree with the usual Node dependencies installed, use a fresh working directory outside the checkout. The selector reads the public catalog and checks file versions with HEAD. The builder runs offline with Python 3.11 or later and DuckDB 2.0.1.
 
 1. Run `node scripts/select-profile-inputs.mjs > "$WORK/selected.json"`. Review any warnings. The selection records file URLs, byte lengths, SHA-256 hashes, strong ETags, keys and joins.
 2. Set `INPUT` to a directory containing the matching selected Parquet files named after their tables. Reuse verified local files or symlinks. The builder needs every source in the field list. Leave raw archives and publication files unchanged.
@@ -297,3 +297,73 @@ JSON and serve Parquet unchanged with HTTP 206 and exact `Content-Range`
 headers. Test the actual server separately. A missing or invalid range
 before a hit sends the browser back to ordinary lookup. To roll back,
 rebuild with the previous JSON digests and matching object directories.
+
+## Additional tables with single or multipart sources
+
+The version 6 index covers the tables in [the public field list](../lib/profile-index-fields.json).
+Each entry fixes the complete ordered key and the other fields permitted in the
+overview. The browser loads this list only when the additional index is enabled.
+The selected columns supply the title, short facts and scalar links. A value
+longer than 220 UTF-16 units stays in the original record. Large text, arrays
+and other fields remain under View record. Use the existing related lists for
+child records. This index supplies no new counts or claims of absence.
+
+### Build and verify locally
+
+Use Python 3.11 or later with DuckDB 2.0.1 and PyArrow 23.0.0. Start in the
+SpicyGov checkout with its Node dependencies installed. Set `WORK` to a new
+private directory outside the served site. The selection command reads the
+catalog and checks file sizes and strong ETags. Inspect warnings and retain
+the selection with the build receipts.
+
+```sh
+node scripts/profile_index/select.mjs "$WORK" &&
+mkdir "$WORK/paths"
+```
+
+For every `$WORK/manifests/<table>.json`, supply a matching
+`$WORK/paths/<table>.json` containing the ordered JSON array of absolute local
+Parquet paths, one for each selected member. Reuse retained public files.
+The batch command checks their lengths and SHA-256 digests before building,
+then compares every key and payload with a separate DuckDB query. Duplicate
+groups lose all their candidates. Invalid keys and duplicate rows are
+accounted for separately in the private verification receipts. An empty table
+has an empty directory. Neither a refused row nor an empty directory can
+prove that a record is absent.
+
+```sh
+python3 -B scripts/profile_index/batch.py --work "$WORK" --jobs 2 &&
+python3 -B scripts/profile_index/assemble.py --work "$WORK" --output "$WORK/objects" \
+  > "$WORK/receipt.json"
+```
+
+To control resources, pass table names after the batch options and run the
+assembly once all tables have verified. Each worker has its own DuckDB limits.
+For a large table use one worker and set `PROFILE_INDEX_MEMORY_LIMIT`,
+`PROFILE_INDEX_THREADS`, `PROFILE_INDEX_TEMP_DIRECTORY` and
+`PROFILE_INDEX_TEMP_LIMIT` for the machine. Set `PROFILE_INDEX_PARTITIONS`
+to a positive integer up to 256 to trade extra source scans for smaller sorts.
+For example, the FEC source records build used six partitions with an 8 GiB
+DuckDB memory limit and three threads. Partitioning may change file hashes.
+A failed table needs a fresh output location. Keep partial runs private.
+
+The lower-level build and verification commands also accept independently
+authenticated, row-preserving Parquet files containing only the selected
+columns. The caller must verify the original bytes and preserve member order.
+Use only trusted local selections and verification receipts for assembly.
+The assembler rechecks the policy, hashes, row totals and reachable files,
+then hard-links the immutable objects on the same filesystem. Never edit
+linked files in place.
+
+### Use in the app
+
+Set `VITE_PREPARED_INDEX_SHA256` to the receipt's manifest digest when building.
+Place the contents of `$WORK/objects` in `dist/prepared-tables/` alongside the
+version 5 objects. Keep the existing members and bills variable and directory.
+Omitting the new variable disables this index independently. Serve the JSON
+and Parquet files as described above. Directory nodes can have up to three
+levels above a file descriptor. The browser checks every source member,
+including empty members, with at most eight concurrent HEAD requests.
+A failed check, miss or timeout returns to ordinary lookup. Related scans
+retain the versions checked for the overview. No hosted workflow selects
+this local index.

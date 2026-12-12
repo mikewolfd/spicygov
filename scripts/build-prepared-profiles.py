@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["duckdb==1.5.5"]
+# dependencies = ["duckdb==2.0.1"]
 # ///
 """Build selected (v1) or all (v2) offline profiles from selected public Parquet files and a pinned catalog snapshot.
 
@@ -90,7 +90,7 @@ def load_source(db, table, path):
     total, distinct, bad = db.execute(f"""
         SELECT count(*), count(DISTINCT ({','.join(key)})), count(*) FILTER (WHERE {invalid})
         FROM {name}
-    """).fetchone()
+    """).fetchall()[0]
     if (type(member["rows"]) is not int or type(table["rows"]) is not int
             or total != member["rows"] or total != table["rows"]):
         raise ValueError(f"Wrong row count for {name}")

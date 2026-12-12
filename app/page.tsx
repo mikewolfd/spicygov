@@ -127,6 +127,8 @@ type ProfileReader = (collection: Collection, table: Dataset, filters: Filter[],
 type ExplorerProps = {
   readProfile?: ProfileReader;
   readTable?: ProfileReader;
+  readIndex?: ProfileReader;
+  indexManifest?: string;
   tableManifest?: string;
 };
 
@@ -144,7 +146,7 @@ function preparedBinding(collection: Collection, id: string, tableManifest?: str
   ];
 }
 
-export default function Explorer({readProfile, readTable, tableManifest}: ExplorerProps = {}) {
+export default function Explorer({readProfile, readTable, tableManifest, readIndex, indexManifest}: ExplorerProps = {}) {
   const [location, setLocation] = useState(() => readLocation()),
     [search, setSearch] = useState("");
   const [list, setList] = useState<{ binding: string; rows: Row[]; positions: number[]; done: boolean } | null>(null),
@@ -207,11 +209,17 @@ export default function Explorer({readProfile, readTable, tableManifest}: Explor
   const tablePin = table && profile && 'href' in profile &&
     Object.hasOwn(profile.kind === 'collection' ? tablePolicy.groups : tablePolicy.tables, table.id)
     ? tableManifest : undefined;
-  const prepared = profile?.kind === 'profile' && table
-    ? tablePin ? readTable : (table.id === 'members' || table.id === 'congress_bills') ? readProfile : undefined
-    : undefined;
+  let prepared: ProfileReader | undefined, indexPin: string | undefined;
+  if (profile?.kind === 'profile' && table) {
+    if (table.id === 'members' || table.id === 'congress_bills') prepared = readProfile;
+    else if (Object.hasOwn(tablePolicy.tables,table.id)) prepared = tablePin ? readTable : undefined;
+    else if (indexManifest) {
+      indexPin = indexManifest;
+      prepared = readIndex;
+    }
+  }
   const previewBinding = table && (prepared || tablePin)
-    ? preparedBinding(collection, table.id, tablePin) : undefined;
+    ? preparedBinding(collection, table.id, tablePin ?? indexPin) : undefined;
   // A delayed lookup reply must never cross from one key to another in the same file.
   const activeBinding = table && profile && 'href' in profile
     ? JSON.stringify([subjectBinding(table), table.recordIdentity, profile.href, previewBinding])

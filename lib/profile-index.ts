@@ -126,7 +126,10 @@ export async function readProfileIndex(collection: Collection, table: Dataset, f
     if (!payload) return;
     const row = restoreRow(columns,route.filters,payload);
     if (!row || !matchesFilters(row,route.filters,table.columns) || profileForRow(table,row).kind !== 'profile') return;
-    if (await currentMembers(files,signal) && !signal.aborted) return {row,counts:{}};
+    if (await currentMembers(files,signal) && !signal.aborted) {
+      const members = table.members.map((member,i) => ({...member,etag:files[i].etag}));
+      return {row,counts:{},indexedSource:{...table,members}};
+    }
   } catch {
     // Any refusal or changed version before a hit leaves the exact lookup in charge.
     return;

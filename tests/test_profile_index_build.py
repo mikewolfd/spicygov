@@ -148,6 +148,34 @@ class ProfileIndexBuild(unittest.TestCase):
         self.assertGreater(report["groups"], count / 1024)
         self.assertEqual(self.rows(report)[-1][0], '["string:a065536"]')
 
+    def test_checked_batch_and_assembly(self):
+        scripts = Path(__file__).resolve().parents[1] / "scripts/profile_index"
+        batch = runpy.run_path(str(scripts / "batch.py"))
+        assemble = runpy.run_path(str(scripts / "assemble.py"))["assemble"]
+        self.add(pa.table({"id": ["unique", "duplicate", "duplicate", None]}))
+        work = self.directory / "private"
+        for folder in ("manifests", "paths", "out", "verified"):
+            (work / folder).mkdir(parents=True)
+        (work / "paths/events.json").write_text(json.dumps(self.paths))
+        policy = {"events": {"key": self.manifest["key"], "fields": []}}
+        selection = work / "manifests/events.json"
+        with patch.dict(batch["policy"], policy):
+            selection.write_text(json.dumps(self.manifest).replace(self.manifest["members"][0]["sha256"], "bad"))
+            with self.assertRaisesRegex(ValueError, "Wrong input"):
+                batch["process"](work, "events")
+            selection.write_text(json.dumps(self.manifest))
+            _, pin = batch["process"](work, "events")
+        report = assemble(work, self.output, policy)
+        self.assertEqual((report["unique"], report["duplicateRows"], report["invalidRows"]), (1, 2, 1))
+        self.assertEqual(self.load(report["manifest"]), {"version": 6, "tables": {"events": pin}})
+        with self.assertRaises(FileExistsError):
+            assemble(work, self.output, policy)
+        candidate = work / "out/events"
+        next(candidate.glob("*.parquet")).unlink()
+        with self.assertRaises(ValueError):
+            assemble(work, self.directory / "bad", policy)
+        self.assertFalse((self.directory / "bad").exists())
+
     def test_empty_and_refusals(self):
         self.add(pa.table({"id": pa.array([], pa.string())}))
         for changes in (dict(rows=1), dict(key=[]), dict(key=[["id", "INTEGER"]]),

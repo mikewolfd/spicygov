@@ -33,7 +33,8 @@ export function ProfilePage(props: ProfilePageProps) {
     ? props.tableManifest : undefined;
   const relatedVersion = target && expected !== undefined ? props.preparedTable?.etags?.[target.table.id] : undefined;
   const parentVersion = table && relatedVersion ? props.preparedTable?.etags?.[table.id] : undefined;
-  const identity = JSON.stringify([manifest, expected, parentVersion, relatedVersion, previewVersion, 'href' in route && route.href, table?.artifactDigest, target && sectionBinding(target)]);
+  const indexed = props.preparedTable?.indexedSource;
+  const identity = JSON.stringify([indexed?.members.map(m => m.etag), manifest, expected, parentVersion, relatedVersion, previewVersion, 'href' in route && route.href, table?.artifactDigest, target && sectionBinding(target)]);
   // Invalidate only the result and cursor. Keep the section controls mounted for keyboard users.
   const [requestPosition, setPosition] = useState({identity, position: start});
   const position = requestPosition.identity === identity ? requestPosition.position : start;
@@ -90,8 +91,10 @@ export function ProfilePage(props: ProfilePageProps) {
         show(empty);
       }
       const etag = position.prepared?.etag ?? relatedVersion ?? previewVersion;
-      const pinned = scan.pinned ?? (etag ? withVersion(target.table,etag) : undefined);
-      const parent = table && parentVersion ? withVersion(table,parentVersion) : undefined;
+      // A self-reference must keep the versions that supplied the overview.
+      const pinned = scan.pinned ?? (indexed?.id === target.table.id ? indexed :
+        etag ? withVersion(target.table,etag) : undefined);
+      const parent = indexed ?? (table && parentVersion ? withVersion(table,parentVersion) : undefined);
       const request = await sectionRequest(target, scan.cursor, pinned, signal, parent);
       if (signal.aborted) return;
       worker = new Worker(new URL('../lib/parquet.worker.ts', import.meta.url), {type: 'module'});
