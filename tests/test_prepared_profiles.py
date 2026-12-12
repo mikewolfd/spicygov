@@ -59,10 +59,10 @@ class PreparedProfiles(unittest.TestCase):
                          "byteSize": len(data), "rows": len(rows), "etag": '"file"'}],
         }
 
-    def run_build(self, members=("M2", "M1"), bills=("B2",)):
+    def run_build(self, members=("M2", "M1"), bills=("B2",), *, all_keys=False):
         path = self.root / "snapshot.json"
         path.write_text(json.dumps({"tables": list(self.tables.values()), "joins": self.joins}))
-        result = build(path, self.root, self.output, list(members), list(bills))
+        result = build(path, self.root, self.output, list(members), list(bills), all_keys=all_keys)
         return self.read(result["manifest"])
 
     def read(self, sha):
@@ -90,6 +90,69 @@ class PreparedProfiles(unittest.TestCase):
         self.assertEqual([row["action_index"] for row in actions["rows"]], [1, 2, 3])
         with self.assertRaises(FileExistsError):
             self.run_build()
+
+    def read_profiles(self, sha):
+        result = {}
+
+        def visit(digest, prefix):
+            block = self.read(digest)
+            self.assertEqual(block["prefix"], prefix)
+            if "children" in block:
+                for label, child in block["children"].items():
+                    visit(child, prefix + label)
+                return
+            for key, payload in block["records"]:
+                self.assertTrue(hashlib.sha256(key.encode()).hexdigest().startswith(prefix))
+                self.assertNotIn(key, result)
+                result[key] = payload
+
+        visit(sha, "")
+        return result
+
+    def test_all_keys_match_explicit_profiles(self):
+        v1 = self.run_build(bills=("B1", "B2", "B3", "B4"))
+        expected = {name: self.read(ranges[0][1])["records"] for name, ranges in v1["ranges"].items()}
+        self.output = self.root / "all"
+        v2 = self.run_build((), (), all_keys=True)
+        self.assertEqual(v2["version"], 2)
+        self.assertEqual(v2["policy"], "member-bill-1")
+        self.assertEqual(v2["sources"], v1["sources"])
+        self.assertEqual(set(v2["roots"]), set(expected))
+        for name, root in v2["roots"].items():
+            self.assertEqual(self.read_profiles(root), {
+                json.dumps(["string:" + key]): record for key, record in expected[name].items()})
+        with self.assertRaises(FileExistsError):
+            self.run_build((), (), all_keys=True)
+
+    def test_fractional_bills_and_actions_across_batches(self):
+        self.source("congress_bills", [{"bill_id": key, "sponsor_bioguide_id": "M1"}
+                                       for key in ("30-hr-260½", "30-hr-260")])
+        self.source("bill_actions", [
+            {"bill_id": "30-hr-260½", "action_index": i, "action_date": "2022" if i else None}
+            for i in range(520)
+        ] + [{"bill_id": "orphan", "action_index": 0}])
+        self.source("member_terms", [])
+        result = self.run_build((), (), all_keys=True)
+        bills = self.read_profiles(result["roots"]["congress_bills"])
+        half = bills['["string:30-hr-260½"]']["sections"]["bill_actions"]
+        self.assertEqual(half["count"], 520)
+        self.assertEqual([a["action_index"] for a in half["rows"]], [1, 2, 3])
+        self.assertEqual(bills['["string:30-hr-260"]']["sections"]["bill_actions"]["count"], 0)
+        members = self.read_profiles(result["roots"]["members"])
+        self.assertEqual(members['["string:M1"]']["sections"]["congress_bills"]["count"], 2)
+        self.output = self.root / "repeated"
+        self.assertEqual(self.run_build((), (), all_keys=True), result)
+
+    def test_all_keys_refuse_mixed_selection_and_partial_output(self):
+        with self.assertRaisesRegex(ValueError, "--all"):
+            self.run_build(all_keys=True)
+        with self.assertRaises(InterruptedError), patch.object(Path, "rename", side_effect=InterruptedError):
+            self.run_build((), (), all_keys=True)
+        self.assertFalse(self.output.exists())
+        self.source("congress_bills", [{"bill_id": "B"}, {"bill_id": "B"}])
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            self.run_build((), (), all_keys=True)
+        self.assertFalse(self.output.exists())
 
     def test_split_ranges_are_sorted_and_only_explicit_keys_are_prepared(self):
         with patch.dict(build.__globals__, TARGET_BYTES=1):

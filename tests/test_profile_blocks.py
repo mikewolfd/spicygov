@@ -111,6 +111,39 @@ class ProfileBlocks(unittest.TestCase):
         check(root, "")
         self.assertEqual(seen, dict(rows))
 
+    def test_partitioned_depth_and_width(self):
+        # SHA prefixes 54e5, 5470, 5458, 5454, 5448, 5448, respectively.
+        def emit(ids, size):
+            objects = {}
+            rows = [(integer(i), {"value": "a" * size}) for i in ids]
+            root = blocks["build_partitioned"]("test", rows, objects.__setitem__)
+            index = json.loads(objects[root])
+            first = json.loads(objects[index["children"]["54"]])
+            if "children" in first:
+                for suffix, child in first["children"].items():
+                    leaf = json.loads(objects[child])
+                    self.assertEqual(leaf["prefix"], "54" + suffix)
+                    self.assertIn("records", leaf)
+                    self.assertLessEqual(len(objects[child]), 262144)
+            return first
+
+        self.assertIn("records", emit([143, 608], 60000))
+        self.assertEqual(list(emit([143, 608], 70000)["children"]), ["7", "e"])
+        self.assertEqual(list(emit([143, 1122, 1924], 132000)["children"]), ["54", "58", "e5"])
+        with self.assertRaisesRegex(ValueError, "Oversized"):
+            emit([5190, 8819], 132000)
+
+    def test_partitioned_empty_and_order(self):
+        partitioned = blocks["build_partitioned"]
+        root, objects = build([])
+        emitted = {}
+        self.assertEqual(partitioned("members", [], emitted.__setitem__), root)
+        self.assertEqual(emitted, objects)
+        with self.assertRaisesRegex(ValueError, "out of order"):
+            partitioned("members", [(integer(i), {}) for i in (1, 2, 1)], emitted.__setitem__)
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            partitioned("members", [(integer(1), {}), (integer(1), {})], emitted.__setitem__)
+
     def test_max_depth_and_oversize(self):
         # Both key hashes start with 544867, so the fourth block must be a leaf.
         keys = [integer(5190), integer(8819)]
