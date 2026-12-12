@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import test from 'node:test';
+import {fileURLToPath} from 'node:url';
 import policy from '../lib/profile-table-policy.json' with {type:'json'};
 import {localSelector, verify} from './profile-release/verify.mjs';
 
@@ -51,10 +56,11 @@ function fixture(edition='A') {
     count:11,rows:cycles.slice(i*10,(i+1)*10).map(r=>({row:r,linkable:true}))}]);
   const root = {version:3,policy:sha(encode(policy)),sources,roots};
   function snapshot() {
+    if (Object.hasOwn(blocks.committees.children,label)) blocks.committees.children[label] = put(leaf);
     for (const [name,block] of Object.entries(blocks)) roots[name] = put(block);
     return {manifest:put(root),metadata:()=>encode(selected),object:id=>files.get(id),head:url=>versions.get(url)};
   }
-  return {selected,blocks,root,files,versions,snapshot,leafId:blocks.committees.children[label]};
+  return {selected,blocks,root,files,versions,snapshot,parent,child,counts,leafId:blocks.committees.children[label]};
 }
 
 test('two writers use the same predecessor, lost acknowledgement requires readback and rollback rejects stale revisions',()=>{
@@ -74,6 +80,28 @@ test('two writers use the same predecessor, lost acknowledgement requires readba
   assert.deepEqual(restored,{...first,revision:3});
   assert.throws(()=>select(b,first.revision),/Stale selector/);
   assert.deepEqual(readback(),restored);
+});
+
+test('a lost acknowledgement followed by revoked child access allows rollback or disabling after readback',()=>{
+  for (const disable of [false,true]) {
+    const old = fixture(), fresh = fixture('B'), a = verify(old.snapshot()), b = verify(fresh.snapshot());
+    const {select,readback} = localSelector();
+    const first = select(a,0);
+    assert.throws(()=>select(b,first.revision,{loseAck:true}),/acknowledgement/);
+    fresh.versions.get(b.sources.committee_assignments.url).status = 403;
+    assert.throws(()=>select(undefined,2),/Read back/);
+    const observed = readback();
+    assert.deepEqual(observed,{revision:2,manifest:b.manifest,selectedSha256:b.selectedSha256});
+    assert.throws(()=>b.recheck(),/access revoked/);
+    assert.throws(()=>select(b,observed.revision),/access revoked/);
+    if (disable) {
+      old.files.delete(old.leafId);
+      assert.throws(()=>select(a,observed.revision),/Damaged/);
+    }
+    const restored = select(disable ? undefined : a,observed.revision);
+    assert.equal(restored.manifest,disable ? undefined : a.manifest);
+    assert.equal(restored.revision,3);
+  }
 });
 
 test('partial, damaged and stale cached objects cannot replace a verified candidate',()=>{
@@ -98,7 +126,7 @@ test('exact metadata, child changes and access revocation block stale selection 
   const old = fixture(), fresh = fixture('B'), a = old.snapshot(), b = fresh.snapshot();
   assert.throws(()=>verify({...a,metadata:b.metadata}),/Unverified source/);
   const candidate = verify(a), {select,readback} = localSelector();
-  const active = select(verify(b),0);
+  const next = verify(b), active = select(next,0);
   const child = old.versions.get(old.root.sources.committee_assignments.url);
   child.etag = '"changed"';
   assert.throws(()=>select(candidate,1),/Source changed/);
@@ -107,7 +135,8 @@ test('exact metadata, child changes and access revocation block stale selection 
   assert.throws(()=>select(candidate,1),/access revoked/);
   assert.deepEqual(readback(),active);
   fresh.selected.joins[0].directions.reverse.available = false;
-  assert.throws(readback,/metadata changed/);
+  assert.deepEqual(readback(),active);
+  assert.throws(()=>next.recheck(),/metadata changed/);
   assert.throws(()=>verify(b),/Unverified relationship/);
   assert.equal(select(undefined,1).manifest,undefined);
 });
@@ -140,7 +169,7 @@ test('even correctly rehashed releases must satisfy the public schema, directory
     [f=>f.blocks['fec_candidate_history.candidate_id'].records.pop(),/Incomplete pages/],
     [f=>f.blocks['committee_assignments.system_code'].records[0][1].rows[0].row.position='mixed',/mismatched link/],
     [f=>f.blocks['committee_assignments.system_code'].records[0][1].rows[0].row.private='hidden',/public row/],
-    [f=>f.blocks['committee_assignments.system_code'].records=[],/Missing or excess/],
+    [f=>f.blocks['committee_assignments.system_code'].records=[],/Missing list rows/],
   ]) {
     const f = fixture();
     mutate(f);
@@ -155,4 +184,57 @@ test('only verified candidates can cross the selector and public receipts cannot
   assert.throws(()=>candidate.roots.committees=sha('stale'),TypeError);
   f.versions.get(candidate.sources.committee_assignments.url).etag = '"changed"';
   assert.throws(()=>select(candidate,0),/Source changed/);
+});
+
+test('zero counts and empty pages cannot hide a known assignment',()=>{
+  const f = fixture();
+  f.counts['committee_assignments.system_code'] = 0;
+  f.blocks['committee_assignments.system_code'].records = [];
+  assert.throws(()=>verify(f.snapshot()),/Missing relationship link/);
+});
+
+test('an unlinked row cannot replace a known child even when the count agrees',()=>{
+  const f = fixture();
+  const entry = f.blocks['committee_assignments.system_code'].records[0][1].rows[0];
+  entry.row.bioguide_id = null;
+  entry.linkable = false;
+  assert.throws(()=>verify(f.snapshot()),/Missing relationship link/);
+});
+
+test('each relationship checks its own prepared parents, including committee self-joins',()=>{
+  for (const id of ['committee_assignments','committees']) {
+    const f = fixture(), name = id+'.parent_system_code';
+    const child = id === 'committees' ? f.parent : f.child;
+    function snapshot(code) {
+      child.parent_system_code = code;
+      f.blocks['committee_assignments.system_code'].records[0][1].rows[0].row = structuredClone(f.child);
+      return f.snapshot();
+    }
+    verify(snapshot('unprepared'));
+    assert.throws(()=>verify(snapshot('C')),/Missing relationship link/);
+    f.counts[name] = 1;
+    f.blocks[name].records.push([pageKey('C'),{count:1,rows:[{row:child,linkable:true}]}]);
+    verify(snapshot('C'));
+  }
+});
+
+test('CLI refuses a candidate directory containing unreferenced files',t=>{
+  const dir = mkdtempSync(join(tmpdir(),'profile-release-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const objects = join(dir,'objects'), selected = join(dir,'selected.json');
+  const f = fixture(), snapshot = f.snapshot();
+  mkdirSync(objects);
+  writeFileSync(selected,snapshot.metadata());
+  for (const [id,bytes] of f.files) writeFileSync(join(objects,id+'.json'),bytes);
+  const cli = fileURLToPath(new URL('./profile-release/verify.mjs',import.meta.url));
+  const run = ()=>spawnSync(process.execPath,[cli,snapshot.manifest,selected,objects],{encoding:'utf8'});
+  const clean = run();
+  assert.equal(clean.status,0,clean.stderr);
+  for (const file of ['private.json',sha('{}')+'.json']) {
+    writeFileSync(join(objects,file),'{}');
+    const dirty = run();
+    assert.notEqual(dirty.status,0);
+    assert.match(dirty.stderr,/Unreferenced/);
+    rmSync(join(objects,file));
+  }
 });

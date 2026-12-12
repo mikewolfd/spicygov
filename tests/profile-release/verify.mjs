@@ -3,7 +3,7 @@
  */
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {closeSync, constants, fstatSync, openSync, readFileSync} from 'node:fs';
+import {closeSync, constants, fstatSync, openSync, readdirSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {build} from 'esbuild';
@@ -99,9 +99,11 @@ function identity(table,row) {
 
 function validatePayloads(root,tables,load) {
   const stats = {}, links = new Map(), totals = new Map();
+  // Defer parent membership checks until all native records are known, including self-joins.
+  const references = new Map(policy.relations.map(r=>[listId(r),new Map()]));
   for (const id of names) {
     const table = tables[id], relations = policy.relations.filter(r=>r.parent === id);
-    const counts = relations.map(listId);
+    const counts = relations.map(listId), parents = policy.relations.filter(r=>r.child === id);
     const native = new Map();
     if (lists.some(r=>r.child === id)) links.set(id,native);
     for (const name of counts) totals.set(name,new Map());
@@ -110,10 +112,14 @@ function validatePayloads(root,tables,load) {
       assert(shape(item,['row','counts']) && identity(table,item.row) === key && shape(item.counts,counts),
         'Invalid record '+id);
       if (links.has(id)) native.set(key,sha(JSON.stringify(item.row)));
+      for (const rel of parents) {
+        const value = item.row[rel.field];
+        if (value !== null) references.get(listId(rel)).set(key,value);
+      }
       for (const rel of relations) {
         const name = listId(rel), count = item.counts[name];
         assert(size(count) && count <= tables[rel.child].rows,'Invalid count '+name);
-        if (count) totals.get(name).set(item.row[policy.tables[id].key[0]],count);
+        totals.get(name).set(item.row[policy.tables[id].key[0]],count);
       }
       records++;
     });
@@ -149,9 +155,14 @@ function validatePayloads(root,tables,load) {
       pages++;
       rows += item.rows.length;
     });
-    assert(rows <= table.rows && (!expected || groups.size === expected.size),'Missing or excess list rows '+name);
+    assert(rows <= table.rows,'Excess list rows '+name);
     for (const {count,rows} of groups.values()) assert(count === rows,'Incomplete pages '+name);
-    if (!expected) assert(seen.size === native.size,'Missing group links '+name);
+    if (expected) {
+      for (const [value,count] of expected) assert(!count || groups.has(value),'Missing list rows '+name);
+      for (const [key,value] of references.get(name)) {
+        if (expected.has(value)) assert(seen.has(key),'Missing relationship link '+name);
+      }
+    } else assert(seen.size === native.size,'Missing group links '+name);
     stats[name] = {pages,rows};
   }
   return stats;
@@ -161,7 +172,7 @@ function validatePayloads(root,tables,load) {
  * metadata() is the observed selected file. Tests can replace its version observations
  * separately via head(url), representing a fresh status, ETag and length check.
  */
-export function verify({manifest,metadata,object,head}) {
+export function verify({manifest,metadata,object,head,inventory}) {
   const selectedBytes = metadata(), selectedSha256 = sha(selectedBytes);
   const selected = parseExact(decode(selectedBytes),true);
   const digests = new Set();
@@ -178,6 +189,11 @@ export function verify({manifest,metadata,object,head}) {
   const tables = validateSelection(root,selected);
   const stats = validatePayloads(root,tables,load);
   function current() {
+    if (inventory) {
+      const files = inventory();
+      assert(files.length === digests.size && files.every(file=>file.endsWith('.json') && digests.has(file.slice(0,-5))),
+        'Unreferenced or missing object in candidate directory');
+    }
     assert(sha(metadata()) === selectedSha256,'Selected metadata changed');
     if (head) for (const {url,etag,byteSize} of Object.values(root.sources)) {
       const response = head(url);
@@ -206,8 +222,8 @@ export function verify({manifest,metadata,object,head}) {
 // a writer from the first A must lose even after a switch from A to B and back.
 export function localSelector() {
   let active, revision = 0, uncertain = false;
+  // Reading the selector must remain possible even when the selected objects are unavailable.
   function readback() {
-    active?.recheck();
     uncertain = false;
     return {revision,manifest:active?.manifest,selectedSha256:active?.selectedSha256};
   }
@@ -220,13 +236,14 @@ export function localSelector() {
     revision++;
     uncertain = loseAck;
     if (uncertain) throw Error('Write acknowledgement lost');
+    active?.recheck();
     return readback();
   }
   return {select,readback};
 }
 
 function local(manifest,selected,objects) {
-  return verify({manifest, metadata:()=>readFileSync(selected), object(id) {
+  return verify({manifest, metadata:()=>readFileSync(selected), inventory:()=>readdirSync(objects), object(id) {
     const fd = openSync(join(objects,id+'.json'),constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const stat = fstatSync(fd);
