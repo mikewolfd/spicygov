@@ -17,9 +17,8 @@ export function ProfilePage(props: ProfilePageProps) {
     const saved = window.history.state?.profileSection;
     return saved?.href === route.href && saved?.generation === table?.artifactDigest ? saved.id : undefined;
   });
-  const initial = sections.find(s => route.kind === 'collection' ||
-    (s.id === 'member_terms' && s.table.bytes <= 512 * 1024 && s.table.rows <= 250000 && s.table.members.length === 1));
-  const active = sections.find(s => s.id === selected) ?? initial;
+  // Record pages read a related table only after the reader selects it.
+  const active = route.kind === 'collection' ? sections[0] : sections.find(s => s.id === selected);
   const target = active?.unavailable ? undefined : active;
   const identity = JSON.stringify(['href' in route && route.href, table?.artifactDigest, target && sectionBinding(target)]);
   // Invalidate only the result and cursor. Keep the section controls mounted for keyboard users.
