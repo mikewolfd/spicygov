@@ -1,0 +1,77 @@
+import { useEffect, useRef, useState } from 'react';
+import { ProfileView } from './profiles/profile-view';
+import { profileSections, sectionBinding, sectionRequest, type Section } from '../lib/profile-sections';
+import type { ProfilePageProps, SectionPage } from '../lib/profile-types';
+import type { Dataset } from '../lib/catalog';
+
+type Position = {cursor: number; previous: number[]; pinned?: Dataset};
+const start: Position = {cursor: 0, previous: []};
+
+// Remount the pager whenever either endpoint or the selected navigation rule changes.
+export function ProfilePage(props: ProfilePageProps) {
+  const {route, collection, row, table, lookup, busy, error} = props;
+  const ready = !busy && !error && (route.kind === 'collection' || lookup?.status === 'found');
+  const sections = ready ? profileSections(collection, route, row) : [];
+  const [selected, select] = useState<string>();
+  const initial = sections.find(s => route.kind === 'collection' ||
+    (s.id === 'member_terms' && s.table.bytes <= 512 * 1024 && s.table.rows <= 250000 && s.table.members.length === 1));
+  const active = sections.find(s => s.id === selected) ?? initial;
+  const target = active?.unavailable ? undefined : active;
+  const identity = JSON.stringify(['href' in route && route.href, table?.artifactDigest, target && sectionBinding(target)]);
+  return <SectionReader key={identity} owner={props} sections={sections} target={target} select={select}/>;
+}
+
+function SectionReader({owner, sections, target, select}: {
+  owner: ProfilePageProps; sections: Section[]; target?: Section; select: (id: string) => void;
+}) {
+  const [position, move] = useState<Position>(start);
+  const [page, show] = useState<SectionPage>();
+  const next = useRef<Position | undefined>(undefined);
+  const cancel = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (!target) return;
+    const controller = new AbortController();
+    const {signal} = controller;
+    let worker: Worker | undefined;
+    const empty: SectionPage = {id: target.id, status: 'loading', rows: [], done: false,
+      progress: position.cursor, hasPrevious: position.previous.length > 0};
+    const dispose = () => {
+      controller.abort();
+      worker?.terminate();
+    };
+    const finish = (result: SectionPage) => {
+      if (signal.aborted) return;
+      dispose();
+      show(result);
+    };
+    cancel.current = () => finish({...empty, status: 'stopped'});
+    next.current = undefined;
+    show(empty);
+    sectionRequest(target, position.cursor, position.pinned, signal).then(request => {
+      if (signal.aborted) return;
+      worker = new Worker(new URL('../lib/parquet.worker.ts', import.meta.url), {type: 'module'});
+      worker.onerror = () => finish({...empty, status: 'error', error: 'The record reader stopped.'});
+      worker.onmessage = ({data}) => {
+        if (signal.aborted) return;
+        if (data.type === 'progress') show({...empty, progress: data.scanned});
+        if (data.type === 'error') finish({...empty, status: 'error', error: data.message});
+        if (data.type === 'result') {
+          if (!data.done) next.current = {cursor: data.cursor, pinned: request.table,
+            previous: [...position.previous, position.cursor]};
+          finish({...empty, status: 'ready', rows: data.rows, done: data.done, progress: data.cursor});
+        }
+      };
+      worker.postMessage(request);
+    }).catch(e => finish({...empty, status: 'error', error: e.message}));
+    return dispose;
+  }, [position]); // target is fixed for the lifetime of this keyed reader.
+
+  return <ProfileView {...owner} sections={sections} page={page} onSelect={select}
+    onStopSection={() => cancel.current()} onRetrySection={() => move({...start})}
+    onNext={() => {if (next.current) move(next.current);}}
+    onPrevious={() => {
+      const previous = position.previous.at(-1);
+      if (previous !== undefined) move({cursor: previous, previous: position.previous.slice(0,-1),
+        pinned: position.pinned});
+    }}/>;
+}
