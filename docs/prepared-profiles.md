@@ -1,6 +1,6 @@
-# Prepared member and bill profiles
+# Prepared profiles
 
-This opt-in build puts a verified summary, related counts and dated records on the first screen of an Explorer profile. An ordinary build keeps the existing exact reader. A prepared hit supplies only the fields in [the public field list](../lib/prepared-fields.json). The drawer and full lists still use the original Parquet files.
+This opt-in build puts a verified summary, related counts and dated records on the first screen of an Explorer profile. An ordinary build keeps the existing exact reader. A prepared member or bill supplies only the fields in [the public field list](../lib/prepared-fields.json). The drawer and expanded member and bill lists still use the original Parquet files.
 
 ## Build a local candidate for every member and bill
 
@@ -79,3 +79,42 @@ Run `python3 -B tests/test_profile_blocks.py` and
 `node --test tests/profile-blocks*.test.mjs` from the project root.
 The integration test passes Python-generated blocks through the browser
 bundle under Node.
+
+## Prepare individual records and lists for other tables
+
+Version 3 adds an independent local switch for the [table policy](../lib/profile-table-policy.json).
+The policy names the approved fields, key order, groups and committee relationships.
+Both switches default to off. The member and bill switch continues to use its own files.
+
+Use the same tools and a separate working directory. Review the selected files and
+match them to local Parquet inputs as described above. Keep the selection and
+receipt private. Serve only the generated objects under the indicated path.
+
+```sh
+node scripts/profile_tables/select.mjs > "$WORK/tables.json"
+python3 -B scripts/profile_tables/generate.py --snapshot "$WORK/tables.json" \
+  --input "$INPUT" --output "$WORK/table-objects" > "$WORK/tables-receipt.json" &&
+manifest=$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1])).manifest' "$WORK/tables-receipt.json") &&
+VITE_PREPARED_TABLES_SHA256="$manifest" npm run build &&
+cp -R "$WORK/table-objects" dist/prepared-tables &&
+npm run preview
+```
+
+Use a new output directory for each run. The builder requires a single verified
+file per table and checks the approved relationships. The manifest ties the
+version 2 block indexes to the exact policy and file versions. Changing the
+policy requires rebuilding the objects and the app. Rebuild with the variable
+unset to return to ordinary lookup.
+
+Check individual keys, grouped results and linked rows against the selected files
+before using a candidate. The private receipt separates unique complete records,
+duplicates and incomplete keys. Counts include every matching row in publication
+order. Committee lists cover only uniquely identified committees. Candidate
+history groups by candidate ID. Registrations group by unique entity identifier.
+A registration without an electronic funds transfer indicator remains visible
+in the group with no individual link.
+
+Use **View record** for the full source row. A missing or damaged page restarts
+the ordinary reader from the beginning. A detected version change after a hit
+requires a catalog reload. An empty index alone cannot establish a missing record.
+Test the build with `python3 -B tests/test_profile_tables.py` and `npm test`.
