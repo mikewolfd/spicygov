@@ -71,7 +71,12 @@ async function lookup(collection: Collection, table: Dataset, manifest: string, 
   const value = await readProfileBlock(index, id, key, (id,s) => loadBytes(id,s,'prepared-tables'),
     signal, {integerReferences:true,maxBlocks:3});
   if (!value) return;
-  const checks = await Promise.all([...sources].map(([name,t]) => current(t,etags[name],signal,afterHit)));
+  // A network failure must not mask a different source reporting a change.
+  const checks = await Promise.all([...sources].map(([name,t]) =>
+    current(t,etags[name],signal,afterHit).catch(error => {
+      if (error instanceof PublicationChanged) throw error;
+      return false;
+    })));
   if (!signal.aborted && checks.every(Boolean)) return {value,sources,etags};
 }
 
@@ -134,7 +139,7 @@ export async function readPreparedPage(collection: Collection, section: ProfileS
     }
     return {rows:records,linkable,count,offset,done:offset + rows.length === count,etag:result.etags[table.id]};
   } catch (error) {
-    if (error instanceof PublicationChanged) throw error;
+    if (expected !== undefined && error instanceof PublicationChanged) throw error;
     return;
   }
 }

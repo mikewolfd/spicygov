@@ -8,6 +8,10 @@ import type { Dataset } from '../lib/catalog';
 type Position = {cursor: number; previous: number[]; pinned?: Dataset; prepared?: {count:number; etag:string}};
 const start: Position = {cursor: 0, previous: []};
 
+function withVersion(table: Dataset, etag: string): Dataset {
+  return {...table, members:[{...table.members[0], etag}]};
+}
+
 // Explorer keys this component by the requested identity and source publication.
 export function ProfilePage(props: ProfilePageProps) {
   const {route, collection, row, table, lookup, busy, error} = props;
@@ -26,7 +30,8 @@ export function ProfilePage(props: ProfilePageProps) {
   const manifest = target?.preparedIndex && (route.kind === 'collection' || expected !== undefined)
     ? props.tableManifest : undefined;
   const relatedVersion = target && expected !== undefined ? props.preparedTable?.etags?.[target.table.id] : undefined;
-  const identity = JSON.stringify([manifest, expected, relatedVersion, previewVersion, 'href' in route && route.href, table?.artifactDigest, target && sectionBinding(target)]);
+  const parentVersion = table && relatedVersion ? props.preparedTable?.etags?.[table.id] : undefined;
+  const identity = JSON.stringify([manifest, expected, parentVersion, relatedVersion, previewVersion, 'href' in route && route.href, table?.artifactDigest, target && sectionBinding(target)]);
   // Invalidate only the result and cursor. Keep the section controls mounted for keyboard users.
   const [requestPosition, setPosition] = useState({identity, position: start});
   const position = requestPosition.identity === identity ? requestPosition.position : start;
@@ -76,9 +81,9 @@ export function ProfilePage(props: ProfilePageProps) {
         show(empty);
       }
       const etag = position.prepared?.etag ?? relatedVersion ?? previewVersion;
-      const pinned = scan.pinned ?? (etag ? {...target.table,
-        members:[{...target.table.members[0], etag}]} : undefined);
-      const request = await sectionRequest(target, scan.cursor, pinned, signal);
+      const pinned = scan.pinned ?? (etag ? withVersion(target.table,etag) : undefined);
+      const parent = table && parentVersion ? withVersion(table,parentVersion) : undefined;
+      const request = await sectionRequest(target, scan.cursor, pinned, signal, parent);
       if (signal.aborted) return;
       worker = new Worker(new URL('../lib/parquet.worker.ts', import.meta.url), {type: 'module'});
       worker.onerror = () => finish({...empty, status: 'error', error: 'The record reader stopped.'});

@@ -45,8 +45,10 @@ function fixture(t) {
   t.mock.method(globalThis,'fetch',async (url,options)=>{
     if (options.method === 'HEAD') {
       heads.push(url);
+      if (url === status.offline) throw new TypeError('Network unavailable');
       return new Response(null,{status:status.code,headers:{etag:status.etag,'content-length':'123'}});
     }
+    if (status.reject && files.has(url) && status.reject === JSON.parse(files.get(url)).version) return new Response(null,{status:412});
     return new Response(files.get(url),{status:files.has(url)?200:404});
   });
   const block = (table,key,value) => {
@@ -142,4 +144,36 @@ test('FEC pages preserve order, require the exact group and compare totals acros
   status.code=200;
   rows[10].row.candidate_id='S456';
   assert.equal(await get(),undefined);
+});
+
+test('a changed committee source takes precedence over a concurrent network error',async t=>{
+  const {sections,page,status,table}=fixture(t);
+  const values={system_code:'hsag00'};
+  const choices=sections('profile','committees',values,fields('committees',values));
+  const seats=choices.find(s=>s.label==='Subcommittee seats');
+  const data={count:1,rows:[{row:fields('committee_assignments',{parent_system_code:'hsag00'}),linkable:false}]};
+  const get=()=>page(seats,0,data,1);
+  for (const offline of ['committee_assignments','committees']) {
+    status.offline=table(offline).members[0].url;
+    status.code=200;
+    status.etag='"verified"';
+    assert.equal(await get(),undefined);
+    status.code=412;
+    await assert.rejects(get(),/Reload the catalog/);
+    status.code=200;
+    status.etag='"changed"';
+    await assert.rejects(get(),/Reload the catalog/);
+  }
+});
+
+for (const version of [3,2]) test('HTTP 412 on the prepared '+(version===3?'manifest':'block')+' requires reload after a hit',async t=>{
+  const {sections,page,status}=fixture(t);
+  const id='fec_candidate_history';
+  const [group]=sections('collection',id,{candidate_id:'S123'},null);
+  const rows=Array.from({length:11},(_,i)=>({linkable:true,row:fields(id,{candidate_id:'S123',cycle:2000+i*2})}));
+  const first=()=>page(group,0,{count:11,rows:rows.slice(0,10)});
+  const {count}=await first();
+  status.reject=version;
+  await assert.rejects(page(group,1,{count,rows:rows.slice(10)},count),/Reload the catalog/);
+  assert.equal(await first(),undefined);
 });

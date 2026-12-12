@@ -4,7 +4,7 @@ import { count, pretty, publicationDate, tableMetadataMessage, type Dataset, typ
 import { requiresCatalogReload } from '../../lib/reader';
 import { makeHref } from '../../lib/explorer-location';
 import { ProfileReferences } from './profile-references';
-import { profileRoute } from '../../lib/profile-keys';
+import { profileForRow, profileRoute } from '../../lib/profile-keys';
 import type { ProfileViewProps } from '../../lib/profile-types';
 import { chamber, committeeRole, joined, ProfileLink, RecordLink, registrationSummary, relatedHref, text } from './record-links';
 
@@ -81,10 +81,26 @@ function Overview({sections, previews, collection, table, onNavigate, onSelect}:
   </div>;
 }
 
+// Prepared pages carry table-wide uniqueness checks. On a worker page we can
+// still rule out keys that occur more than once among the visible records.
+function visibleLinks(table: Dataset, rows: Row[]) {
+  const counts = new Map<string,number>();
+  const keys = rows.map(row => {
+    const route = profileForRow(table,row);
+    if (route.kind !== 'profile') return;
+    counts.set(route.href,(counts.get(route.href) ?? 0) + 1);
+    return route.href;
+  });
+  return keys.map(key => key === undefined || counts.get(key) === 1);
+}
+
 function Connections(props: ProfileViewProps) {
   const {sections, page, onSelect, onStopSection, onPrevious, onNext, onRetrySection, collection, onNavigate} = props;
   const active = sections.find(s => s.id === page?.id);
   if (!sections.length) return <p>No additional lists are available in this release.</p>;
+  const reload = requiresCatalogReload(page?.error);
+  const showChoices = props.route.kind !== 'collection' && !(props.preparedTable && reload);
+  const links = active && page && (page.linkable ?? visibleLinks(active.table,page.rows));
   const choices = sections.map(section => {
     const total = section.preparedIndex && !section.unavailable &&
       (page?.id !== section.id || page.count !== undefined)
@@ -97,11 +113,11 @@ function Connections(props: ProfileViewProps) {
   });
   const visible = 6;
   return <section className="profile-related" aria-label="Related records">
-    {props.route.kind !== 'collection' && <div className="profile-choices">
+    {showChoices && <div className="profile-choices">
       {props.previews && <button type="button" aria-pressed={!page} onClick={() => onSelect('')}>Overview</button>}
       {choices.slice(0, visible)}
     </div>}
-    {choices.length > visible && <details className="profile-more">
+    {showChoices && choices.length > visible && <details className="profile-more">
       <summary>More connections ({choices.length - visible})</summary>
       <div className="profile-choices">{choices.slice(visible)}</div>
     </details>}
@@ -110,17 +126,17 @@ function Connections(props: ProfileViewProps) {
       <p className="profile-muted">{props.route.kind === 'collection' ? 'Showing matching records in publication order' :
         active.table.label + ' · ' + publicationDate(active.table.published)}</p>
       {props.route.kind !== 'collection' && tableMetadataMessage(active.table.metadataState) && <p className="profile-muted">{tableMetadataMessage(active.table.metadataState)}</p>}
-      {page.restarted && <p role="status">The saved page was unavailable. Checking from the first record.</p>}
+      {page.restarted && !reload && <p role="status">The saved page was unavailable. Checking from the first record.</p>}
       {page.count !== undefined && page.offset !== undefined && <p className="profile-muted">
         {count(page.offset + 1)}–{count(page.offset + page.rows.length)} of {count(page.count)} {page.count === 1 ? 'record' : 'records'}
       </p>}
       {page.status === 'loading' ? <div role="status">Checking records · {count(page.progress)} rows scanned <button className="profile-btn" onClick={onStopSection}>Stop</button></div>
         : page.status !== 'ready' ? <div role="status">{page.error || (page.status === 'stopped' ? 'Read stopped.' : 'Records could not be loaded.')}{' '}
-          {requiresCatalogReload(page.error)
+          {reload
             ? <button className="profile-btn" onClick={() => window.location.reload()}>Reload catalog</button>
             : <button className="profile-btn" onClick={onRetrySection}>Retry</button>}</div>
         : <>
-          <ul>{page.rows.map((row,i) => <RecordLink key={i} row={row} table={active.table} linkable={page.linkable?.[i]} origin={props.table?.id} collection={collection} onNavigate={onNavigate}/>)}</ul>
+          <ul>{page.rows.map((row,i) => <RecordLink key={i} row={row} table={active.table} linkable={links?.[i]} origin={props.table?.id} collection={collection} onNavigate={onNavigate}/>)}</ul>
           {!page.rows.length && <p role="status">{!page.done ? 'No matches in this window. Continue checking.' :
             page.hasPrevious ? 'No matches on this last page.' : 'No matching records in this publication.'}</p>}
           {(page.hasPrevious || !page.done) && <div className="profile-pages">

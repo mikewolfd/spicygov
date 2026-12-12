@@ -177,11 +177,14 @@ export function sectionBinding(section: Section): string {
 }
 
 /** Bind on the first read. All continuations use those same versions, even after Stop. */
-export async function sectionRequest(section: Section, cursor: number, pinned?: Dataset, signal?: AbortSignal): Promise<ReadRequest> {
+export async function sectionRequest(section: Section, cursor: number, pinned?: Dataset, signal?: AbortSignal,
+  parent?: Dataset): Promise<ReadRequest> {
   if (section.unavailable || (!section.filters.length && !section.connection)) throw Error('No qualified connection.');
   const table = pinned ?? await bindLookupMembers(await ensureTableMembers(section.table, signal), signal);
   signal?.throwIfAborted();
   if (!versionBound(table) || table.id !== section.table.id) throw Error('Reload the catalog to verify this publication.');
+  // The worker checks only the child. Renew the prepared parent before a fallback scan.
+  if (parent && parent.id !== table.id) await renewTableVersion(parent, signal);
   // A continuation can skip an entire earlier file. Validate those files as well.
   if (pinned && table.members.length > 1) await renewTableVersion(table, signal);
   signal?.throwIfAborted();

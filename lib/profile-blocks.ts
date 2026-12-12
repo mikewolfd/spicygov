@@ -1,3 +1,4 @@
+import {PublicationChanged} from './prepared-objects';
 import {parseExact} from './exact-json';
 import {exactTimestamp, filterKey} from './filter-values';
 
@@ -135,7 +136,8 @@ export async function readProfileBlock(table: string, root: string, key: string,
       depth += width;
       id = child;
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof PublicationChanged) throw error;
     return;
   }
 }

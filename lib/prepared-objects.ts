@@ -13,6 +13,7 @@ export async function loadBytes(id: string, signal?: AbortSignal, folder: 'prepa
   if (!hash(id)) return;
   signal?.throwIfAborted();
   const response = await fetch('/' + folder + '/' + id + '.json', {signal, redirect:'error'});
+  if (folder === 'prepared-tables' && response.status === 412) throw new PublicationChanged();
   if (response.status !== 200 || !response.body) return;
   const stream = response.body.getReader();
   const bytes = new Uint8Array(maxBytes);

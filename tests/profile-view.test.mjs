@@ -213,11 +213,30 @@ test('prepared profiles disclose selected fields and distinguish zero from an un
 
 test('unverified rows remain visible without profile links in publication order',()=>{
   const rows=['First','Second','Third'].map((name,i)=>({candidate_id:'FEC',cycle:i===2?'2024':'2022',name}));
-  const html=render({table:candidate,row:null,sections:[{table:candidate,id:candidate.id}],
+  const list=state=>render({table:candidate,row:null,sections:[{table:candidate,id:candidate.id}],
     route:{kind:'collection',id:candidate.id,href:'/?view=collection',filters:[{column:'candidate_id',value:'FEC'}]},
-    page:{...page,id:candidate.id,rows,linkable:[false,false,true],offset:10,count:13,hasPrevious:true}});
+    page:{...page,id:candidate.id,rows,...state}});
+  const html=list({linkable:[false,false,true],offset:10,count:13,hasPrevious:true});
   assert.match(html,/First.*Second.*Third/);
   assert.match(html,/11–13 of 13 records/);
   assert.equal(html.match(/view=profile/g)?.length,1);
   assert.doesNotMatch(html,/Latest/);
+  for(const state of [{restarted:true},{}]) {
+    const fallback=list(state);
+    assert.match(fallback,/First.*Second.*Third/);
+    assert.equal(fallback.match(/view=profile/g)?.length,1);
+    assert.match(fallback,/href="[^"]*2024[^"]*">Third/);
+  }
+});
+
+test('publication changes block other prepared lists, including cached zero counts',()=>{
+  const table=dataset('committees','system_code');
+  const row={system_code:'hsag00',name:'Agriculture'};
+  const counts={seats:10,subseats:7,subcommittees:0};
+  const sections=Object.keys(counts).map(id=>({id,table,label:id,preparedIndex:id}));
+  const html=render({table,row,lookup:undefined,preparedTable:{row,counts},sections,
+    route:{kind:'profile',id:table.id,filters:[{column:'system_code',value:'hsag00'}],href:'/?view=profile'},
+    page:{...page,id:'seats',status:'error',error:'The publication changed. Reload the catalog before reading records.'}});
+  assert.match(html,/>Reload catalog<\/button>/);
+  assert.doesNotMatch(html,/subseats|subcommittees|No matching records|>Retry</);
 });
