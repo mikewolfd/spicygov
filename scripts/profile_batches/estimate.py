@@ -1,7 +1,9 @@
 """Forecast a v2 record index from bounded samples. Never authorizes a build.
 
-Supply the inventory.mjs output and a JSON array of {id, artifactDigest, rows}.
-Each sample row has key (ordered strings or nulls) and extraBytes (incremental
+Supply the inventory.mjs output and a JSON array of {id, artifactDigest, member, rows}.
+The member is the sha256:<hex> digest of one file in the selected table. All
+rows must come from that file and fit the reported groupRows when supplied.
+Each sample row contains only key (ordered strings or nulls) and extraBytes (incremental
 UTF-8 JSON bytes for non-key display fields, including their names and syntax).
 Only record blocks are modeled. Relationships and lists require separate sizing.
 """
@@ -21,11 +23,31 @@ WORKSPACE = 2048 * MIB
 FREE_FLOOR = 8192 * MIB
 
 
+def valid_digest(value):
+    return isinstance(value, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", value) is not None
+
+
+def sample_rows(table, sample):
+    digest = sample.get("member")
+    matches = [m for m in table["members"] if m.get("sha256") == digest]
+    if not valid_digest(digest) or len(matches) != 1:
+        raise ValueError(f"Missing, stale or ambiguous sample member for {table['id']}")
+    file_rows = matches[0].get("rows")
+    group_rows = sample.get("groupRows", file_rows)
+    rows = sample.get("rows")
+    if (not isinstance(rows, list) or type(file_rows) is not int or type(group_rows) is not int
+            or not len(rows) <= group_rows <= file_rows <= table["rows"]):
+        raise ValueError(f"Inconsistent sample row count for {table['id']}")
+    return rows
+
+
 def measure(table, rows):
     names = [c["name"] for c in table["key"]]
     types = [c["type"] for c in table["key"]]
     sizes, prefixes, keys = [], Counter(), Counter()
     for row in rows:
+        if not isinstance(row, dict) or row.keys() != {"key", "extraBytes"}:
+            raise ValueError(f"Invalid sample row for {table['id']}")
         values, extra = row["key"], row["extraBytes"]
         if (type(extra) is not int or extra < 0 or not isinstance(values, list)
                 or len(values) != len(names) or any(v is not None and type(v) is not str for v in values)):
@@ -86,11 +108,10 @@ def estimate(inventory, samples):
         name = sample["id"]
         table = tables.get(name)
         if (not table or name in by_id or table["kind"] != "record"
-                or not re.fullmatch(r"sha256:[0-9a-f]{64}", table["artifactDigest"] or "")
-                or sample["artifactDigest"] != table["artifactDigest"]
-                or not isinstance(sample["rows"], list) or len(sample["rows"]) > table["rows"]):
+                or not valid_digest(table["artifactDigest"])
+                or sample.get("artifactDigest") != table["artifactDigest"]):
             raise ValueError(f"Unknown, duplicate, ineligible, stale or invalid sample for {name}")
-        by_id[name] = sample["rows"]
+        by_id[name] = sample_rows(table, sample)
 
     results = []
     for name, table in tables.items():

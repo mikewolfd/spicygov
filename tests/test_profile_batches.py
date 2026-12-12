@@ -8,12 +8,14 @@ module = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/profi
 blocks = module["blocks"]
 estimate = module["estimate"]
 digest = "sha256:" + "a" * 64
+first = dict(url="one.parquet", rows=1, byteSize=100, sha256="sha256:" + "c" * 64)
+second = dict(url="two.parquet", rows=3, byteSize=300, sha256="sha256:" + "d" * 64)
 table = dict(id="events", family="test", rows=4, bytes=400, artifactDigest=digest, metadataState="current",
-             members=[{}, {}], kind="record", reason="test", large=False, multipart=True,
+             members=[first, second], kind="record", reason="test", large=False, multipart=True,
              key=[dict(name="name", type="VARCHAR"), dict(name="seq", type="BIGINT")])
 inventory = dict(version=1, collectionSha256="b" * 64, tables=[table])
 row = dict(key=['"甲½', "0"], extraBytes=17)
-sample = dict(id="events", artifactDigest=digest, rows=[row])
+sample = dict(id="events", artifactDigest=digest, member=second["sha256"], rows=[row])
 
 
 class ProfileSizing(unittest.TestCase):
@@ -65,6 +67,28 @@ class ProfileSizing(unittest.TestCase):
         self.assertEqual([t["status"] for t in report["tables"]],
                          ["no-valid-sample-key", "empty-verify-footer", "ineligible", "ineligible", "unsampled"])
         self.assertFalse(any(t.get("forecast") for t in report["tables"]))
+
+    def test_reject_relabelled_sample_in_same_publication(self):
+        other = dict(table, id="expenses", members=[
+            dict(first, url="expenses1.parquet", sha256="sha256:" + "e" * 64),
+            dict(second, url="expenses2.parquet", sha256="sha256:" + "f" * 64),
+        ])
+        with self.assertRaisesRegex(ValueError, "expenses"):
+            estimate(dict(inventory, tables=[table, other]), [dict(sample, id="expenses")])
+
+    def test_bind_sample_to_one_file(self):
+        missing = sample.copy()
+        del missing["member"]
+        for invalid in (missing, dict(sample, member=None), dict(sample, member=digest),
+                        dict(sample, member=first["sha256"], rows=[row, row]),
+                        dict(sample, groupRows=4), dict(sample, groupRows=0),
+                        dict(sample, rows=[dict(row, member=first["sha256"])])):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                estimate(inventory, [invalid])
+        for invalid in ("invalid", first["sha256"]):
+            members = [first, dict(second, sha256=invalid)]
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                estimate(dict(inventory, tables=[dict(table, members=members)]), [dict(sample, member=invalid)])
 
     def test_reject_mismatched_samples(self):
         for samples in ([sample, sample], [dict(sample, artifactDigest="stale")], [dict(sample, id="unknown")],
