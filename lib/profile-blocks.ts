@@ -57,7 +57,9 @@ export function validJson(value: unknown): boolean {
     (!Number.isInteger(value) || Number.isSafeInteger(value));
   if (typeof value === 'string') return !/[\ud800-\udfff]/u.test(value);
   if (Array.isArray(value)) return value.every(validJson);
-  return !object(value) || Object.entries(value).every(([k,v]) => validJson(k) && validJson(v));
+  // parseExact marks fractional or out-of-range references with this reserved field.
+  return !object(value) || (!Object.hasOwn(value,'unsupportedJsonNumber') &&
+    Object.entries(value).every(([k,v]) => validJson(k) && validJson(v)));
 }
 
 function digest(value: unknown): value is string {

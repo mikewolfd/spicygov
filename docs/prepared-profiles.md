@@ -250,3 +250,49 @@ a verified target. Disable prepared reads if neither version qualifies.
 These checks make no remote writes and provide no evidence of hosted cache
 behavior or current access. Keep the trusted digest and source checks separate
 from the files being evaluated.
+
+## Local Parquet comparison
+
+Use this optional step only after verifying the existing JSON build against its
+selected sources. It takes the complete version 2 or 3 object directory and its
+independently pinned manifest. The conversion keeps the selected fields, source
+versions and related pages. It produces version 4 for members and bills or
+version 5 for the other tables. The ordinary build and existing JSON pins still
+work. The release selector above does not publish these versions.
+
+With PyArrow 23.0.0, set `WORK` to the original build directory and `manifest`
+to its verified SHA-256 digest. Choose a new local output directory. Run all
+three checks before using the candidate.
+
+```sh
+python3 -B scripts/profile_parquet/build.py --objects "$WORK/objects" \
+  --manifest "$manifest" --output "$WORK/packed" > "$WORK/packed.json" &&
+packed=$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1])).manifest' "$WORK/packed.json") &&
+python3 -B scripts/profile_parquet/verify.py --objects "$WORK/objects" \
+  --manifest "$manifest" --candidate "$packed" --output "$WORK/packed" &&
+node tests/profile-release/check-parquet.mjs "$packed" "$WORK/packed"
+```
+
+The writer sorts each index by its exact UTF-8 key and writes two required
+string columns, `key` and `payload`, with Zstandard level 6. The payload holds
+the existing compact JSON, including nested sections. The Python verifier
+checks every key and payload against the original, including empty indexes.
+The last command requests the first key of every group through the browser
+decoder with simulated local range responses. This exercises whole-group
+decoding and footer checks such as the declared compressed group size.
+
+Use the new digest in the corresponding build variable and copy only the
+packed objects to the matching directory after building.
+
+| Original | Build variable | Directory |
+| --- | --- | --- |
+| Version 2 | `VITE_PREPARED_PROFILES_SHA256` | `dist/prepared-profiles` |
+| Version 3 | `VITE_PREPARED_TABLES_SHA256` | `dist/prepared-tables` |
+
+The browser reads a manifest and one or two JSON directory objects. It then
+requests the footer and one row group in parallel and checks both SHA-256
+hashes. Each JSON object and each range has a 256 KiB limit. Enable gzip for
+JSON and serve Parquet unchanged with HTTP 206 and exact `Content-Range`
+headers. Test the actual server separately. A missing or invalid range
+before a hit sends the browser back to ordinary lookup. To roll back,
+rebuild with the previous JSON digests and matching object directories.

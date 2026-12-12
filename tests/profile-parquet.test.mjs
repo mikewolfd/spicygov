@@ -31,6 +31,7 @@ def sample(keys=[a,b,c,d], last='{}', nullable=False, stats=False):
     second=pq.read_metadata(pa.BufferReader(data)).row_group(1).column(0).data_page_offset
     return [base64.b64encode(data).decode(),second]
 print(json.dumps(dict(ok=sample(),duplicate=sample([a,b,c,c]),unordered=sample([a,b,c,b]),
+    fraction=sample(last='{"n":0.5}'), overflow=sample(last='{"n":18446744073709551616}'),
     malformed=sample(last='{"n":0,"n":1}'), unsafe=sample(last='{"n":9007199254740993}'),
     nullable=sample(nullable=True),statistics=sample(stats=True),
     huge=sample(last=json.dumps(dict(text='X'*262144))))))

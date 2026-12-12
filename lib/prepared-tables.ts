@@ -53,7 +53,7 @@ async function lookup(collection: Collection, table: Dataset, manifest: string, 
   if (signal.aborted || !hash(manifest) || !roots.includes(index) ||
       !relations.every(relation => qualified(collection, relation))) return;
   const root = await loadObject(manifest, signal, 'prepared-tables');
-  if (!shape(root,['version','policy','sources','roots']) || root.version !== 3 ||
+  if (!shape(root,['version','policy','sources','roots']) || (root.version !== 3 && root.version !== 5) ||
       root.policy !== await sha256(new TextEncoder().encode(JSON.stringify(policy))) ||
       !shape(root.sources,names) || !shape(root.roots,roots) || !Object.values(root.roots).every(hash)) return;
   const id = root.roots[index];
@@ -74,8 +74,10 @@ async function lookup(collection: Collection, table: Dataset, manifest: string, 
     sources.set(name,selected);
     etags[name] = source.etag;
   }
-  const value = await readProfileBlock(index, id, key, (id,s) => loadBytes(id,s,'prepared-tables'),
-    signal, {integerReferences:true,maxBlocks:3});
+  const value = root.version === 5
+    ? await (await import('./profile-parquet')).readParquetProfile(index, id, key, 'prepared-tables', signal)
+    : await readProfileBlock(index, id, key, (id,s) => loadBytes(id,s,'prepared-tables'),
+      signal, {integerReferences:true,maxBlocks:3});
   if (!value) return;
   if (await currentSources(sources.values(),etags,signal,afterHit)) return {value,sources,etags};
 }

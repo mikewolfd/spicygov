@@ -85,14 +85,14 @@ export async function readPreparedProfile(collection: Pick<Collection,'tables'|'
       tables.push({table:matches[0], etag:source.etag});
     }
     let record: unknown;
-    if (root.version === 2) {
+    if (root.version === 2 || root.version === 4) {
       if (!shape(root, ['version','policy','sources','roots']) || root.policy !== 'member-bill-1' ||
           !tableRoots(root.roots)) return;
       const key = canonicalKey(['VARCHAR'], [requested]);
       if (!key) return;
-      // Counts and ordinals must be integer tokens. Reserve one of four reads for the manifest.
-      record = await readProfileBlock(id, root.roots[id], key, loadBytes, signal,
-        {integerReferences:true, maxBlocks:3});
+      record = root.version === 4
+        ? await (await import('./profile-parquet')).readParquetProfile(id, root.roots[id], key, 'prepared-profiles', signal)
+        : await readProfileBlock(id, root.roots[id], key, loadBytes, signal, {integerReferences:true, maxBlocks:3});
     } else {
       if (root.version !== 1 || !shape(root, ['version','sources','ranges']) ||
           !shape(root.ranges, Object.keys(children)) || !rangeKey(requested)) return;

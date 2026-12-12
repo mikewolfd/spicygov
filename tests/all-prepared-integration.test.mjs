@@ -4,9 +4,9 @@ import test from 'node:test';
 import {build} from 'esbuild';
 
 // Keep the actual CLI, its emitted bytes and the browser reader in one offline check.
-test('the all-key builder feeds exact member and fractional bill searches without a scan', async t => {
+for (const format of ['JSON','Parquet']) test(format + ' supports exact member and fractional bill searches without a scan', async t => {
   const result = spawnSync(process.env.SOURCE_CATALOG_PYTHON || 'python3', ['-B', '-c', `
-import json, runpy, subprocess, sys
+import base64, json, runpy, subprocess, sys
 fixture = runpy.run_path("tests/test_prepared_profiles.py")["PreparedProfiles"]()
 fixture.setUp()
 try:
@@ -30,7 +30,14 @@ try:
         sys.executable, "-B", "scripts/build-prepared-profiles.py", "--all",
         "--snapshot", str(snapshot), "--input", str(fixture.root), "--output", str(fixture.output)
     ]))
-    files = {p.name:p.read_text() for p in fixture.output.glob("*.json")}
+    output = fixture.output
+    if "${format}" == "Parquet":
+        output = fixture.root / "packed"
+        receipt = json.loads(subprocess.check_output([
+            sys.executable, "-B", "scripts/profile_parquet/build.py", "--objects", str(fixture.output),
+            "--manifest", receipt["manifest"], "--output", str(output)
+        ]))
+    files = {p.name:base64.b64encode(p.read_bytes()).decode() for p in output.iterdir()}
     print(json.dumps([json.loads(snapshot.read_text()), receipt["manifest"], files]))
 finally:
     fixture.tearDown()
@@ -53,7 +60,13 @@ finally:
       return new Response(null, {headers:{etag:file.etag, 'content-length':String(file.byteSize)}});
     }
     const body = files[url.slice('/prepared-profiles/'.length)];
-    return body ? new Response(body) : new Response('', {status:404});
+    if (!body) return new Response('', {status:404});
+    const bytes = Buffer.from(body, 'base64');
+    if (url.endsWith('.json')) return new Response(bytes);
+    const [, start, end] = /^bytes=(\d+)-(\d+)$/.exec(new Headers(options.headers).get('range'));
+    return new Response(bytes.subarray(+start, +end+1), {status:206, headers:{
+      'content-range':'bytes '+start+'-'+end+'/'+bytes.length, 'content-length':String(end-start+1)
+    }});
   });
   const memberRoute = resolveProfileInput(collection.tables, 'E000295');
   assert.equal(memberRoute.kind, 'profile');
@@ -66,7 +79,8 @@ finally:
     assert.equal(bill?.row.title, title);
     assert.deepEqual(profileForJoin(collection, route.id, sponsor, bill.row), memberRoute);
     const gets = reads.slice(start).filter(([, method]) => method === 'GET');
-    assert.equal(gets.length, title === 'Fraction' ? 4 : 3);
+    assert.equal(gets.length, format === 'Parquet' || title === 'Fraction' ? 4 : 3);
+    assert.equal(gets.filter(([url]) => url.endsWith('.parquet')).length, format === 'Parquet' ? 2 : 0);
     const actions = bill.sections.bill_actions;
     assert.equal(actions.count, title === 'Fraction' ? 4 : 0);
     assert.deepEqual(actions.rows.map(a => a.action_index), title === 'Fraction' ? [0n, 1n, 2n] : []);
@@ -75,5 +89,5 @@ finally:
   assert.equal(member?.row.name_first, 'Zoë');
   assert.equal(member.sections.congress_bills.count, 2);
   assert.equal(member.sections.member_terms.rows[0].term_index, 0n);
-  assert.ok(reads.every(([url, method]) => method === 'HEAD' || /^\/prepared-profiles\/[a-f0-9]{64}\.json$/.test(url)));
+  assert.ok(reads.every(([url, method]) => method === 'HEAD' || /^\/prepared-profiles\/[a-f0-9]{64}\.(json|parquet)$/.test(url)));
 });
