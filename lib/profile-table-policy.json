@@ -106,6 +106,199 @@
         "version_code": "VARCHAR",
         "printing_id": "VARCHAR"
       }
+    },
+    "cbo_ten_year_budget": {
+      "family": "cbo-data",
+      "key": [
+        "source_record_id"
+      ],
+      "fields": {
+        "source_record_id": "VARCHAR",
+        "variable": "VARCHAR",
+        "date": "VARCHAR",
+        "vintage": "VARCHAR",
+        "file_type": "VARCHAR",
+        "value_raw": "VARCHAR",
+        "unit": "VARCHAR",
+        "category": "VARCHAR",
+        "series_description": "VARCHAR"
+      }
+    },
+    "cbo_economic_projections": {
+      "family": "cbo-data",
+      "key": [
+        "source_record_id"
+      ],
+      "fields": {
+        "source_record_id": "VARCHAR",
+        "variable": "VARCHAR",
+        "date": "VARCHAR",
+        "vintage": "VARCHAR",
+        "file_type": "VARCHAR",
+        "value_raw": "VARCHAR",
+        "unit": "VARCHAR",
+        "category": "VARCHAR",
+        "series_description": "VARCHAR",
+        "estimate_type": "VARCHAR"
+      }
+    },
+    "cbo_automatic_stabilizers": {
+      "family": "cbo-data",
+      "key": [
+        "source_record_id"
+      ],
+      "fields": {
+        "source_record_id": "VARCHAR",
+        "variable": "VARCHAR",
+        "date": "VARCHAR",
+        "vintage": "VARCHAR",
+        "file_type": "VARCHAR",
+        "value_raw": "VARCHAR",
+        "unit": "VARCHAR",
+        "category": "VARCHAR",
+        "series_description": "VARCHAR"
+      }
+    },
+    "cbo_revenue_detail": {
+      "family": "cbo-data",
+      "key": [
+        "source_record_id"
+      ],
+      "fields": {
+        "source_record_id": "VARCHAR",
+        "variable": "VARCHAR",
+        "date": "VARCHAR",
+        "vintage": "VARCHAR",
+        "file_type": "VARCHAR",
+        "value_raw": "VARCHAR",
+        "unit": "VARCHAR",
+        "category": "VARCHAR",
+        "series_description": "VARCHAR",
+        "estimate_type": "VARCHAR",
+        "section": "VARCHAR",
+        "variable_note": "VARCHAR"
+      }
+    },
+    "cbo_trust_fund": {
+      "family": "cbo-data",
+      "key": [
+        "source_record_id"
+      ],
+      "fields": {
+        "source_record_id": "VARCHAR",
+        "variable": "VARCHAR",
+        "date": "VARCHAR",
+        "vintage": "VARCHAR",
+        "file_type": "VARCHAR",
+        "value_raw": "VARCHAR",
+        "unit": "VARCHAR",
+        "category": "VARCHAR",
+        "series_description": "VARCHAR"
+      }
+    },
+    "cbo_historical_budget": {
+      "family": "cbo-data",
+      "key": [
+        "source_record_id"
+      ],
+      "fields": {
+        "source_record_id": "VARCHAR",
+        "variable": "VARCHAR",
+        "date": "VARCHAR",
+        "vintage": "VARCHAR",
+        "file_type": "VARCHAR",
+        "value_raw": "VARCHAR",
+        "unit": "VARCHAR",
+        "category": "VARCHAR",
+        "series_description": "VARCHAR"
+      }
+    },
+    "cbo_historical_economic": {
+      "family": "cbo-data",
+      "key": [
+        "source_record_id"
+      ],
+      "fields": {
+        "source_record_id": "VARCHAR",
+        "variable": "VARCHAR",
+        "date": "VARCHAR",
+        "vintage": "VARCHAR",
+        "file_type": "VARCHAR",
+        "value_raw": "VARCHAR",
+        "unit": "VARCHAR",
+        "category": "VARCHAR",
+        "series_description": "VARCHAR"
+      }
+    },
+    "cbo_long_term_budget": {
+      "family": "cbo-data",
+      "key": [
+        "source_record_id"
+      ],
+      "fields": {
+        "source_record_id": "VARCHAR",
+        "variable": "VARCHAR",
+        "date": "VARCHAR",
+        "vintage": "VARCHAR",
+        "file_type": "VARCHAR",
+        "value_raw": "VARCHAR",
+        "unit": "VARCHAR",
+        "category": "VARCHAR",
+        "series_description": "VARCHAR"
+      }
+    },
+    "cbo_long_term_economic": {
+      "family": "cbo-data",
+      "key": [
+        "source_record_id"
+      ],
+      "fields": {
+        "source_record_id": "VARCHAR",
+        "variable": "VARCHAR",
+        "date": "VARCHAR",
+        "vintage": "VARCHAR",
+        "file_type": "VARCHAR",
+        "value_raw": "VARCHAR",
+        "unit": "VARCHAR",
+        "category": "VARCHAR",
+        "series_description": "VARCHAR",
+        "sex": "VARCHAR",
+        "age_group": "VARCHAR"
+      }
+    },
+    "cbo_potential_gdp": {
+      "family": "cbo-data",
+      "key": [
+        "source_record_id"
+      ],
+      "fields": {
+        "source_record_id": "VARCHAR",
+        "variable": "VARCHAR",
+        "date": "VARCHAR",
+        "vintage": "VARCHAR",
+        "file_type": "VARCHAR",
+        "value_raw": "VARCHAR",
+        "unit": "VARCHAR",
+        "category": "VARCHAR",
+        "series_description": "VARCHAR"
+      }
+    },
+    "cbo_tax_parameters": {
+      "family": "cbo-data",
+      "key": [
+        "source_record_id"
+      ],
+      "fields": {
+        "source_record_id": "VARCHAR",
+        "variable": "VARCHAR",
+        "date": "VARCHAR",
+        "vintage": "VARCHAR",
+        "file_type": "VARCHAR",
+        "value_raw": "VARCHAR",
+        "unit": "VARCHAR",
+        "category": "VARCHAR",
+        "series_description": "VARCHAR"
+      }
     }
   },
   "groups": {

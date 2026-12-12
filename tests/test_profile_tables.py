@@ -12,6 +12,23 @@ writer = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/profi
 policy = writer["POLICY"]
 build = writer["build"]
 
+# Keep the expected CBO public rows independent of the policy under test.
+CBO_DIMENSIONS = {
+    "cbo_ten_year_budget": {},
+    "cbo_economic_projections": dict(estimate_type="Projection"),
+    "cbo_automatic_stabilizers": {},
+    "cbo_revenue_detail": dict(estimate_type="Actual", section="Taxes", variable_note="See note 1"),
+    "cbo_trust_fund": {},
+    "cbo_historical_budget": {},
+    "cbo_historical_economic": {},
+    "cbo_long_term_budget": {},
+    "cbo_long_term_economic": dict(sex="Female", age_group="25–54"),
+    "cbo_potential_gdp": {},
+    "cbo_tax_parameters": {},
+}
+CBO_ROW = dict(source_record_id="0007", variable="Rate", date="2026Q3", vintage="2026-02", file_type="rates",
+               value_raw="-1.2500", unit="Percent", category="Economic", series_description=None)
+
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
@@ -41,15 +58,31 @@ def publication(folder):
             for i in range(11)
         ],
         "bill_summaries": [],
+        **{name: [dict(CBO_ROW, **dimensions)] for name, dimensions in CBO_DIMENSIONS.items()},
     }
+    economics = rows["cbo_long_term_economic"]
+    economics.extend([dict(economics[0], source_record_id="0008", file_type="lfp_rates"),
+                      dict(economics[0], source_record_id="0009", file_type="levels")])
+    # Conflicting observations share a source ID in the published revenue data.
+    revenue = rows["cbo_revenue_detail"]
+    revenue.extend([dict(revenue[0], source_record_id="0008", value_raw=value) for value in ("1.00", "2.00")])
     tables = []
     with duckdb.connect() as db:
         for name, spec in policy["tables"].items():
-            fields = dict(spec["fields"], private_field="VARCHAR")
+            fields = spec["fields"].copy()
+            if name in CBO_DIMENSIONS:
+                fields = dict.fromkeys(rows[name][0], "VARCHAR")
+                fields.update(value="DOUBLE", metadata_json="VARCHAR", source_file="VARCHAR")
+                for row in rows[name]:
+                    row.update(value=float(row["value_raw"]), metadata_json='{"note":"NEVER-EXPOSE"}',
+                               source_file="NEVER-EXPOSE")
+            fields["private_field"] = "VARCHAR"
             definitions = ", ".join(f"{k} {v}" for k, v in fields.items())
             db.execute(f"CREATE TABLE {name} ({definitions})")
             if rows[name]:
-                values = [[*map(row.get, spec["fields"]), "NEVER-EXPOSE"] for row in rows[name]]
+                for row in rows[name]:
+                    row["private_field"] = "NEVER-EXPOSE"
+                values = [[row.get(k) for k in fields] for row in rows[name]]
                 db.executemany(f"INSERT INTO {name} VALUES ({','.join('?' * len(fields))})", values)
             path = folder / (name + ".parquet")
             db.execute(f"COPY {name} TO ? (FORMAT PARQUET)", [str(path)])
@@ -107,6 +140,21 @@ class TableProfiles(unittest.TestCase):
             if "records" in root:
                 return dict(root["records"])
             return {k: v for child in root["children"].values() for k, v in blocks[child]["records"]}
+
+        self.assertEqual({n for n in descriptor["roots"] if n.startswith("cbo_")}, set(CBO_DIMENSIONS))
+        for name, dimensions in CBO_DIMENSIONS.items():
+            with self.subTest(table=name):
+                self.assertEqual(policy["tables"][name]["family"], "cbo-data")
+                self.assertEqual(policy["tables"][name]["key"], ["source_record_id"])
+                row = dict(CBO_ROW, **dimensions)
+                expected = {'["string:0007"]': {"row": row, "counts": {}}}
+                if name == "cbo_long_term_economic":
+                    for key, kind in (("0008", "lfp_rates"), ("0009", "levels")):
+                        expected[f'["string:{key}"]'] = {"row": dict(row, source_record_id=key, file_type=kind),
+                                                        "counts": {}}
+                self.assertEqual(entries(name), expected)
+                duplicates = 2 if name == "cbo_revenue_detail" else 0
+                self.assertEqual(receipt["stats"][name], dict(prepared=len(expected), incomplete=0, duplicateRows=duplicates))
 
         committees = entries("committees")
         self.assertEqual(set(committees), {'["string:A"]', '["string:B"]'})
