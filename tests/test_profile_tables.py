@@ -26,7 +26,7 @@ CBO_DIMENSIONS = {
     "cbo_potential_gdp": {},
     "cbo_tax_parameters": {},
 }
-CBO_ROW = dict(source_record_id="0007", variable="Rate", date="2026Q3", vintage="2026-02",
+CBO_ROW = dict(source_record_id="0007", variable="Rate", date="2026Q3", vintage="2026-02", file_type="rates",
                value_raw="-1.2500", unit="Percent", category="Economic", series_description=None)
 
 
@@ -60,6 +60,9 @@ def publication(folder):
         "bill_summaries": [],
         **{name: [dict(CBO_ROW, **dimensions)] for name, dimensions in CBO_DIMENSIONS.items()},
     }
+    economics = rows["cbo_long_term_economic"]
+    economics.extend([dict(economics[0], source_record_id="0008", file_type="lfp_rates"),
+                      dict(economics[0], source_record_id="0009", file_type="levels")])
     # Conflicting observations share a source ID in the published revenue data.
     revenue = rows["cbo_revenue_detail"]
     revenue.extend([dict(revenue[0], source_record_id="0008", value_raw=value) for value in ("1.00", "2.00")])
@@ -143,9 +146,15 @@ class TableProfiles(unittest.TestCase):
             with self.subTest(table=name):
                 self.assertEqual(policy["tables"][name]["family"], "cbo-data")
                 self.assertEqual(policy["tables"][name]["key"], ["source_record_id"])
-                self.assertEqual(entries(name), {'["string:0007"]': {"row": dict(CBO_ROW, **dimensions), "counts": {}}})
+                row = dict(CBO_ROW, **dimensions)
+                expected = {'["string:0007"]': {"row": row, "counts": {}}}
+                if name == "cbo_long_term_economic":
+                    for key, kind in (("0008", "lfp_rates"), ("0009", "levels")):
+                        expected[f'["string:{key}"]'] = {"row": dict(row, source_record_id=key, file_type=kind),
+                                                        "counts": {}}
+                self.assertEqual(entries(name), expected)
                 duplicates = 2 if name == "cbo_revenue_detail" else 0
-                self.assertEqual(receipt["stats"][name], dict(prepared=1, incomplete=0, duplicateRows=duplicates))
+                self.assertEqual(receipt["stats"][name], dict(prepared=len(expected), incomplete=0, duplicateRows=duplicates))
 
         committees = entries("committees")
         self.assertEqual(set(committees), {'["string:A"]', '["string:B"]'})
