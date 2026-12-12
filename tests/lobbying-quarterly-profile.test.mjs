@@ -479,7 +479,7 @@ const { outputFiles: [workerBundle] } = await build({
 
 // Run Explorer's full JSX and handlers with controlled workers and catalog snapshots.
 // Commit layout work immediately and let tests advance passive effects separately.
-function mountExplorer(location, collection, historyState = null) {
+function mountExplorer(location, collection, historyState = null, readProfile) {
   const require = createRequire(import.meta.url);
   const react = require('react');
   const requests = [], workers = [], history = [], hooks = [], layout = [], passive = [];
@@ -574,7 +574,7 @@ function mountExplorer(location, collection, historyState = null) {
     cursor = 0;
     dirty = false;
     rendering = true;
-    tree = Explorer();
+    tree = Explorer({readProfile});
     rendering = false;
     for (const effect of layout.splice(0)) effect();
   }
@@ -1649,4 +1649,50 @@ test('dismissing a restoring drawer cancels its pending read without reopening i
   assert.equal(worker.terminated, true);
   assert.equal(explorer.requests.length, count);
   assert.equal(explorer.view.sheet.props.open, false);
+});
+
+test('prepared reads replace only full profiles, cancel on Stop and discard stale child releases', async () => {
+  const member = {
+    id:'members', label:'Members', summary:'', metadataState:'current',
+    rows:2, members:[], columns:[{name:'bioguide_id', type:'VARCHAR'}],
+    recordIdentity:{basis:'declared_main_key',uniqueness:'unknown',columns:['bioguide_id']},
+  };
+  const data = version => ({tables:[member,{...member,id:'member_terms',artifactDigest:version}],joins:[]});
+  const start = readLocation('?' + new URLSearchParams({table:member.id,view:'profile',
+    where:JSON.stringify([{column:'bioguide_id',value:'E000295'}])}));
+  const pending = [];
+  const reader = (_c,_t,_f,signal) => new Promise(resolve => pending.push({signal,resolve}));
+  const prepared = {row:{bioguide_id:'E000295'},sections:{member_terms:{count:2,rows:[]}}};
+  const explorer = mountExplorer(start,data('first'),null,reader);
+  const flush = async () => {await new Promise(resolve=>setImmediate(resolve)); explorer.settle();};
+  assert.equal(explorer.requests.length,0);
+  explorer.setCollection(data('second'));
+  explorer.settle();
+  assert.equal(pending[0].signal.aborted,true);
+  pending[0].resolve(prepared);
+  await flush();
+  assert.equal(explorer.view.fullProfile.row,null);
+  pending[1].resolve(prepared);
+  await flush();
+  assert.equal(explorer.requests.length,0);
+  assert.deepEqual(explorer.view.fullProfile.previews,prepared.sections);
+  assert.equal(explorer.view.fullProfile.busy,false);
+  explorer.setCollection(data('third'));
+  explorer.settle();
+  assert.equal(explorer.view.fullProfile.previews,undefined);
+  explorer.view.fullProfile.onStop();
+  pending[2].resolve(undefined);
+  await flush();
+  assert.equal(explorer.requests.length,0);
+  assert.match(explorer.view.fullProfile.error,/stopped/);
+  explorer.view.fullProfile.onRetry();
+  explorer.settle();
+  pending[3].resolve(undefined);
+  await flush();
+  assert.equal(explorer.requests.length,1);
+  assert.equal(latestRead(explorer).request.type,'lookup');
+  const drawer = mountExplorer({id:member.id,view:'records',cursor:0,detail:true,
+    filters:[{column:'bioguide_id',value:'E000295'}]},data('first'),null,reader);
+  assert.equal(drawer.requests.length,1);
+  assert.equal(pending.length,4);
 });

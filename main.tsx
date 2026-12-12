@@ -1,5 +1,10 @@
 import { createRoot } from 'react-dom/client';
 import Explorer from './app/page';
+import { readPreparedProfile } from './lib/prepared-profiles';
 import './app/globals.css';
 import './components/profiles/profiles.css';
-createRoot(document.getElementById('root')!).render(<Explorer />);
+const manifest = import.meta.env.VITE_PREPARED_PROFILES_SHA256;
+createRoot(document.getElementById('root')!).render(
+  <Explorer readProfile={manifest ? (collection, table, filters, signal) =>
+    readPreparedProfile(collection, table, filters, manifest, signal) : undefined} />
+);

@@ -59,6 +59,27 @@ function BillSummary({row, table, collection, onNavigate}: ProfileViewProps & {r
   </>;
 }
 
+function Overview({sections, previews, collection, table, onNavigate, onSelect}: ProfileViewProps) {
+  return <div className="profile-overview">
+    {sections.map(section => {
+      const sample = previews?.[section.id];
+      if (!sample || section.unavailable) return null;
+      const {rows} = sample;
+      return <section key={section.id} className="profile-section">
+        <h2>{section.label}</h2>
+        <p className="profile-muted">{rows.length < sample.count ? 'Latest ' + rows.length + ' of ' : ''}
+          {count(sample.count)} {sample.count === 1 ? 'record' : 'records'} in the {publicationDate(section.table.published)} publication</p>
+        {section.table.metadataState !== table?.metadataState &&
+          <p className="profile-muted">{tableMetadataMessage(section.table.metadataState)}</p>}
+        <ul>{rows.map((row,i) => <RecordLink key={i} row={row} table={section.table} origin={table?.id}
+          collection={collection} onNavigate={onNavigate}/>)}</ul>
+        {rows.length < sample.count && <button type="button" className="profile-btn"
+          onClick={() => onSelect(section.id)}>Browse all {section.label.toLowerCase()}</button>}
+      </section>;
+    })}
+  </div>;
+}
+
 function Connections(props: ProfileViewProps) {
   const {sections, page, onSelect, onStopSection, onPrevious, onNext, onRetrySection, collection, onNavigate} = props;
   const active = sections.find(s => s.id === page?.id);
@@ -70,7 +91,10 @@ function Connections(props: ProfileViewProps) {
   </div>);
   const visible = 6;
   return <section className="profile-related" aria-label="Related records">
-    <div className="profile-choices">{choices.slice(0, visible)}</div>
+    <div className="profile-choices">
+      {props.previews && <button type="button" aria-pressed={!page} onClick={() => onSelect('')}>Overview</button>}
+      {choices.slice(0, visible)}
+    </div>
     {choices.length > visible && <details className="profile-more">
       <summary>More connections ({choices.length - visible})</summary>
       <div className="profile-choices">{choices.slice(visible)}</div>
@@ -93,7 +117,7 @@ function Connections(props: ProfileViewProps) {
             {!page.done && <button className="profile-btn" onClick={onNext}>Next</button>}
           </div>}
         </>}
-    </div> : <p className="profile-muted">Select a section to check linked records.</p>}
+    </div> : props.previews ? <Overview {...props}/> : <p className="profile-muted">Select a section to check linked records.</p>}
   </section>;
 }
 
@@ -121,7 +145,7 @@ function facts(table: Dataset, row: Row): Row {
 export function ProfileView(props: ProfileViewProps) {
   const {table,row,route,busy,lookup,progress,error,onNavigate,onRetry,onContinue,onStop} = props;
   const grouped = route.kind === 'collection';
-  if (busy || error || !table || !('href' in route) || (!grouped && (!row || lookup?.status !== 'found'))) {
+  if (busy || error || !table || !('href' in route) || (!grouped && (!row || (!props.previews && lookup?.status !== 'found')))) {
     const incomplete = lookup?.status === 'incomplete';
     const message = error || ('reason' in route ? route.reason :
       lookup?.status === 'missing' ? 'No record matches this ID in the current publication.' :

@@ -128,3 +128,17 @@ test('keep secondary connections discoverable and show the selected records outs
   const html = render({sections,page:{...page,id:'s7'}});
   assert.match(html,/Choice 5.*<summary>More connections \(2\)<\/summary>.*Choice 6.*Choice 7.*<\/details>.*<h2>Choice 7<\/h2>/);
 });
+
+test('a prepared overview shows publication counts, labels previews and preserves observed zero', () => {
+  const sponsored = {id:bills.id,label:'Sponsored bills',table:bills,filters:[]};
+  const rows = [1,2,3].map(i=>({bill_id:'119-s-'+i,title:'Bill '+i}));
+  const html = render({lookup:undefined, sections:[service,sponsored], previews:{
+    member_terms:{count:0,rows:[]}, congress_bills:{count:362,rows},
+  }});
+  assert.match(html,/0 records in the/);
+  assert.match(html,/Latest 3 of 362 records in the/);
+  assert.match(html,/Browse all sponsored bills/);
+  assert.match(html,/Bill 3/);
+  assert.doesNotMatch(html,/No service|Profile unavailable/);
+  assert.doesNotMatch(render({page,previews:{member_terms:{count:0,rows:[]}}}),/0 records in the/);
+});

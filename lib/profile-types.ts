@@ -1,4 +1,5 @@
 import type { Collection, Dataset, Filter, Row } from './catalog';
+import type { PreparedProfile } from './prepared-profiles';
 import type { LookupResult } from './record-lookup';
 import type { ProfileRoute } from './profile-keys';
 
@@ -11,6 +12,7 @@ export type ProfilePageProps = {
   busy: boolean;
   error: string;
   lookup?: LookupResult;
+  previews?: PreparedProfile['sections'];
   progress: number;
   onRetry: () => void;
   onContinue: () => void;

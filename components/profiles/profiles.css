@@ -72,6 +72,9 @@
 .profile-choices button[aria-pressed="false"] { color: #334b36; background: #edf2e9; }
 .profile-choices button[aria-pressed="false"]:hover { background: #dee9d8; }
 .profile-choices button:disabled, .profile-choices p { color: #667065; font-size: 13px; }
+.profile-overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 0 36px; }
+.profile-overview .profile-muted { margin-top: 4px; }
+.profile-overview .profile-btn { margin-top: 4px; }
 .profile-section { margin-top: 22px; }
 .profile-section li { padding: 14px 0; border-top: 1px solid var(--border); font-weight: 600; }
 .profile-section li p { font-weight: 400; margin-top: 4px; }

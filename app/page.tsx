@@ -2,6 +2,7 @@
 import { ProfilePage } from '../components/profile-page';
 import { IdSearch } from '../components/profiles/id-search';
 import { parseProfileHref, profileForJoin, profileForRow, type ProfileRoute } from '../lib/profile-keys';
+import type { PreparedProfile } from '../lib/prepared-profiles';
 import type { NavigateProfile } from '../lib/profile-types';
 import { SourceConnections } from '../components/source-connections';
 import { BillPrintingSource } from '../components/bill-printing-source';
@@ -87,6 +88,7 @@ import {
   recordDatasets,
   tableEyebrow,
   tableCountUnit,
+  type Collection,
   type Dataset,
   type Row,
   type Filter,
@@ -116,7 +118,10 @@ function ProfileLink({href, onNavigate, children}: {
   }}>{children}</a>;
 }
 
-export default function Explorer() {
+type ProfileReader = (collection: Collection, table: Dataset, filters: Filter[], signal: AbortSignal) =>
+  Promise<PreparedProfile | undefined>;
+
+export default function Explorer({readProfile}: {readProfile?: ProfileReader} = {}) {
   const [location, setLocation] = useState(() => readLocation()),
     [search, setSearch] = useState("");
   const [list, setList] = useState<{ binding: string; rows: Row[]; positions: number[]; done: boolean } | null>(null),
@@ -132,6 +137,7 @@ export default function Explorer() {
       busy: boolean;
       error?: string;
       lookup?: LookupResult;
+      previews?: PreparedProfile['sections'];
       progress?: number;
     } | null>(null),
     [connectionField, setConnectionField] = useState<string | null>(null),
@@ -154,6 +160,7 @@ export default function Explorer() {
   const [settledScanId, setSettledScanId] = useState(0);
   const locationRef = useRef(location);
   locationRef.current = location;
+  const pendingProfile = useRef<AbortController | null>(null);
   const lookupWorker=useRef<Worker|null>(null),lookupRunning=useRef(false);
   const listRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
@@ -172,9 +179,18 @@ export default function Explorer() {
   catalogRef.current = catalog;
   const table = profile && !('id' in profile) ? undefined : catalog.find(t => t.id === location.id),
     connections = table ? related(table.id, joins) : [];
+  // A prepared member also depends on the selected bills publication and vice versa
+  // for its links. Re-check previews if a contributing file or join changes.
+  const prepared = readProfile && profile?.kind === 'profile' && table &&
+    (table.id === 'members' || table.id === 'congress_bills');
+  const previewBinding = prepared && [
+    catalog.filter(t => ['members','member_terms','congress_bills','bill_actions'].includes(t.id))
+      .map(t => [subjectBinding(t), t.metadataState, t.recordIdentity]),
+    joins.filter(j => j.parent === table.id && ['member_terms','congress_bills','bill_actions'].includes(j.child)),
+  ];
   // A delayed lookup reply must never cross from one key to another in the same file.
   const activeBinding = table && profile && 'href' in profile
-    ? JSON.stringify([subjectBinding(table), table.recordIdentity, profile.href])
+    ? JSON.stringify([subjectBinding(table), table.recordIdentity, profile.href, previewBinding])
     : table ? subjectBinding(table) : undefined;
   const activeBindingRef = useRef(activeBinding);
   const locationBeforeReconciliation = useRef<LocationState | null>(null);
@@ -585,7 +601,7 @@ export default function Explorer() {
     w.terminate();
   }
   function stopLookup() {
-    if (lookupRunning.current) {
+    if (pendingProfile.current || lookupRunning.current) {
       disposeLookup();
       return;
     }
@@ -595,6 +611,8 @@ export default function Explorer() {
     w.onerror = null;
   }
   function disposeLookup() {
+    pendingProfile.current?.abort();
+    pendingProfile.current = null;
     const w = lookupWorker.current;
     if (!w) return;
     w.onmessage = null;
@@ -645,7 +663,20 @@ export default function Explorer() {
   }, [activeBinding, table?.id, table?.fecCompatibility?.sha256]);
   useEffect(() => {
     if (!location.detail && profile?.kind !== 'profile') return;
-    if (table && table.recordsAvailable !== false && table.metadataState !== 'loading') findRecord();
+    if (!table || table.recordsAvailable === false || table.metadataState === 'loading') return;
+    if (prepared && activeBinding) {
+      const controller = new AbortController();
+      pendingProfile.current = controller;
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(1500)]);
+      setRecord({binding: activeBinding, row: null, busy: true});
+      // Missing, expired or unverifiable summaries use the same exact lookup as the drawer.
+      readProfile(collection, table, profile.filters, signal).catch(() => undefined).then(result => {
+        if (pendingProfile.current !== controller || activeBindingRef.current !== activeBinding) return;
+        pendingProfile.current = null;
+        if (!result || signal.aborted) return findRecord();
+        setRecord({binding: activeBinding, row: result.row, previews: result.sections, busy: false});
+      });
+    } else findRecord();
     return () => stopLookup();
   }, [location.detail, location.profileHref, location.id, JSON.stringify(location.filters), activeBinding, JSON.stringify(table?.recordIdentity), table?.metadataState, scanRetry]);
   function clearMarkLocation() {
@@ -917,6 +948,7 @@ export default function Explorer() {
           {publicationWarnings.map(warning => <p className="metadata-status" role="status" key={warning}>{warning} <button onClick={retryRead}>Reload catalog</button></p>)}
           {profile ? (
             <ProfilePage key={activeBinding ?? location.profileHref} collection={collection} route={profile}
+              previews={activeRecordState?.previews}
               table={table} row={activeRecordState?.row ?? null} lookup={lookup} progress={lookupProgress}
               busy={Boolean(profilePending || recordBusy || (profile.kind === 'profile' && !activeRecordState))}
               error={catalogError || recordError}

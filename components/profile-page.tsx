@@ -10,7 +10,7 @@ const start: Position = {cursor: 0, previous: []};
 // Explorer keys this component by the requested identity and source publication.
 export function ProfilePage(props: ProfilePageProps) {
   const {route, collection, row, table, lookup, busy, error} = props;
-  const ready = !busy && !error && (route.kind === 'collection' || lookup?.status === 'found');
+  const ready = !busy && !error && (route.kind === 'collection' || !!props.previews || lookup?.status === 'found');
   const sections = ready ? profileSections(collection, route, row) : [];
   const [selected, select] = useState<string>(() => {
     if (typeof window === 'undefined' || !('href' in route)) return;
