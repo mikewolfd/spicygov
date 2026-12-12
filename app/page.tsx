@@ -704,7 +704,11 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(1500)]);
       setRecord({binding: activeBinding, row: null, busy: true});
       // Missing, expired or unverifiable summaries use the same exact lookup as the drawer.
-      prepared(collection, table, profile.filters, signal).catch(() => undefined).then(result => {
+      // A stalled module import cannot observe the signal. Bound the whole operation.
+      const expired = new Promise<undefined>(resolve =>
+        signal.addEventListener('abort', () => resolve(undefined), {once:true}));
+      const read = prepared(collection, table, profile.filters, signal).catch(() => undefined);
+      Promise.race([expired,read]).then(result => {
         if (pendingProfile.current !== controller || activeBindingRef.current !== activeBinding) return;
         pendingProfile.current = null;
         if (!result || signal.aborted) return findRecord();
