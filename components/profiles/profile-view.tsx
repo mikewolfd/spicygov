@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ArrowUpRight, BookOpen, Check, Link2 } from 'lucide-react';
 import { count, pretty, publicationDate, tableMetadataMessage, type Dataset, type Row } from '../../lib/catalog';
+import { validDate } from '../../lib/metadata';
 import { isPreparedList } from '../../lib/prepared-tables';
 import { requiresCatalogReload } from '../../lib/reader';
 import { makeHref } from '../../lib/explorer-location';
@@ -78,6 +79,28 @@ function CboObservation({table, row}: {table: Dataset; row: Row}) {
       {dimensions.map(([label,value]) => text(value) &&
         <div key={label}><dt>{label}</dt><dd>{text(value)}</dd></div>)}
     </dl>
+  </>;
+}
+
+function VetoSummary({table, row}: {table: Dataset; row: Row}) {
+  const snapshot = table.id === 'historical_veto_snapshots';
+  const observed = validDate(row.observed_at);
+  const tally = (value: unknown) => typeof value === 'bigint' || typeof value === 'number'
+    ? value.toLocaleString('en-US') : text(value) || 'Not reported';
+  return <>
+    <h1>{(snapshot ? text(row.title) : joined(row.president, row.years_raw)) || table.label}</h1>
+    <p className="profile-byline">{observed ? 'Senate counts as of ' + publicationDate(observed) : 'Observation date unavailable'}</p>
+    <dl className="profile-facts">
+      <div><dt>Total vetoes</dt><dd>{tally(row.total_vetoes)}</dd></div>
+      <div><dt>Regular vetoes</dt><dd>{tally(row.regular_vetoes)}</dd></div>
+      <div><dt>Pocket vetoes</dt><dd>{tally(row.pocket_vetoes)}</dd></div>
+      <div><dt>Overridden</dt><dd>{tally(row.overridden_vetoes)}</dd></div>
+      {snapshot ? <div><dt>Administrations</dt><dd>{tally(row.administration_rows)}</dd></div> :
+        <div><dt>Congresses as listed</dt><dd>{text(row.coinciding_congresses_raw) || 'Not reported'}</dd></div>}
+    </dl>
+    <p>{snapshot ? text(row.scope) :
+      'An administration can span several terms. Counts for an administration still in office on the observation date are provisional.'}</p>
+    <p className="profile-muted">Overrides are included in regular vetoes. The Senate’s footnotes in View record explain disputed exclusions.</p>
   </>;
 }
 
@@ -240,6 +263,8 @@ export function ProfileView(props: ProfileViewProps) {
     </div>
     {row && !grouped && table.id === 'members' ? <MemberSummary {...props} row={row}/> :
       row && !grouped && table.id === 'congress_bills' ? <BillSummary {...props} table={table} row={row}/> :
+      row && !grouped && (table.id === 'historical_veto_administrations' || table.id === 'historical_veto_snapshots') ?
+        <VetoSummary table={table} row={row}/> :
       row && !grouped && table.family === 'cbo-data' && 'variable' in row && 'value_raw' in row ?
         <CboObservation table={table} row={row}/> :
       <><h1>{heading}</h1>
