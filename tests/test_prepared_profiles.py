@@ -108,6 +108,7 @@ class PreparedProfiles(unittest.TestCase):
             (t["members"][0], {"byteSize": 1}), (t["members"][0], {"etag": 'W/"file"'}),
             (t["members"][0], {"sha256": "sha256:" + "0" * 64}),
             (self.joins[0]["directions"]["reverse"], {"available": False}),
+            (self.joins[0], {"child_filter": {"chamber": "house"}}), (self.joins[0], {"normalization": {}}),
         ]:
             with self.subTest(change=change), patch.dict(obj, change), self.assertRaises(ValueError):
                 self.run_build()

@@ -190,3 +190,17 @@ test('collapse repeated direct paths without discarding guarded source reference
   assert.notEqual(sections[0].label,sections[1].label);
   assert.equal(sections[1].navigation,guarded);
 });
+
+test('duplicate publications cannot take over a section and same-column roles stay separate',()=>{
+  const target=dataset('committees',['system_code']);
+  const seats=dataset('committee_assignments',['seat_id'],['system_code','chamber']);
+  const declared=incoming(target,seats,['system_code']);
+  const joins=['house','senate'].map(chamber=>({...declared,child_filter:{chamber}}));
+  const read=tables=>profileSections({tables,joins},profile(target,['hsag00']),{system_code:'hsag00'});
+  assert.equal(read([target,seats,{...seats,artifactDigest:'new'}]).length,0);
+  const result=read([target,seats]);
+  assert.equal(result.length,2);
+  assert.equal(new Set(result.map(s=>s.id)).size,2);
+  assert.equal(new Set(result.map(s=>s.label)).size,2);
+  assert.deepEqual(result.map(s=>s.filters[1].value),['house','senate']);
+});

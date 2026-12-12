@@ -41,7 +41,8 @@ def check_joins(joins):
         for child, field, _ in sections:
             matches = [j for j in joins if j["parent"] == parent and j["child"] == child
                        and j["parent_columns"] == KEYS[parent] and j["child_columns"] == [field]]
-            if (len(matches) != 1 or matches[0].get("completeKey", {}).get("parent") is not True
+            if (len(matches) != 1 or "child_filter" in matches[0] or "normalization" in matches[0]
+                    or matches[0].get("completeKey", {}).get("parent") is not True
                     or matches[0].get("directions", {}).get("reverse", {}).get("available") is not True):
                 raise ValueError(f"Missing or ambiguous reverse join from {parent} to {child}")
 

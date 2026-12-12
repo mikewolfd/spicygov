@@ -576,6 +576,12 @@ export function display(value: unknown): string {
     );
   return String(value);
 }
+/** A duplicated table name cannot identify a publication for navigation. */
+export function uniqueTables(tables: Dataset[]) {
+  const result = new Map<string,Dataset | undefined>();
+  for (const table of tables) result.set(table.id, result.has(table.id) ? undefined : table);
+  return result;
+}
 export function joinTarget(join: Join, id: string) {
   return join.child === id && join.direction !== 'incoming'
     ? { id: join.parent, local: join.child_columns, remote: join.parent_columns }

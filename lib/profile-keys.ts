@@ -1,4 +1,4 @@
-import { childConditions, connectionFilters, supportingSection, type Collection, type Dataset, type Filter, type Join, type Row } from './catalog';
+import { childConditions, connectionFilters, supportingSection, uniqueTables, type Collection, type Dataset, type Filter, type Join, type Row } from './catalog';
 import { parseExact } from './exact-json';
 import { filterKey, isStructuredColumnType, keyType, rowKey, validFilter, validateFilterValue } from './filter-values';
 import { completeIdentity } from './record-lookup';
@@ -93,8 +93,9 @@ export function profileForRow(table: Dataset, row: Row): ProfileRoute {
 
 /** Accept an active join or its forward copy from related(), never an inferred relationship. */
 export function profileForJoin(collection: Collection, sourceTableId: string, link: Join, row: Row): ProfileRoute {
-  const source = collection.tables.find(t => t.id === sourceTableId);
-  const target = collection.tables.find(t => t.id === link.parent);
+  const tables = uniqueTables(collection.tables);
+  const source = tables.get(sourceTableId);
+  const target = tables.get(link.parent);
   // related() copies self-references, retaining both column arrays. Trust only the catalog's capabilities.
   const join = collection.joins.find(j => j.child === sourceTableId && j.parent === link.parent &&
     j.child_columns === link.child_columns && j.parent_columns === link.parent_columns);

@@ -82,6 +82,7 @@ import {
   related,
   isIncomingJoin,
   joinTarget,
+  uniqueTables,
   connectionFilters,
   connectionLabel,
   noConnectionsMessage,
@@ -226,6 +227,7 @@ export default function Explorer({readProfile}: {readProfile?: ProfileReader} = 
   const lookup = activeRecordState?.lookup;
   const lookupProgress = activeRecordState?.progress ?? 0;
   const profiles = profileLinks(collection, table);
+  const destinations = uniqueTables(catalog);
   const outgoingRecordConnections=connections.filter(join=>!isIncomingJoin(join,location.id));
   const sourceConnections = table ? navigation.filter(s=>s.source===table.id||s.targets.some(t=>t.table===table.id)) : [];
   const availableColumns = table
@@ -762,21 +764,19 @@ export default function Explorer({readProfile}: {readProfile?: ProfileReader} = 
     restoring.current = null;
   }, [location, table, activeList, busy, scanIntent.id, settledScanId, activeRecordState]);
   function follow(join: Join, row: Row) {
+    const t = joinTarget(join, location.id);
+    const target = destinations.get(t.id);
+    const filters = connectionFilters(join, location.id, row);
+    if (!target || !filters) return;
     const route = profiles?.reference(join, row);
     if (route) return openProfile(route.href);
-    const t = joinTarget(join, location.id);
-    if (
-      !catalog.some((d) => d.id === t.id) ||
-      !connectionFilters(join, location.id, row)
-    )
-      return;
     navigate({
       id: t.id,
-      filters: connectionFilters(join, location.id, row)!,
+      filters,
       cursor: 0,
       view: "records",
       from: table?.label,
-      detail: join.child===location.id&&join.direction!=='incoming'&&completeIdentity(catalog.find(d=>d.id===t.id)!,connectionFilters(join,location.id,row)!)||undefined,
+      detail: join.child===location.id&&join.direction!=='incoming'&&completeIdentity(target,filters)||undefined,
     });
   }
   function browse(id: string, filters: Filter[], connection?: import("../lib/navigation").Connection,detail?:boolean) {
@@ -1469,7 +1469,7 @@ export default function Explorer({readProfile}: {readProfile?: ProfileReader} = 
                       )
                       .map((j, i) => {
                         const t = joinTarget(j, location.id),
-                          target = catalog.find((d) => d.id === t.id),
+                          target = destinations.get(t.id),
                           destination = profiles?.reference(j, record);
                         return (
                           <button

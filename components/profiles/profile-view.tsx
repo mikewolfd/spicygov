@@ -92,18 +92,19 @@ function Connections(props: ProfileViewProps) {
   </div>);
   const visible = 6;
   return <section className="profile-related" aria-label="Related records">
-    <div className="profile-choices">
+    {props.route.kind !== 'collection' && <div className="profile-choices">
       {props.previews && <button type="button" aria-pressed={!page} onClick={() => onSelect('')}>Overview</button>}
       {choices.slice(0, visible)}
-    </div>
+    </div>}
     {choices.length > visible && <details className="profile-more">
       <summary>More connections ({choices.length - visible})</summary>
       <div className="profile-choices">{choices.slice(visible)}</div>
     </details>}
     {active && page ? <div className="profile-section">
-      <h2>{active.label}</h2>
-      <p className="profile-muted">{active.table.label} · {publicationDate(active.table.published)}</p>
-      {tableMetadataMessage(active.table.metadataState) && <p className="profile-muted">{tableMetadataMessage(active.table.metadataState)}</p>}
+      <h2>{props.route.kind === 'collection' ? (active.table.id === 'sam_entities' ? 'Registrations' : 'Election cycles') : active.label}</h2>
+      <p className="profile-muted">{props.route.kind === 'collection' ? 'Showing matching records in publication order' :
+        active.table.label + ' · ' + publicationDate(active.table.published)}</p>
+      {props.route.kind !== 'collection' && tableMetadataMessage(active.table.metadataState) && <p className="profile-muted">{tableMetadataMessage(active.table.metadataState)}</p>}
       {page.status === 'loading' ? <div role="status">Checking records · {count(page.progress)} rows scanned <button className="profile-btn" onClick={onStopSection}>Stop</button></div>
         : page.status !== 'ready' ? <div role="status">{page.error || (page.status === 'stopped' ? 'Read stopped.' : 'Records could not be loaded.')}{' '}
           {requiresCatalogReload(page.error)
@@ -188,6 +189,8 @@ export function ProfileView(props: ProfileViewProps) {
     {row && !grouped && <ProfileReferences collection={props.collection} table={table} row={row}
       current={route.href} onNavigate={onNavigate}/>}
     <Connections {...props}/>
+    {props.previews && <p className="profile-muted">This overview shows selected fields. <ProfileLink href={detail}
+      onNavigate={onNavigate}>Open the full record for all source references</ProfileLink></p>}
     <Evidence table={table}/>
   </article>;
 }

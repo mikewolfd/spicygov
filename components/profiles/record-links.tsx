@@ -65,11 +65,21 @@ export function RecordLink({table, row, collection, onNavigate, origin}: {
     case 'bill_sections': title = text(row.heading); subtitle = joined(row.section_number, row.version_code); break;
     case 'bill_versions': title = text(row.label); subtitle = joined(row.version_code, row.version_date); break;
     case 'amendments': title = text(row.purpose); subtitle = joined(row.amendment_id, row.submitted_date); break;
-    case 'committee_assignments':
-      title = text(row.committee_name);
-      subtitle = joined(committeeRole(row), row.chamber, row.congress != null ? 'Congress ' + row.congress : '');
+    case 'bill_committees':
+      title = origin === 'committees' ? text(row.bill_id) : joined(row.name,row.system_code);
+      subtitle = text(row.chamber);
       break;
-    case 'member_votes': title = joined(row.position, row.vote_id); subtitle = text(row.vote_date); break;
+    case 'committee_assignments':
+      title = origin === 'committees'
+        ? joined([row.name_first,row.name_last].filter(Boolean).join(' '),row.bioguide_id) : text(row.committee_name);
+      subtitle = joined(origin === 'committees' ? row.committee_name : '',committeeRole(row),row.chamber,
+        row.congress != null ? 'Congress ' + row.congress : '');
+      break;
+    case 'member_votes':
+      title = origin === 'roll_call_votes' ? joined(row.member_name,row.bioguide_id || row.member_key,row.position)
+        : joined(row.position,row.vote_id);
+      subtitle = text(row.vote_date);
+      break;
     case 'house_activity_reports': title = text(row.title); subtitle = text(row.date_issued); break;
     case 'fec_candidate_history': title = text(row.name); subtitle = joined(row.cycle, row.party, row.office_state); break;
     case 'sam_entities':

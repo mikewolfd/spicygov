@@ -188,3 +188,12 @@ test('topic search requires the active full key before linking a rule or bill',(
   assert.match(link(bills,{bill_id:'119-s-4952'}),/table=congress_bills.*119-s-4952.*view=profile/);
   assert.equal(link(undefined,{bill_id:'119-s-4952'}),'');
 });
+
+test('a committee roster and a roll-call vote distinguish the people in each row',()=>{
+  for(const [origin,id] of [['committees','committee_assignments'],['roll_call_votes','member_votes']]){
+    const table=dataset(id,'bioguide_id');
+    const rows=['A000001','A000002'].map(bioguide_id=>({bioguide_id,committee_name:'Agriculture',position:'Member',vote_id:'V'}));
+    const html=render({table:dataset(origin,'id'),sections:[{...service,table}],page:{...page,rows}});
+    for(const row of rows) assert.match(html,new RegExp('>'+row.bioguide_id+'(?: |<)'));
+  }
+});

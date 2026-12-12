@@ -1,5 +1,5 @@
 import type {Collection, Dataset, Join, Row} from './catalog';
-import {supportingSection} from './catalog';
+import {supportingSection,uniqueTables} from './catalog';
 import {profileForJoin, profileForRow, profileRoute, profileScopes, type ProfileRoute} from './profile-keys';
 
 type Destination = Extract<ProfileRoute, {href:string}>;
@@ -7,12 +7,8 @@ type Destination = Extract<ProfileRoute, {href:string}>;
 /** Resolve visible cells and complete drawer rows against the same catalog. */
 export function profileLinks(collection: Collection, source: Dataset | undefined) {
   if (!source || supportingSection(source)) return;
-  const ids = new Set<string>(), duplicate = new Set<string>();
-  for (const {id} of collection.tables) {
-    if (ids.has(id)) duplicate.add(id);
-    ids.add(id);
-  }
-  if (duplicate.has(source.id) || !collection.tables.includes(source)) return;
+  const tables = uniqueTables(collection.tables);
+  if (tables.get(source.id) !== source) return;
   const table = source;
   const scopes = profileScopes(table).filter(name => table.columns.some(c => c.name === name && c.type === 'VARCHAR'));
   const outgoing = new Map<string, Join[]>();
@@ -36,7 +32,7 @@ export function profileLinks(collection: Collection, source: Dataset | undefined
   }
 
   function reference(join: Join, row: Row) {
-    if (duplicate.has(join.parent)) return;
+    if (!tables.get(join.parent)) return;
     const route = profileForJoin(collection, table.id, join, row);
     if ('href' in route) return route;
   }

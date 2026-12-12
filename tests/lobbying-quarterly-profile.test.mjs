@@ -1728,3 +1728,20 @@ test('a partial amendment row waits for the drawer to load the revision before o
   assert.equal(latestRead(explorer).request.type,'lookup');
   assert.deepEqual(latestRead(explorer).request.filters,keys.map(column=>({column,value:full[column]})));
 });
+
+test('a duplicate parent cannot open a different publication through a drawer fallback',()=>{
+  const table = (id,key) => ({id,label:id,summary:'',metadataState:'current',rows:1,members:[],
+    columns:[{name:key,type:'VARCHAR'}],recordIdentity:{basis:'declared_main_key',uniqueness:'unknown',columns:[key]}});
+  const members=table('members','bioguide_id'),bills=table('congress_bills','bill_id');
+  bills.columns.push({name:'sponsor_bioguide_id',type:'VARCHAR'});
+  const join={child:bills.id,parent:members.id,child_columns:['sponsor_bioguide_id'],parent_columns:['bioguide_id'],reason:'sponsor'};
+  const explorer=mountExplorer({id:bills.id,view:'records',cursor:0,detail:true,filters:[{column:'bill_id',value:'119-s-4952'}]},
+    {tables:[bills,members,{...members,artifactDigest:'other'}],joins:[join]});
+  latestRead(explorer).worker.onmessage({data:{type:'lookup',status:'found',row:{bill_id:'119-s-4952',sponsor_bioguide_id:'E000295'}}});
+  explorer.settle();
+  const [button]=elements(explorer.view.sheet,el=>el.type==='button'&&el.props?.title==='sponsor');
+  assert.equal(button.props.disabled,true);
+  button.props.onClick();
+  explorer.settle();
+  assert.equal(explorer.requests.length,1);
+});

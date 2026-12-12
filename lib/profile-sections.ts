@@ -1,6 +1,6 @@
 import {
   childConditions, connectionFilters, connectionLabel, defaultColumns, ensureTableMembers,
-  isIncomingJoin, pretty, related, supportingSection,
+  isIncomingJoin, pretty, related, supportingSection, uniqueTables,
   type Collection, type Dataset, type Join, type Row,
 } from './catalog';
 import {forwardLinks, validConnection, type Connection, type Navigation} from './navigation';
@@ -16,7 +16,7 @@ export type Section = ProfileSection & {connection?: Connection; navigation?: Na
 const labels: Record<string,string> = {
   member_terms: 'Service history', congress_bills: 'Sponsored bills', bill_cosponsors: 'Cosponsors',
   committee_assignments: 'Committee assignments', member_votes: 'Votes', amendments: 'Amendments',
-  house_activity_reports: 'House activity reports', bill_actions: 'Actions', bill_versions: 'Versions',
+  bill_actions: 'Actions', bill_versions: 'Versions',
   roll_call_votes: 'Roll call votes', bill_committees: 'Committees', bill_sections: 'Sections',
   bill_publisher_summaries: 'Publisher summaries', bill_subjects: 'Subjects',
 };
@@ -33,9 +33,10 @@ const reverseLabels: Record<string,string> = {
 const previewFields: Record<string,string[]> = {
   member_terms: ['term_start','term_end','term_state','term_party','term_type','term_district'],
   congress_bills: ['title','introduced_date','sponsor_bioguide_id'],
-  committee_assignments: ['committee_name','position','position_basis','entry_label','chamber','congress'],
-  member_votes: ['vote_date','position','chamber','roll_number'],
+  committee_assignments: ['committee_name','name_first','name_last','position','position_basis','entry_label','chamber','congress'],
+  member_votes: ['vote_date','position','chamber','roll_number','member_name','bioguide_id'],
   house_activity_reports: ['title','date_issued'],
+  bill_committees: ['name','chamber'],
   bill_actions: ['action_text','action_date'],
   amendments: ['purpose','submitted_date','sponsor_bioguide_id','amended_bill_id'],
   bill_cosponsors: ['full_name','bioguide_id','sponsorship_date','sponsorship_withdrawn_date'],
@@ -75,7 +76,7 @@ function literalJoin(join: Join, parent: Dataset, child: Dataset) {
 
 export function profileSections(collection: Collection, route: ProfileRoute, row: Row | null): Section[] {
   if (!('href' in route)) return [];
-  const byId = new Map(collection.tables.map(t => [t.id, t]));
+  const byId = uniqueTables(collection.tables);
   const source = byId.get(route.id);
   if (!source) return [];
   if (route.kind === 'collection') {
@@ -106,12 +107,17 @@ export function profileSections(collection: Collection, route: ProfileRoute, row
       : !valid ? 'This relationship requires a comparison the record reader cannot verify.' : undefined;
     let label = connectionLabel(join, labels[table.id] ?? table.label);
     if (table.id === 'bill_cosponsors' && source.id === 'members') label = 'Cosponsored bills';
+    if (source.id === 'committees' && table.id === 'bill_committees') label = 'Bill referrals';
     const peers = incoming.filter(j => j.child === join.child && j !== join);
     let id = table.id;
     if (peers.length) {
       const role = join.child_columns.filter((c,i) => peers.some(j => j.child_columns[i] !== c));
-      label += ' · ' + role.map(pretty).join(', ');
-      id += ':' + join.child_columns.join(',');
+      const qualifiers = Object.entries(join.child_filter ?? {}).map(([column,value]) => pretty(column) + ' ' + value);
+      if (source.id === 'committees' && table.id === 'committee_assignments') {
+        label = role.includes('parent_system_code') ? 'Subcommittee seats' : 'Committee seats';
+      } else if (role.length) label += ' · ' + role.map(pretty).join(', ');
+      if (qualifiers.length) label += ' · ' + qualifiers.join(', ');
+      id += ':' + JSON.stringify([join.child_columns,join.parent_columns,join.child_filter]);
     }
     if (!unavailable && !join.child_filter)
       direct.add(JSON.stringify([table.id, join.child_columns, join.parent_columns]));
@@ -154,7 +160,12 @@ export function profileSections(collection: Collection, route: ProfileRoute, row
   }
   const priority = Object.keys(labels);
   const rank = (s: Section) => priority.includes(s.id) ? priority.indexOf(s.id) : priority.length;
-  return sections.sort((a,b) => rank(a) - rank(b));
+  const ids = new Set<string>(), conflicts = new Set<string>();
+  for (const {id} of sections) {
+    if (ids.has(id)) conflicts.add(id);
+    ids.add(id);
+  }
+  return sections.filter(s=>!conflicts.has(s.id)).sort((a,b) => rank(a) - rank(b));
 }
 
 export function sectionBinding(section: Section): string {

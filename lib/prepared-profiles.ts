@@ -148,7 +148,8 @@ export async function readPreparedProfile(collection: Pick<Collection,'tables'|'
         j.child_columns.length === 1 && j.child_columns[0] === foreignKey);
       const section = record.sections[child];
       const target = tables.find(t => t.table.id === child);
-      if (joins.length !== 1 || joins[0].completeKey?.parent !== true || joins[0].directions?.reverse.available !== true ||
+      if (joins.length !== 1 || joins[0].child_filter !== undefined || joins[0].normalization !== undefined ||
+          joins[0].completeKey?.parent !== true || joins[0].directions?.reverse.available !== true ||
           !target || !validSection(child, section, requested, foreignKey, target.table.rows)) return;
       // The native key parser accepts BIGINT fields only in their lossless Parquet form.
       const ordinal = fields[child][1];

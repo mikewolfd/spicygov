@@ -133,6 +133,9 @@ test('require a declared, complete, available parent link and reject shared geog
   const row = {sponsor_bioguide_id:member.value};
   const collection = {tables:[source,members], joins:[join]};
   assert.deepEqual(profileForJoin(collection, source.id, join, row), profileRoute(members,[member]));
+  for (const duplicate of [source, members]) {
+    blocked(profileForJoin({...collection, tables:[...collection.tables,{...duplicate}]}, source.id, join, row));
+  }
   blocked(profileForJoin({...collection, joins:[]}, source.id, join, row));
   blocked(profileForJoin(collection, source.id, join, {}));
   blocked(profileForJoin(collection, members.id, join, row));

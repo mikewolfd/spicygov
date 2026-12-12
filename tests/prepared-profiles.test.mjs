@@ -107,6 +107,8 @@ test('a valid zero requires a verified empty section', async t=>{
 });
 
 const invalid = {
+  'new child condition': f=>f.joins[1].child_filter={origin_chamber:'House'},
+  'new key normalization': f=>f.joins[1].normalization={child_transforms:['upper'],parent_transforms:['upper']},
   'manifest digest': f=>{ f.manifestBody=JSON.stringify({...f.root,ranges:{...f.root.ranges,members:[[memberId,sha(JSON.stringify(f.shard))]]}},null,2); },
   'shard digest': f=>f.payload=JSON.stringify(f.shard,null,2),
   'duplicate JSON fields': f=>f.shardText=JSON.stringify(f.shard).replace('"version":1','"version":1,"version":1'),
