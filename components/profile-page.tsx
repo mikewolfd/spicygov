@@ -65,9 +65,12 @@ export function ProfilePage(props: ProfilePageProps) {
       if (manifest && !position.pinned) {
         if (expected === 0) return finish({...empty, status:'ready', count:0, done:true});
         const timeout = AbortSignal.any([signal, AbortSignal.timeout(1500)]);
-        const reader = await import('../lib/prepared-tables').catch(() => undefined);
-        const result = await reader?.readPreparedPage(collection,target,manifest,position.cursor,
-          position.prepared?.count ?? expected,timeout);
+        // A stalled module download must respect the same deadline as the data read.
+        const expired = new Promise<undefined>(resolve =>
+          timeout.addEventListener('abort', () => resolve(undefined), {once:true}));
+        const reader = await Promise.race([import('../lib/prepared-tables').catch(() => undefined), expired]);
+        const result = await Promise.race([expired, reader?.readPreparedPage(collection,target,manifest,
+          position.cursor,position.prepared?.count ?? expected,timeout)]);
         if (signal.aborted) return;
         if (result) {
           if (!result.done) next.current = {cursor:position.cursor + 1,

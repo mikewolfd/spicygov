@@ -101,7 +101,15 @@ function Connections(props: ProfileViewProps) {
   const reload = requiresCatalogReload(page?.error);
   const showChoices = props.route.kind !== 'collection' && !(props.preparedTable && reload);
   const links = active && page && (page.linkable ?? visibleLinks(active.table,page.rows));
-  const choices = sections.map(section => {
+  // A worker window cannot rule out another occurrence outside that window.
+  // Filtering by a non-key field can also hide a duplicate under a different parent.
+  const unverified = active && page && !page.linkable && props.tableManifest && active.preparedIndex &&
+    (props.route.kind === 'collection' || props.preparedTable?.counts[active.preparedIndex] !== undefined) &&
+    (!page.done || page.hasPrevious || !active.table.recordIdentity?.columns.includes(active.filters[0]?.column));
+  const hasTotal = (section: typeof sections[number]) => Number(!section.unavailable && !!section.preparedIndex &&
+    props.preparedTable?.counts[section.preparedIndex] !== undefined);
+  const ordered = props.preparedTable ? [...sections].sort((a,b) => hasTotal(b) - hasTotal(a)) : sections;
+  const choices = ordered.map(section => {
     const total = section.preparedIndex && !section.unavailable &&
       (page?.id !== section.id || page.count !== undefined)
       ? props.preparedTable?.counts[section.preparedIndex] : undefined;
@@ -136,7 +144,12 @@ function Connections(props: ProfileViewProps) {
             ? <button className="profile-btn" onClick={() => window.location.reload()}>Reload catalog</button>
             : <button className="profile-btn" onClick={onRetrySection}>Retry</button>}</div>
         : <>
-          <ul>{page.rows.map((row,i) => <RecordLink key={i} row={row} table={active.table} linkable={links?.[i]} origin={props.table?.id} collection={collection} onNavigate={onNavigate}/>)}</ul>
+          {unverified && page.rows.length > 0 && <p className="profile-muted">
+            This scan cannot verify individual links. <ProfileLink onNavigate={onNavigate}
+              href={makeHref({id:active.table.id,view:'records',cursor:0,filters:active.filters})}>
+              View matching source records</ProfileLink>
+          </p>}
+          <ul>{page.rows.map((row,i) => <RecordLink key={i} row={row} table={active.table} linkable={unverified ? false : links?.[i]} origin={props.table?.id} collection={collection} onNavigate={onNavigate}/>)}</ul>
           {!page.rows.length && <p role="status">{!page.done ? 'No matches in this window. Continue checking.' :
             page.hasPrevious ? 'No matches on this last page.' : 'No matching records in this publication.'}</p>}
           {(page.hasPrevious || !page.done) && <div className="profile-pages">

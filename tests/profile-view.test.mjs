@@ -240,3 +240,29 @@ test('publication changes block other prepared lists, including cached zero coun
   assert.match(html,/>Reload catalog<\/button>/);
   assert.doesNotMatch(html,/subseats|subcommittees|No matching records|>Retry</);
 });
+
+test('a fallback window cannot prove unique identities on other pages',()=>{
+  const filters=[{column:'candidate_id',value:'FEC'}];
+  const section={table:candidate,id:candidate.id,preparedIndex:'fec_candidate_history.candidate_id',filters};
+  const rows=[{candidate_id:'FEC',cycle:'2022',name:'Repeated'}];
+  const show=state=>render({table:candidate,row:null,tableManifest:'manifest',sections:[section],
+    route:{kind:'collection',id:candidate.id,href:'/?view=collection',filters},
+    page:{...page,id:candidate.id,rows,...state}});
+  for(const state of [{done:false,restarted:true},{hasPrevious:true}]) {
+    const html=show(state);
+    assert.match(html,/Repeated/);
+    assert.doesNotMatch(html,/view=profile/);
+    assert.match(html,/View matching source records/);
+  }
+  assert.match(show({done:false,linkable:[true]}),/view=profile/);
+  assert.match(show({done:true}),/view=profile/);
+});
+
+test('verified totals stay in the first set of connections, including zero',()=>{
+  const table=dataset('committees','system_code');
+  const row={system_code:'hsag00',name:'Agriculture'};
+  const sections=Array.from({length:7},(_,i)=>({id:String(i),table,label:'List '+i,preparedIndex:'index'+i}));
+  const html=render({table,row,lookup:undefined,preparedTable:{row,counts:{index5:4,index6:0}},sections,
+    route:{kind:'profile',id:table.id,filters:[{column:'system_code',value:'hsag00'}],href:'/?view=profile'}});
+  assert.match(html,/List 5 \(4\).*List 6 \(0\).*More connections/);
+});
