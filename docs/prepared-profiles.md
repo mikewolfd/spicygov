@@ -141,7 +141,30 @@ source files can assign the same ID to different observations. Leave every
 row with that ID out of the prepared index. The profile must report the
 ambiguity even when one of the observations appears first in the source.
 
+### Check the Senate veto summary
+
+Keep each administration’s snapshot ID, president and original years together.
+For example, open both Grover Cleveland spans in **Find by ID** and check that
+their URLs and **View record** links identify different rows. Preserve shortened
+year labels. The observation date tells readers how current the counts are.
+The last year in a span can still be in the future.
+
+The source check requires the selected Senate summary and its administration
+rows to share the same observation and publication. It compares each count with
+the source and sums every category against the footer. Add regular and pocket
+vetoes to get the total. Overrides are already included in regular vetoes.
+Check disputed cases in the snapshot footnotes. A change to the Senate title
+or scope requires review before accepting a new snapshot.
+
 ## Size a candidate before expanding coverage
+
+The version 3 builder and the estimator share a 64 MiB limit for DuckDB
+temporary files. The builder sets this limit after connecting so DuckDB
+enforces it. The independent row check disables temporary writes by DuckDB.
+If a sort exceeds its budget, keep the previous selection and resize the
+batch before rebuilding. The estimate includes temporary space, both output
+sets, staged inputs and a 25% margin. Allow separately for app previews.
+
 
 Run the following from the SpicyGov root with Node dependencies, Python 3.11+
 and PyArrow installed. Use a private working directory. Start with a saved
