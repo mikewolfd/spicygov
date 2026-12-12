@@ -85,7 +85,7 @@ def fits(value, limit):
             "ELSE false END")
 
 
-def query(manifest):
+def expressions(manifest):
     checks, parts, values, samples = [], [], [], []
     for name, typ in manifest["key"]:
         col = quoted(name)
@@ -108,14 +108,45 @@ def query(manifest):
     for name, typ in manifest["fields"]:
         col = quoted(name)
         values.append(f"CASE WHEN {fits(col, 220)} THEN {col} END" if typ == "VARCHAR" else f"{col}::VARCHAR")
-    valid = " AND ".join(checks)
-    return f"""
-        SELECT CASE WHEN {valid} THEN json_array({','.join(parts)})::VARCHAR END AS key,
-               CASE WHEN {valid} THEN json_object('v', json_array({','.join(values)}))::VARCHAR
-                    ELSE json_array({','.join(samples)})::VARCHAR END AS payload
-        FROM read_parquet(?, hive_partitioning=false)
-        ORDER BY 1 NULLS LAST
-    """
+    key = f"json_array({','.join(parts)})::VARCHAR"
+    payload = f"json_object('v', json_array({','.join(values)}))::VARCHAR"
+    sample = f"json_array({','.join(samples)})::VARCHAR"
+    return key, payload, sample, " AND ".join(checks)
+
+
+def ordered_batches(db, manifest, paths):
+    key, payload, sample, valid = expressions(manifest)
+    source = "read_parquet(?, hive_partitioning=false)"
+    count = int(os.getenv("PROFILE_INDEX_PARTITIONS", "1"))
+    if not 1 <= count <= 256:
+        raise ValueError("Expected 1 to 256 sort partitions")
+    cuts = []
+    if count > 1:
+        # Select split points from a deterministic sample of keys. Use disjoint
+        # half-open intervals over the same bytes used for sorting, keeping all
+        # copies of a duplicate together. Additional scans trade I/O for space.
+        columns = ",".join(quoted(k) for k, _ in manifest["key"])
+        fraction = max(1, manifest["rows"] // 32768)
+        quantiles = [i / count for i in range(1, count)]
+        result = db.sql(f"""
+            SELECT quantile_disc({key}, ?) FROM {source}
+            WHERE hash({columns}) % {fraction} = 0
+        """, params=[quantiles, paths]).fetchall()[0][0]
+        cuts = sorted(set(result or []))
+    for lo, hi in zip([None, *cuts], [*cuts, None], strict=True):
+        where, params = [], [paths]
+        for bound, op in ((lo, ">="), (hi, "<")):
+            if bound is not None:
+                where.append(f"{key} {op} ?")
+                params.append(bound)
+        query = f"""
+            SELECT CASE WHEN {valid} THEN {key} END AS key,
+                   CASE WHEN {valid} THEN {payload} ELSE {sample} END AS payload
+            FROM {source}
+            WHERE {" AND ".join(where) or "true"}
+            ORDER BY 1 NULLS LAST
+        """
+        yield from db.sql(query, params=params).to_arrow_reader(BATCH_ROWS)
 
 
 def unique_batches(reader, report):
@@ -267,7 +298,7 @@ def build(manifest: dict, paths: list[str], output: Path) -> dict:
                           temp_directory=spill, preserve_insertion_order="false", TimeZone="UTC")
             with duckdb.connect(config=config) as db:
                 validate(db, manifest, paths)
-                reader = db.sql(query(manifest), params=[paths]).to_arrow_reader(BATCH_ROWS)
+                reader = ordered_batches(db, manifest, paths)
                 root = write_index(manifest["id"], unique_batches(reader, report), put, report)
         if report["unique"] + report["invalidRows"] + report["duplicateRows"] != manifest["rows"]:
             raise ValueError("Incomplete table")
