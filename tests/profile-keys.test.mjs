@@ -18,7 +18,7 @@ function table(id, fields) {
 }
 const members = table('members', {bioguide_id:'VARCHAR'});
 const bills = table('congress_bills', {bill_id:'VARCHAR'});
-const terms = table('member_terms', {bioguide_id:'VARCHAR', term_index:'INTEGER'});
+const terms = table('member_terms', {bioguide_id:'VARCHAR', term_index:'BIGINT'});
 const candidates = table('fec_candidate_history', {candidate_id:'VARCHAR', cycle:'INTEGER'});
 const sam = table('sam_entities', {uei:'VARCHAR', entity_eft_indicator:'VARCHAR'});
 const tables = [members, bills, terms, candidates, sam];
@@ -67,9 +67,9 @@ test('compound keys have one canonical order and require all and only declared f
   const route = profileRoute(terms, [term, member]);
   assert.deepEqual(route.filters, [member, term]);
   assert.deepEqual(parseProfileHref(tables, route.href), route);
-  assert.deepEqual(profileForRow(terms, {bioguide_id:'E000295', term_index:0}), route);
+  assert.deepEqual(profileForRow(terms, {bioguide_id:'E000295', term_index:0n}), route);
   for (const filters of [[member], [member, member], [term, member, term], [member, {...term, values:['1']}],
-    [member, {...term, value:'2147483648'}], [member, {...term, value:'0.5'}]]) {
+    [member, {...term, value:'9223372036854775808'}], [member, {...term, value:'0.5'}]]) {
     blocked(profileRoute(terms, filters));
   }
   for (const value of [null, undefined, {}, [], 1e30, NaN, '', ' ', 'a\n', 'x'.repeat(2049)]) {
@@ -87,6 +87,24 @@ test('preserve exact literals and escapes without silently rounding big integers
   assert.deepEqual(parseProfileHref([source], route.href), route);
   blocked(profileForRow(source, {...row, large:row.large + 1n}));
   blocked(profileForRow(source, {...row, day:'2025-02-29'}));
+});
+
+test('rounding and type coercion cannot manufacture a matching identifier', () => {
+  const target = table('target', {id:'INTEGER'});
+  function link(type, value) {
+    const source = table('source', {ref:type});
+    const join = {child:source.id, child_columns:['ref'], parent:target.id, parent_columns:['id']};
+    return profileForJoin({tables:[source,target], joins:[join]}, source.id, join, {ref:value});
+  }
+  for (const type of ['FLOAT', 'DOUBLE']) {
+    const approximate = table('measurements', {id:type});
+    blocked(profileRoute(approximate, [{column:'id', value:'1e-400'}]));
+    blocked(profileForRow(approximate, {id:0}));
+    blocked(link(type, 0));
+  }
+  blocked(link('VARCHAR', '001'));
+  blocked(link('BIGINT', 2147483648n));
+  assert.deepEqual(link('BIGINT', 42n), profileForRow(target, {id:42}));
 });
 
 test('scoped collections never become exact records or cross to similarly named columns', () => {

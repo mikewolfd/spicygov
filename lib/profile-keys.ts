@@ -1,6 +1,6 @@
 import { connectionFilters, supportingSection, type Collection, type Dataset, type Filter, type Join, type Row } from './catalog';
 import { parseExact } from './exact-json';
-import { filterKey, keyType, rowKey, validFilter, validateFilterValue } from './filter-values';
+import { filterKey, isStructuredColumnType, keyType, rowKey, validFilter, validateFilterValue } from './filter-values';
 import { completeIdentity } from './record-lookup';
 import grammar from './source-link-grammar.json' with { type: 'json' };
 
@@ -20,6 +20,11 @@ function readable(table: Dataset) {
     ['current', 'older-publication', 'undocumented'].includes(table.metadataState);
 }
 
+// Approximate numbers can collapse distinct literals (e.g. 1e-400 and 0).
+function exactKeyType(type: string) {
+  return keyType(type) && !isStructuredColumnType(type) && type !== 'FLOAT' && type !== 'DOUBLE';
+}
+
 /** A declared key permits an exact lookup. Only a completed lookup proves uniqueness. */
 export function profileDisposition(table: Dataset): Disposition {
   const columns = table.recordIdentity?.columns ?? [];
@@ -31,7 +36,7 @@ export function profileDisposition(table: Dataset): Disposition {
   for (const name of columns) {
     const matches = table.columns.filter(c => c.name === name);
     if (!name.trim() || matches.length !== 1) return blocked('A key column is missing or ambiguous.');
-    if (!keyType(matches[0].type)) return blocked(`Exact lookup is unsupported for ${name} (${matches[0].type}).`);
+    if (!exactKeyType(matches[0].type)) return blocked(`Exact lookup is unsupported for ${name} (${matches[0].type}).`);
   }
   return {kind: 'record', columns, reason: 'Check the complete key against the selected publication.'};
 }
@@ -74,7 +79,7 @@ export function profileRoute(table: Dataset, filters: Filter[], view: View = 'pr
 function hasValues(table: Dataset, row: Row, columns: string[]) {
   return columns.every(name => {
     const type = table.columns.find(c => c.name === name)?.type;
-    if (!type || !Object.hasOwn(row, name)) return false;
+    if (!type || !exactKeyType(type) || !Object.hasOwn(row, name)) return false;
     const exact = rowKey(row[name], type);
     return exact !== undefined && String(row[name]).length <= MAX_VALUE && exact === filterKey(String(row[name]), type);
   });
@@ -98,6 +103,15 @@ export function profileForJoin(collection: Collection, sourceTableId: string, li
       (join.directions && join.directions.forward?.available !== true) ||
       (join.completeKey && join.completeKey.parent !== true) || !hasValues(source, row, join.child_columns)) {
     return unavailable('No complete forward reference is available.');
+  }
+  // Only integer widths may differ. profileRoute checks the target range before navigation.
+  const integer = /^U?(?:TINYINT|SMALLINT|INTEGER|BIGINT)$/;
+  for (const [index, column] of join.child_columns.entries()) {
+    const from = source.columns.find(c => c.name === column)?.type;
+    const to = target.columns.find(c => c.name === join.parent_columns[index])?.type;
+    if (!from || !to || (from !== to && !(integer.test(from) && integer.test(to)))) {
+      return unavailable('This reference requires an unverified type conversion.');
+    }
   }
   const filters = connectionFilters(join, source.id, row);
   return filters ? profileRoute(target, filters) : unavailable('This reference is incomplete.');
