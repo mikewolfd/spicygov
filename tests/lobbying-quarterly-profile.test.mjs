@@ -1599,3 +1599,54 @@ test('bounded lists and drawer selection survive a profile visit and Back', () =
   explorer.settle();
   assert.equal(explorer.view.sheet.props.open, true);
 });
+
+function backToBillDrawer() {
+  const bills = {
+    id:'congress_bills', label:'Bills', summary:'', metadataState:'current', artifactDigest:sha256('before'),
+    rows:1, members:[], columns:[{name:'bill_id',type:'VARCHAR'}],
+    recordIdentity:{basis:'declared_main_key', uniqueness:'unknown', columns:['bill_id']},
+  };
+  const explorer = mountExplorer({id:bills.id,view:'records',cursor:0,filters:[]}, {tables:[bills], joins:[]});
+  const respond = (bill_id = '119-s-4952') => {
+    latestRead(explorer).worker.onmessage({data:{type:'result',rows:[{bill_id}],positions:[0],cursor:1,done:true}});
+    explorer.settle();
+  };
+  respond();
+  explorer.view.list[0].props.onClick();
+  explorer.settle();
+  respond();
+  const [scroll] = elements(explorer.view.sheet, item => item.props?.className === 'record-scroll');
+  scroll.props.ref.current = {scrollTop:90};
+  const [full] = elements(explorer.view.sheet, item => item.type?.name === 'ProfileLink');
+  full.props.onNavigate(full.props.href);
+  explorer.settle();
+  explorer.window.history.back();
+  explorer.settle();
+  assert.equal(explorer.window.history.state.returnState.drawerTop, 90);
+  return {explorer, bills, respond};
+}
+
+test('Back discards a first-page drawer position if the publication changes during the list read', () => {
+  const {explorer, bills, respond} = backToBillDrawer();
+  explorer.setCollection({tables:[{...bills, artifactDigest:sha256('after')}], joins:[]});
+  explorer.settle();
+  assert.equal(explorer.window.history.state.returnState, undefined);
+  const count = explorer.requests.length;
+  respond('119-s-3727');
+  assert.equal(explorer.requests.length, count);
+  assert.equal(explorer.view.sheet.props.open, false);
+});
+
+test('dismissing a restoring drawer cancels its pending read without reopening it', () => {
+  const {explorer, respond} = backToBillDrawer();
+  respond();
+  explorer.settle();
+  assert.equal(explorer.view.sheet.props.open, true);
+  const {worker} = latestRead(explorer);
+  const count = explorer.requests.length;
+  explorer.view.sheet.props.onOpenChange(false);
+  explorer.settle();
+  assert.equal(worker.terminated, true);
+  assert.equal(explorer.requests.length, count);
+  assert.equal(explorer.view.sheet.props.open, false);
+});
