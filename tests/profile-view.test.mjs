@@ -387,6 +387,7 @@ test('county profiles preserve five-digit IDs, unit, survey window and the publi
   assert.match(income,/2024 dollars/);
   const population = {measure:'population',unit:'persons',estimate_raw:'0',margin_raw:'0'};
   assert.match(profile(population),/Population<\/dt><dd>0<\/dd>.*±0/);
+  assert.match(profile({estimate_raw:'1234567890123456789'}),/1,234,567,890,123,456,789/);
   assert.match(profile({unit:'other'}),/check the measure, period and units/);
   assert.doesNotMatch(profile({estimate_raw:'-666666666',estimate_status:'unknown'}),/666666666/);
   const controlled = profile({...population,margin_status:'controlled_estimate',margin_raw:'-555555555',margin_annotation:'*****'});

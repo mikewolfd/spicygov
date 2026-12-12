@@ -7,7 +7,8 @@ function surveyValue(raw: unknown, status: unknown, income: boolean, margin = fa
   if (status === 'controlled_estimate') return 'Controlled estimate';
   if (status === 'insufficient_observations') return 'Insufficient observations';
   if (status === 'unavailable') return 'Unavailable';
-  if (status !== 'numeric' || typeof raw !== 'string' || !/^\d{1,18}$/.test(raw)) return 'See source record';
+  // DECIMAL(38,6) admits up to 32 integral digits. Keep the source precision.
+  if (status !== 'numeric' || typeof raw !== 'string' || !/^0*\d{1,32}$/.test(raw)) return 'See source record';
   return (margin ? '±' : '') + (income ? '$' : '') + BigInt(raw).toLocaleString('en-US');
 }
 
