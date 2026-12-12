@@ -2,7 +2,7 @@ import type { Collection, Dataset, Filter, Row } from './catalog';
 import { filterKey, matchesFilters } from './filter-values';
 import { current, hash, loadBytes, loadObject, pinned, PublicationChanged, sha256, shape } from './prepared-objects';
 import { canonicalKey, readProfileBlock } from './profile-blocks';
-import { profileForRow, profileRoute } from './profile-keys';
+import { profileForRow, profileRoute, type ProfileRoute } from './profile-keys';
 import policy from './profile-table-policy.json' with { type: 'json' };
 import type { ProfileSection } from './profile-types';
 import { DATA_BASE, object, size } from './publication-evidence';
@@ -14,6 +14,12 @@ const names = Object.keys(tables);
 const listId = ({child,field}: Relation) => child + '.' + field;
 const groups = Object.entries(policy.groups).map(([id,field]) => id + '.' + field);
 const roots = [...names, ...groups, ...policy.relations.map(listId)];
+
+export function isPreparedList(route: ProfileRoute, index: string) {
+  if (!('id' in route)) return false;
+  return route.kind === 'collection' ? groups.includes(index) && index.startsWith(route.id + '.')
+    : policy.relations.some(r => r.parent === route.id && listId(r) === index);
+}
 
 function qualified(collection: Collection, {parent,child,field}: Relation) {
   const matches = collection.joins.filter(j => j.child === child && j.parent === parent &&
@@ -71,13 +77,21 @@ async function lookup(collection: Collection, table: Dataset, manifest: string, 
   const value = await readProfileBlock(index, id, key, (id,s) => loadBytes(id,s,'prepared-tables'),
     signal, {integerReferences:true,maxBlocks:3});
   if (!value) return;
-  // A network failure must not mask a different source reporting a change.
-  const checks = await Promise.all([...sources].map(([name,t]) =>
-    current(t,etags[name],signal,afterHit).catch(error => {
+  if (await currentSources(sources.values(),etags,signal,afterHit)) return {value,sources,etags};
+}
+
+// A network failure must not mask a different source reporting a change.
+export async function currentSources(sources: Iterable<Dataset>, etags: Record<string,string>,
+  signal: AbortSignal, afterHit: boolean) {
+  const tables = [...new Set(sources)];
+  if (tables.some(table => !etags[table.id])) throw new PublicationChanged();
+  const checks = await Promise.all(tables.map(table => {
+    return current(table,etags[table.id],signal,afterHit).catch(error => {
       if (error instanceof PublicationChanged) throw error;
       return false;
-    })));
-  if (!signal.aborted && checks.every(Boolean)) return {value,sources,etags};
+    });
+  }));
+  return !signal.aborted && checks.every(Boolean);
 }
 
 export async function readPreparedTable(collection: Collection, table: Dataset, filters: Filter[],

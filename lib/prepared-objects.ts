@@ -68,7 +68,7 @@ export async function current(table: Dataset, etag: string, signal?: AbortSignal
   const response = await fetch(file.url, {method:'HEAD', cache:'no-store', redirect:'error', signal});
   const ok = response.status === 200 && response.headers.get('etag') === etag &&
     response.headers.get('content-length') === String(file.byteSize);
-  if (afterHit && !ok && (response.status === 412 || response.status === 200)) throw new PublicationChanged();
+  if (afterHit && !ok && [200,403,404,410,412].includes(response.status)) throw new PublicationChanged();
   return ok;
 }
 

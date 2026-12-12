@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { readPreparedPage } from '../lib/prepared-tables';
+import { PublicationChanged } from '../lib/prepared-objects';
+import { currentSources, readPreparedPage } from '../lib/prepared-tables';
 import { ProfileView } from './profiles/profile-view';
 import { profileSections, sectionBinding, sectionRequest } from '../lib/profile-sections';
 import type { ProfilePageProps, SectionPage } from '../lib/profile-types';
@@ -64,18 +65,24 @@ export function ProfilePage(props: ProfilePageProps) {
     const read = async () => {
       let scan = position;
       if (manifest && !position.pinned) {
-        if (expected === 0) return finish({...empty, status:'ready', count:0, done:true});
         const timeout = AbortSignal.any([signal, AbortSignal.timeout(1500)]);
         const expired = new Promise<undefined>(resolve =>
           timeout.addEventListener('abort', () => resolve(undefined), {once:true}));
-        const result = await Promise.race([expired, readPreparedPage(collection,target,manifest,
-          position.cursor,position.prepared?.count ?? expected,timeout)]);
-        if (signal.aborted) return;
-        if (result) {
-          if (!result.done) next.current = {cursor:position.cursor + 1,
-            previous:[...position.previous,position.cursor], prepared:{count:result.count,etag:result.etag}};
-          return finish({...empty,...result,status:'ready'});
+        if (expected === 0) {
+          // Empty lists have no page block. Renew the versions that supplied the overview count.
+          if (!table || !props.preparedTable?.etags) throw new PublicationChanged();
+          const checked = currentSources([table,target.table],props.preparedTable.etags,timeout,true);
+          if (await Promise.race([expired,checked])) return finish({...empty,status:'ready',count:0,done:true});
+        } else {
+          const result = await Promise.race([expired, readPreparedPage(collection,target,manifest,
+            position.cursor,position.prepared?.count ?? expected,timeout)]);
+          if (result && !signal.aborted) {
+            if (!result.done) next.current = {cursor:position.cursor + 1,
+              previous:[...position.previous,position.cursor], prepared:{count:result.count,etag:result.etag}};
+            return finish({...empty,...result,status:'ready'});
+          }
         }
+        if (signal.aborted) return;
         // A row offset cannot continue a page index. Discard the old count and
         // history, then start at the beginning of the same publication.
         scan = start;

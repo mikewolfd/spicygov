@@ -479,11 +479,11 @@ const { outputFiles: [workerBundle] } = await build({
 
 // Run Explorer's full JSX and handlers with controlled workers and catalog snapshots.
 // Commit layout work immediately and let tests advance passive effects separately.
-function mountExplorer(location, collection, historyState = null, readProfile, tableOptions = {}) {
+function mountExplorer(location, collection, historyState = null, readProfile, { renderProfilePage, ...tableOptions } = {}) {
   const require = createRequire(import.meta.url);
   const react = require('react');
   const requests = [], workers = [], history = [], hooks = [], layout = [], passive = [];
-  let cursor, dirty, rendering, tree, toolState, catalogRetry;
+  let cursor, dirty, rendering, tree, toolState, catalogRetry, renderedProfile;
   const enqueue = queue => (effect, deps) => {
     const index = cursor++;
     const prior = hooks[index];
@@ -575,6 +575,10 @@ function mountExplorer(location, collection, historyState = null, readProfile, t
     dirty = false;
     rendering = true;
     tree = Explorer({readProfile, ...tableOptions});
+    if (renderProfilePage) {
+      const [profile] = elements(tree, item => item.type?.name === 'ProfilePage');
+      renderedProfile = profile.type(profile.props).props;
+    }
     rendering = false;
     for (const effect of layout.splice(0)) effect();
   }
@@ -588,6 +592,7 @@ function mountExplorer(location, collection, historyState = null, readProfile, t
   settle();
   return {
     requests, workers, history, window, commit, settle,
+    get renderedProfile() { return renderedProfile; },
     get catalogRetry() { return catalogRetry; },
     setCollection(value) { collection = value; commit(); },
     get view() {
@@ -1735,6 +1740,83 @@ test('a prepared committee depends on the exact child release and join, even dur
   assert.equal(explorer.view.fullProfile.busy,false);
   explorer.setCollection(data('c'));
   assert.equal(explorer.view.fullProfile.preparedTable,undefined);
+});
+
+function committeeProfile() {
+  const committee = {id:'committees',label:'Committees',summary:'',metadataState:'current',
+    rows:1,members:[{url:'https://example.invalid/parent',byteSize:12,rows:1}],
+    columns:[{name:'system_code',type:'VARCHAR'}],recordIdentity:{basis:'declared_main_key',columns:['system_code']}};
+  const child = {...committee,id:'committee_assignments',members:[{url:'https://example.invalid/child',byteSize:14,rows:1}]};
+  const start = readLocation('?' + new URLSearchParams({table:committee.id,view:'profile',
+    where:JSON.stringify([{column:'system_code',value:'A'}])}));
+  const collection = {tables:[committee,child],joins:[{child:child.id,parent:committee.id,
+    child_columns:['system_code'],parent_columns:['system_code'],completeKey:{parent:true},
+    directions:{reverse:{available:true},forward:{available:true}}}]};
+  const hit = {row:{system_code:'A'},counts:{'committee_assignments.system_code':0},
+    etags:{committees:'"parent"',committee_assignments:'"child"'}};
+  return {start,collection,hit};
+}
+
+test('a pending prepared response cannot survive changed admission metadata', async () => {
+  for (const [field,value] of Object.entries({family:'other',prefix:'other',category:'reference_data',
+      memberManifest:'other',memberCount:2})) {
+    const {start,collection,hit} = committeeProfile();
+    const pending = [];
+    const readTable = (_c,_t,_f,signal) => new Promise(resolve => pending.push({signal,resolve}));
+    const explorer = mountExplorer(start,collection,null,undefined,{readTable,tableManifest:'a'.repeat(64)});
+    const [parent,child] = collection.tables;
+    explorer.setCollection({...collection,tables:[parent,{...child,[field]:value}]});
+    pending[0].resolve(hit);
+    await new Promise(resolve=>setImmediate(resolve));
+    explorer.settle();
+    assert.ok(pending[0].signal.aborted,field);
+    assert.equal(explorer.view.fullProfile.preparedTable,undefined,field);
+    assert.equal(pending.length,2,field);
+    explorer.view.fullProfile.onStop();
+  }
+});
+
+test('expanding an empty list rechecks both source versions before confirming zero', async t => {
+  const {start,collection,hit} = committeeProfile();
+  const [parent,child] = collection.tables.map(table=>table.members[0].url);
+  const heads = [], ranges = [];
+  let affected, status;
+  t.mock.method(globalThis,'fetch',async (url,init)=>{
+    const etag = url === parent ? '"parent"' : '"child"';
+    if (init.method === 'HEAD') {
+      heads.push(url);
+      return new Response(null,{status:url === affected ? status : 200,
+        headers:{etag:url === affected ? '"changed"' : etag,'content-length':url === parent ? '12' : '14'}});
+    }
+    ranges.push([url,new Headers(init.headers).get('if-match')]);
+    return new Response(new Uint8Array(1),{status:206,headers:{etag,'content-range':'bytes 0-0/12'}});
+  });
+  for ([affected,status] of [[undefined,200],[parent,200],[child,200],[parent,403],[child,404],[parent,410],[child,503]]) {
+    heads.length = 0;
+    const explorer = mountExplorer(start,collection,null,undefined,
+      {readTable:async()=>hit,tableManifest:'a'.repeat(64),renderProfilePage:true});
+    const flush = async () => {await new Promise(resolve=>setImmediate(resolve));explorer.settle();};
+    await flush();
+    assert.deepEqual(heads,[]);
+    explorer.renderedProfile.onSelect('committee_assignments');
+    explorer.settle();
+    await flush();
+    const {page} = explorer.renderedProfile;
+    assert.deepEqual(heads.sort(),[child,parent]);
+    if (!affected) {
+      assert.equal(page.status,'ready');
+      assert.equal(page.count,0);
+    } else if (status === 503) {
+      assert.equal(page.status,'loading');
+      assert.deepEqual(ranges,[[parent,'"parent"']]);
+      assert.equal(latestRead(explorer).request.table.members[0].etag,'"child"');
+      assert.equal(latestRead(explorer).request.cursor,0);
+    } else {
+      assert.equal(page.status,'error');
+      assert.match(page.error,/Reload the catalog/);
+    }
+    if (status !== 503) assert.equal(explorer.requests.length,0);
+  }
 });
 
 test('an allowed collection delegates to list paging, never exact lookup or a dataset scan', () => {

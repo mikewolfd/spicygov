@@ -87,8 +87,9 @@ test('committee counts, including zero, require both join directions and selecte
   assert.deepEqual((await get()).counts,counts);
   assert.equal(heads.length,2);
   const choices=sections('profile',id,values,row);
+  assert.ok(choices.some(s=>s.label==='Committee assignments'));
   assert.deepEqual(choices.map(s=>s.preparedIndex).sort(),Object.keys(counts).sort());
-  const seats=choices.find(s=>s.label==='Subcommittee seats');
+  const seats=choices.find(s=>s.label==='Subcommittee assignments');
   const data={count:1,rows:[{row:fields('committee_assignments',{parent_system_code:'hsag00'}),linkable:false}]};
   assert.equal((await page(seats,0,data,1)).count,1);
   assert.equal(await page(seats,0,data,2),undefined);
@@ -139,8 +140,10 @@ test('FEC pages preserve order, require the exact group and compare totals acros
   assert.equal(last.rows[0].cycle,2020);
   assert.equal(last.done,true);
   assert.equal(await page(group,1,{count:12,rows:rows.slice(9)},first.count),undefined);
-  status.code=412;
-  await assert.rejects(get(),/Reload the catalog/);
+  for (const code of [403,404,410,412]) {
+    status.code=code;
+    await assert.rejects(get(),/Reload the catalog/);
+  }
   status.code=200;
   rows[10].row.candidate_id='S456';
   assert.equal(await get(),undefined);
@@ -150,7 +153,7 @@ test('a changed committee source takes precedence over a concurrent network erro
   const {sections,page,status,table}=fixture(t);
   const values={system_code:'hsag00'};
   const choices=sections('profile','committees',values,fields('committees',values));
-  const seats=choices.find(s=>s.label==='Subcommittee seats');
+  const seats=choices.find(s=>s.label==='Subcommittee assignments');
   const data={count:1,rows:[{row:fields('committee_assignments',{parent_system_code:'hsag00'}),linkable:false}]};
   const get=()=>page(seats,0,data,1);
   for (const offline of ['committee_assignments','committees']) {

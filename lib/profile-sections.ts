@@ -115,7 +115,7 @@ export function profileSections(collection: Collection, route: ProfileRoute, row
       const role = join.child_columns.filter((c,i) => peers.some(j => j.child_columns[i] !== c));
       const qualifiers = Object.entries(join.child_filter ?? {}).map(([column,value]) => pretty(column) + ' ' + value);
       if (source.id === 'committees' && table.id === 'committee_assignments') {
-        label = role.includes('parent_system_code') ? 'Subcommittee seats' : 'Committee seats';
+        label = role.includes('parent_system_code') ? 'Subcommittee assignments' : 'Committee assignments';
       } else if (role.length) label += ' · ' + role.map(pretty).join(', ');
       if (qualifiers.length) label += ' · ' + qualifiers.join(', ');
       id += ':' + JSON.stringify([join.child_columns,join.parent_columns,join.child_filter]);

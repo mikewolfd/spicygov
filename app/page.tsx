@@ -138,7 +138,8 @@ function preparedBinding(collection: Collection, id: string, tableManifest?: str
   return [
     tableManifest,
     collection.tables.filter(t => dependencies.has(t.id))
-      .map(t => [subjectBinding(t), t.bytes, t.metadataState, t.recordIdentity]),
+      .map(t => [subjectBinding(t), t.bytes, t.metadataState, t.recordIdentity, t.category,
+        t.family, t.prefix, t.memberManifest, t.memberCount]),
     collection.joins.filter(j => j.parent === id && children.includes(j.child)),
   ];
 }

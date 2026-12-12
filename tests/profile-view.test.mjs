@@ -266,3 +266,19 @@ test('verified totals stay in the first set of connections, including zero',()=>
     route:{kind:'profile',id:table.id,filters:[{column:'system_code',value:'hsag00'}],href:'/?view=profile'}});
   assert.match(html,/List 5 \(4\).*List 6 \(0\).*More connections/);
 });
+
+test('after a prepared parent miss, a filtered worker scan can hide duplicates under other parents',()=>{
+  const table=dataset('committees','system_code');
+  const child=dataset('committee_assignments','congress','system_code','bioguide_id');
+  const filters=[{column:'parent_system_code',value:'A'}];
+  const section={table:child,id:child.id,preparedIndex:'committee_assignments.parent_system_code',filters};
+  const rows=[{congress:'119',system_code:'B',bioguide_id:'Q',parent_system_code:'A'}];
+  const show=tableManifest=>render({table,row:{system_code:'A'},tableManifest,sections:[section],
+    route:{kind:'profile',id:table.id,href:'/?view=profile',filters:[{column:'system_code',value:'A'}]},
+    page:{...page,id:child.id,rows,done:true}});
+  assert.match(show(undefined),/view=profile/);
+  const html=show('manifest');
+  assert.match(html,/Congress 119/);
+  assert.doesNotMatch(html,/view=profile/);
+  assert.match(html,/href="[^"]*committee_assignments[^"]*parent_system_code[^"]*">View matching source records/);
+});

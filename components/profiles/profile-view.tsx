@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ArrowUpRight, BookOpen, Check, Link2 } from 'lucide-react';
 import { count, pretty, publicationDate, tableMetadataMessage, type Dataset, type Row } from '../../lib/catalog';
+import { isPreparedList } from '../../lib/prepared-tables';
 import { requiresCatalogReload } from '../../lib/reader';
 import { makeHref } from '../../lib/explorer-location';
 import { ProfileReferences } from './profile-references';
@@ -104,7 +105,7 @@ function Connections(props: ProfileViewProps) {
   // A worker window cannot rule out another occurrence outside that window.
   // Filtering by a non-key field can also hide a duplicate under a different parent.
   const unverified = active && page && !page.linkable && props.tableManifest && active.preparedIndex &&
-    (props.route.kind === 'collection' || props.preparedTable?.counts[active.preparedIndex] !== undefined) &&
+    isPreparedList(props.route,active.preparedIndex) &&
     (!page.done || page.hasPrevious || !active.table.recordIdentity?.columns.includes(active.filters[0]?.column));
   const hasTotal = (section: typeof sections[number]) => Number(!section.unavailable && !!section.preparedIndex &&
     props.preparedTable?.counts[section.preparedIndex] !== undefined);
