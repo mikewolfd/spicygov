@@ -336,6 +336,27 @@
         "total_vetoes": "BIGINT",
         "overridden_vetoes": "BIGINT"
       }
+    },
+    "census_acs_county_observations": {
+      "family": "census-acs",
+      "key": [
+        "vintage",
+        "county_geoid",
+        "measure"
+      ],
+      "fields": {
+        "vintage": "INTEGER",
+        "county_geoid": "VARCHAR",
+        "measure": "VARCHAR",
+        "name": "VARCHAR",
+        "unit": "VARCHAR",
+        "estimate_status": "VARCHAR",
+        "margin_status": "VARCHAR",
+        "estimate_raw": "VARCHAR",
+        "margin_raw": "VARCHAR",
+        "estimate_annotation": "VARCHAR",
+        "margin_annotation": "VARCHAR"
+      }
     }
   },
   "groups": {
