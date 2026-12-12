@@ -4,7 +4,8 @@ import fields from './prepared-fields.json' with { type: 'json' };
 import { profileDisposition, profileRoute } from './profile-keys';
 import { DATA_BASE, digest, object, size } from './publication-evidence';
 
-export type PreparedProfile = {row: Row; sections: Record<string, {count: number; rows: Row[]}>};
+type Preview = {count: number; rows: Row[]};
+export type PreparedProfile = {row: Row; sections: Record<string, Preview & {etag: string}>};
 type Source = keyof typeof fields;
 const children = {
   members: ['member_terms', 'congress_bills'],
@@ -96,7 +97,7 @@ async function current(table: Dataset, etag: string, signal?: AbortSignal) {
 }
 
 function validSection(id: Source, section: unknown, parentKey: string, foreignKey: string,
-  limit: number): section is PreparedProfile['sections'][string] {
+  limit: number): section is Preview {
   if (!shape(section, ['count','rows']) || !size(section.count) || section.count > limit ||
       !Array.isArray(section.rows) || section.rows.length !== Math.min(3, section.count)) return false;
   const seen = new Set();
@@ -146,10 +147,15 @@ export async function readPreparedProfile(collection: Pick<Collection,'tables'|'
         j.parent_columns.length === 1 && j.parent_columns[0] === fields[id][0] &&
         j.child_columns.length === 1 && j.child_columns[0] === foreignKey);
       const section = record.sections[child];
-      const target = tables.find(t => t.table.id === child)?.table;
+      const target = tables.find(t => t.table.id === child);
       if (joins.length !== 1 || joins[0].completeKey?.parent !== true || joins[0].directions?.reverse.available !== true ||
-          !target || !validSection(child, section, requested, foreignKey, target.rows)) return;
-      sections[child] = section;
+          !target || !validSection(child, section, requested, foreignKey, target.table.rows)) return;
+      // The native key parser accepts BIGINT fields only in their lossless Parquet form.
+      const ordinal = fields[child][1];
+      if (index(ordinal)) {
+        for (const row of section.rows) row[ordinal] = BigInt(row[ordinal] as number);
+      }
+      sections[child] = {...section, etag:target.etag};
     }
     const checked = await Promise.all(tables.map(t => current(t.table, t.etag, signal)));
     if (!signal?.aborted && checked.every(Boolean)) return {row:record.row, sections};

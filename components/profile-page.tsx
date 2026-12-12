@@ -20,7 +20,8 @@ export function ProfilePage(props: ProfilePageProps) {
   // Record pages read a related table only after the reader selects it.
   const active = route.kind === 'collection' ? sections[0] : sections.find(s => s.id === selected);
   const target = active?.unavailable ? undefined : active;
-  const identity = JSON.stringify(['href' in route && route.href, table?.artifactDigest, target && sectionBinding(target)]);
+  const previewVersion = target && props.previews?.[target.id]?.etag;
+  const identity = JSON.stringify([previewVersion, 'href' in route && route.href, table?.artifactDigest, target && sectionBinding(target)]);
   // Invalidate only the result and cursor. Keep the section controls mounted for keyboard users.
   const [requestPosition, setPosition] = useState({identity, position: start});
   const position = requestPosition.identity === identity ? requestPosition.position : start;
@@ -49,7 +50,10 @@ export function ProfilePage(props: ProfilePageProps) {
     cancel.current = () => finish({...empty, status: 'stopped'});
     next.current = undefined;
     show(empty);
-    sectionRequest(target, position.cursor, position.pinned, signal).then(request => {
+    // Reuse the overview's verified version in If-Match, even on the first page.
+    const pinned = position.pinned ?? (previewVersion ? {...target.table,
+      members:[{...target.table.members[0], etag:previewVersion}]} : undefined);
+    sectionRequest(target, position.cursor, pinned, signal).then(request => {
       if (signal.aborted) return;
       worker = new Worker(new URL('../lib/parquet.worker.ts', import.meta.url), {type: 'module'});
       worker.onerror = () => finish({...empty, status: 'error', error: 'The record reader stopped.'});

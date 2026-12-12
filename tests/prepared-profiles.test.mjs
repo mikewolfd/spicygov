@@ -4,9 +4,10 @@ import test from 'node:test';
 import {build} from 'esbuild';
 import fields from '../lib/prepared-fields.json' with {type:'json'};
 
-const {outputFiles} = await build({entryPoints:['lib/prepared-profiles.ts'], platform:'node',
+const {outputFiles} = await build({stdin:{resolveDir:process.cwd(), contents:
+  "export {readPreparedProfile} from './lib/prepared-profiles'; export {profileForRow} from './lib/profile-keys';"}, platform:'node',
   bundle:true, format:'esm', write:false});
-const {readPreparedProfile} = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
+const {readPreparedProfile,profileForRow} = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
 const sha = text => createHash('sha256').update(text).digest('hex');
 const row = (id, values) => ({...Object.fromEntries(fields[id].map(name => [name,null])), ...values});
 const memberId = 'E000295', billId = '119-s-4952';
@@ -57,11 +58,27 @@ function fixture(t, id='members') {
   return mock;
 }
 
+function expected(record) {
+  const result = structuredClone(record);
+  for (const section of Object.values(result.sections)) {
+    section.etag = '"v1"';
+    for (const row of section.rows) {
+      if ('term_index' in row) row.term_index = BigInt(row.term_index);
+      if ('action_index' in row) row.action_index = BigInt(row.action_index);
+    }
+  }
+  return result;
+}
 for (const id of ['members','congress_bills']) {
   test(id + ' requires exact case, a pinned range and renewed versions of just the referenced files',async t=>{
     const f = fixture(t,id);
     f.ranges = [['!',sha('earlier')], [Object.keys(f.shard.records)[0],sha(JSON.stringify(f.shard))], ['z',sha('later')]];
-    assert.deepEqual(await f.read(), f.record);
+    const result = await f.read();
+    for (const [name,section] of Object.entries(result.sections)) {
+      const dataset = f.tables.find(t=>t.id===name);
+      assert.equal(profileForRow(dataset,section.rows[0]).kind,'profile');
+    }
+    assert.deepEqual(result, expected(f.record));
     assert.deepEqual(f.requests.slice(2),[id,...Object.keys(f.record.sections)].map(name=>f.root.sources[name].url));
     f.requests.length=0;
     assert.equal(await f.read(id==='members'?memberId.toLowerCase():billId.toUpperCase()), undefined);
@@ -76,7 +93,7 @@ test('preserve unpadded historical child IDs byte-for-byte', async t=>{
   const f=fixture(t);
   const row=f.record.sections.congress_bills.rows[0];
   row.bill_id='41-hr-742½';
-  assert.deepEqual(await f.read(),f.record);
+  assert.deepEqual(await f.read(),expected(f.record));
   row.bill_id+=' ';
   assert.equal(await f.read(),undefined);
 });
@@ -84,7 +101,7 @@ test('preserve unpadded historical child IDs byte-for-byte', async t=>{
 test('a valid zero requires a verified empty section', async t=>{
   const f = fixture(t);
   f.record.sections.congress_bills = {count:0,rows:[]};
-  assert.deepEqual(await f.read(),f.record);
+  assert.deepEqual(await f.read(),expected(f.record));
   f.record.sections.congress_bills.count=1;
   assert.equal(await f.read(),undefined);
 });
