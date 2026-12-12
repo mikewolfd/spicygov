@@ -2,10 +2,11 @@
 # requires-python = ">=3.11"
 # dependencies = ["duckdb==1.5.5"]
 # ///
-"""Compare the CBO batch with local Parquet. Also run tests/profile-release/verify.mjs
-for whole-release inventory, reader compatibility and non-CBO relationships.
+"""Compare CBO and Senate veto profiles with local Parquet. Also run
+tests/profile-release/verify.mjs for whole-release inventory and reader compatibility.
 """
 import argparse
+from datetime import datetime
 import hashlib
 from itertools import groupby
 import json
@@ -33,6 +34,26 @@ DIMENSIONS = {
     "cbo_tax_parameters": (),
     "cbo_ten_year_budget": (),
     "cbo_trust_fund": (),
+}
+ADMIN = "historical_veto_administrations"
+SNAPSHOT = "historical_veto_snapshots"
+CATEGORIES = ("regular_vetoes", "pocket_vetoes", "total_vetoes", "overridden_vetoes")
+# The selected publication covers one capture, including its scope and exclusions.
+SCOPE = ("Senate Summary of Bills Vetoed, 1789 to Present, as captured; rows are publisher administration "
+         "spans, which may cover several terms. Current administration counts are provisional at observation "
+         "time. Total = regular + pocket; overridden is a subset of regular. Disputed exclusions follow "
+         "retained footnotes. No per-bill population, per-term subdivision, line-item cancellations or "
+         "detail-document coverage is inferred.")
+BATCH = {
+    **{name: dict(family="cbo-data", key=["source_record_id"], fields=dict.fromkeys(BASE + extra, "VARCHAR"))
+       for name, extra in DIMENSIONS.items()},
+    ADMIN: dict(family="historical-vetoes", key=["snapshot_id", "president", "years_raw"],
+                fields=dict.fromkeys(("snapshot_id", "president", "years_raw", "observed_at",
+                                      "coinciding_congresses_raw", "administration_label_raw"), "VARCHAR")
+                | dict.fromkeys(CATEGORIES, "BIGINT")),
+    SNAPSHOT: dict(family="historical-vetoes", key=["snapshot_id"],
+                   fields=dict.fromkeys(("snapshot_id", "observed_at", "title", "scope"), "VARCHAR")
+                   | dict.fromkeys(("administration_rows", *CATEGORIES), "BIGINT")),
 }
 
 
@@ -101,14 +122,43 @@ TRIM = (" \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007"
         "\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff")
 
 
-def usable(name, value):
-    if value is None or not value.strip(TRIM) or re.search(r"[\x00-\x1f\x7f]", value):
+def usable(name, values):
+    if any(v is None or not v.strip(TRIM) or re.search(r"[\x00-\x1f\x7f]", v) for v in values):
         return False
-    if len(value) <= 1000:
+    if sum(map(len, values)) <= 1000:
         return True
-    filters = compact([{"column": "source_record_id", "value": value}])
+    filters = compact([{"column": k, "value": v} for k, v in zip(BATCH[name]["key"], values, strict=True)])
     query = quote_plus(filters, safe="*").replace("~", "%7E")
-    return len(value.encode("utf-16-le")) <= 4096 and len(f"/?table={name}&where={query}&view=profile") <= 16384
+    return (all(len(v.encode("utf-16-le")) <= 4096 for v in values)
+            and len(f"/?table={name}&where={query}&view=profile") <= 16384)
+
+
+def veto_totals(name, fields, counts, expected):
+    if not expected or (name == SNAPSHOT and len(expected) != 1):
+        raise ValueError(f"Expected one snapshot and its administration spans in {name}")
+    totals = dict.fromkeys(CATEGORIES, 0)
+    totals["administration_rows"] = len(expected)
+    for values in expected.values():
+        row = dict(zip(fields, values, strict=True))
+        for key in counts:
+            value = row[key]
+            if type(value) is not int or not 0 <= value < 2**53:
+                raise ValueError(f"Invalid veto count {name}.{key}")
+        for key in ("snapshot_id", "observed_at"):
+            if totals.setdefault(key, row[key]) != row[key]:
+                raise ValueError(f"Mixed veto observations in {name}")
+        if (row["total_vetoes"] != row["regular_vetoes"] + row["pocket_vetoes"]
+                or row["overridden_vetoes"] > row["regular_vetoes"]):
+            raise ValueError(f"Invalid veto arithmetic in {name}")
+        for key in CATEGORIES:
+            totals[key] += row[key]
+        if name == SNAPSHOT:
+            if (row["title"] != "Vetoes, 1789 to Present" or row["scope"] != SCOPE
+                    or not re.fullmatch(r"sha256:[0-9a-f]{64}", row["snapshot_id"])
+                    or not row["observed_at"] or datetime.fromisoformat(row["observed_at"]).tzinfo is None):
+                raise ValueError("Unexpected veto snapshot or scope")
+            totals["administration_rows"] = row["administration_rows"]
+    return totals
 
 
 def stamp(path):
@@ -118,10 +168,13 @@ def stamp(path):
 
 def compare(db, table, spec, root, path, objects):
     name = table["id"]
-    fields = BASE + DIMENSIONS[name]
-    schema = dict.fromkeys(fields, "VARCHAR")
+    schema = BATCH[name]["fields"]
+    keys = BATCH[name]["key"]
+    fields = [*keys, *(k for k in schema if k not in keys)]
+    counts = [k for k, kind in schema.items() if kind == "BIGINT"]
+    veto = name in (ADMIN, SNAPSHOT)
     declared = {c["name"]: c["type"] for c in table["columns"]}
-    if (spec != dict(family="cbo-data", key=["source_record_id"], fields=schema)
+    if (spec != BATCH[name]
             or table["family"] != spec["family"] or table["recordIdentity"]["columns"] != spec["key"]
             or table["recordIdentity"]["basis"] != "declared_main_key"
             or len(declared) != len(table["columns"]) or not schema.items() <= declared.items()):
@@ -130,7 +183,14 @@ def compare(db, table, spec, root, path, objects):
     member, = table["members"]
     source = dict(artifactDigest=table["artifactDigest"], **{k: member[k] for k in
                   ("url", "sha256", "etag", "byteSize", "rows")})
-    if ("memberManifest" in table or table.get("memberCount", 1) != 1
+    prefix = f"generations/{table['family']}/{table['artifactDigest'][7:]}"
+    member_count = table.get("memberCount", 1)
+    if ("memberManifest" in table or type(member_count) is not int or member_count != 1
+            or not re.fullmatch(r"sha256:[a-f0-9]{64}", table["artifactDigest"]) or table["prefix"] != prefix
+            or member["url"] != f"https://data.spicygov.ai/{prefix}/{name}.parquet"
+            or not re.fullmatch(r'"[!#-~]+"', member["etag"]) or table.get("recordsAvailable", True) is not True
+            or any(type(v) is not int for v in (table["rows"], member["rows"], table["bytes"], member["byteSize"],
+                                                 root["sources"][name]["rows"], root["sources"][name]["byteSize"]))
             or root["sources"][name] != source or table["rows"] != member["rows"]
             or not table["bytes"] == member["byteSize"] == path.stat().st_size
             or any(c in str(path) for c in "*?[")):
@@ -144,32 +204,40 @@ def compare(db, table, spec, root, path, objects):
 
     # Compare unique rows one table at a time. Sorting actual file rows by
     # native ID makes every duplicate visible before inspecting any output.
-    rows = data.select(", ".join((*fields, "file_row_number"))).order("source_record_id, file_row_number")
+    rows = data.select(", ".join((*fields, "file_row_number"))).order(", ".join((*keys, "file_row_number")))
     stats = dict(rows=0, distinct=0, prepared=0, duplicateRows=0, duplicateGroups=0, incomplete=0,
-                 objects=0, bytes=0, sha256=member["sha256"], fields=list(fields))
+                 objects=0, bytes=0, sha256=member["sha256"], fields=fields)
     expected = {}
     stream = (row for batch in iter(lambda: rows.fetchmany(1024), []) for row in batch)
-    for value, group in groupby(stream, lambda row: row[0]):
+    for values, group in groupby(stream, lambda row: row[:len(keys)]):
         first = next(group)
         second = next(group, None)
         count = 1 if second is None else 2 + sum(1 for _ in group)
         stats["rows"] += count
-        if not usable(name, value):
+        if not usable(name, values):
+            if veto:
+                raise ValueError(f"Incomplete veto key in {name}")
             stats["incomplete"] += count
             continue
         stats["distinct"] += 1
         if second is not None:
+            if veto:
+                raise ValueError(f"Duplicate veto key in {name} at rows {first[-1]}, {second[-1]}")
             stats["duplicateRows"] += count
             stats["duplicateGroups"] += 1
-            stats.setdefault("firstDuplicate", dict(value=value, positions=[first[-1], second[-1]], rows=count))
+            stats.setdefault("firstDuplicate", dict(value=values[0], positions=[first[-1], second[-1]], rows=count))
         else:
-            expected[compact(["string:" + value])] = first[:-1]
+            expected[compact(["string:" + v for v in values])] = first[:-1]
     if stats["rows"] != table["rows"]:
         raise ValueError(f"Parquet row count mismatch for {name}")
+    if veto:
+        stats["vetoTotals"] = veto_totals(name, fields, counts, expected)
     for key, body in records(objects, root["roots"][name], name, stats):
         if key not in expected:
             raise ValueError(f"Unexpected or ambiguous key {name} {key}")
-        if body != {"row": dict(zip(fields, expected.pop(key), strict=True)), "counts": {}}:
+        row = dict(zip(fields, expected.pop(key), strict=True))
+        # Python equality alone accepts e.g. true or 1.0 for a published integer 1.
+        if body != {"row": row, "counts": {}} or any(type(body["row"][k]) is not int for k in counts):
             raise ValueError(f"Public row mismatch {name} {key}")
         stats["prepared"] += 1
     if expected:
@@ -183,17 +251,24 @@ def reconcile(snapshot, folder, objects, manifest, policy_path=POLICY):
     catalog = decode(selected)
     tables = {t["id"]: t for t in catalog["tables"]}
     root, _ = load(objects, manifest)
-    if (root["version"] != 3 or root["policy"] != sha(compact(policy).encode())
+    if (root.keys() != {"version", "policy", "sources", "roots"}
+            or root["version"] != 3 or root["policy"] != sha(compact(policy).encode())
             or len(tables) != len(catalog["tables"]) or tables.keys() != policy["tables"].keys()
             or root["sources"].keys() != tables.keys() or not tables.keys() <= root["roots"].keys()
             or {n for n, t in tables.items() if t["family"] == "cbo-data"} != DIMENSIONS.keys()
-            or any(j["parent"] in DIMENSIONS or j["child"] in DIMENSIONS for j in catalog["joins"])):
+            or {n for n, t in tables.items() if t["family"] == "historical-vetoes"} != {ADMIN, SNAPSHOT}
+            or tables[ADMIN]["artifactDigest"] != tables[SNAPSHOT]["artifactDigest"]
+            or BATCH.keys() & policy["groups"].keys()
+            or any(n.partition(".")[0] in BATCH for n in root["roots"].keys() - tables.keys())
+            or any(j["parent"] in BATCH or j["child"] in BATCH for j in catalog["joins"] + policy["relations"])):
         raise ValueError("Manifest, policy or selected batch mismatch")
-    paths = {name: folder / f"{name}.parquet" for name in DIMENSIONS}
+    paths = {name: folder / f"{name}.parquet" for name in BATCH}
     before = {name: stamp(path) for name, path in paths.items()}
     with duckdb.connect(config={"threads": 2, "memory_limit": "512MB", "max_temp_directory_size": "0B"}) as db:
         stats = {name: compare(db, tables[name], policy["tables"][name], root, path, objects)
                  for name, path in paths.items()}
+    if stats[ADMIN]["vetoTotals"] != stats[SNAPSHOT]["vetoTotals"]:
+        raise ValueError("Administration observation, row count or category sums differ from the veto footer")
     if snapshot.read_bytes() != selected or any(before[n] != stamp(p) for n, p in paths.items()):
         raise ValueError("Selection changed during reconciliation")
     return dict(manifest=manifest, selectedSha256=sha(selected), stats=stats)
