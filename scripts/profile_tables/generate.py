@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[2]
 POLICY = json.loads((ROOT / "lib/profile-table-policy.json").read_bytes())
 TABLES = POLICY["tables"]
 PAGE_SIZE = POLICY["pageSize"]
+# Mirror supportingSection in lib/catalog.ts. These tables have no public profile route.
+SUPPORTING_CATEGORIES = ("processing_evidence", "diagnostics", "source_evidence", "reference_data")
 blocks = runpy.run_path(str(ROOT / "scripts/profile_blocks.py"))
 canonical_key = blocks["canonical_key"]
 
@@ -55,14 +57,20 @@ def load(db, table, path):
     name = table["id"]
     policy = TABLES[name]
     family, artifact = policy["family"], table["artifactDigest"]
+    member_count = table.get("memberCount", 1)
     if (table["family"] != family or table.get("recordsAvailable", True) is not True
+            or table.get("category") in SUPPORTING_CATEGORIES
             or table["metadataState"] not in ("current", "older-publication", "undocumented")
             or table["recordIdentity"]["basis"] != "declared_main_key"
-            or table["recordIdentity"]["columns"] != policy["key"] or len(table["members"]) != 1):
+            or table["recordIdentity"]["columns"] != policy["key"]
+            or "memberManifest" in table or type(member_count) is not int or member_count != 1
+            or len(table["members"]) != 1):
         raise ValueError(f"{name} requires its declared key and one readable file")
     member = table["members"][0]
+    prefix = f"generations/{family}/{artifact[7:]}"
     if (not re.fullmatch(r"sha256:[a-f0-9]{64}", artifact)
-            or member["url"] != f"https://data.spicygov.ai/generations/{family}/{artifact[7:]}/{name}.parquet"
+            or table.get("prefix") != prefix
+            or member["url"] != f"https://data.spicygov.ai/{prefix}/{name}.parquet"
             or not re.fullmatch(r'"[!#-~]+"', member.get("etag", ""))):
         raise ValueError(f"Unpinned source for {name}")
     if any(c in str(path) for c in "*?["):
@@ -173,6 +181,8 @@ def pages(db, name, field, parent, stats):
         ORDER BY 1, 2, 3, file_row_number
     """)
     for (prefix, value, page, total), group in groupby(batches(cursor), lambda item: item[:4]):
+        if parent and identity(parent, {pk: value}) is None:
+            continue
         try:
             key = canonical_key(["VARCHAR", "INTEGER"], [value, str(page)])
         except ValueError:
@@ -213,7 +223,8 @@ def build(snapshot, folder, output):
             size += len(data)
             count += 1
 
-        config = {"threads": 2, "memory_limit": "1GiB", "temp_directory": str(Path(tmp) / "spill")}
+        config = {"threads": 2, "memory_limit": "1GiB", "max_temp_directory_size": "600MiB",
+                  "temp_directory": str(Path(tmp) / "spill")}
         roots, stats = {}, {}
         with duckdb.connect(config=config) as db:
             sources = {n: load(db, tables[n], path) for n, path in paths.items()}

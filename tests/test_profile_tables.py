@@ -18,17 +18,19 @@ def digest(data):
 
 
 def publication(folder):
+    oversized = "甲" * 2048  # A valid literal whose encoded profile URL exceeds the limit.
     rows = {
         "committees": [
             dict(system_code="A", is_current=True),
             dict(system_code="B", parent_system_code="A"),
-            dict(system_code="D"), dict(system_code="D"),
+            dict(system_code="D"), dict(system_code="D"), dict(system_code=oversized),
         ],
         "committee_assignments": [
             dict(congress="119", system_code="A", bioguide_id="P"),
             dict(congress="119", system_code="B", bioguide_id="Q", parent_system_code="A"),
             dict(congress="119", system_code="B", bioguide_id="Q", parent_system_code="D"),
             dict(congress="119", system_code="C", bioguide_id="R"),
+            dict(congress="119", system_code=oversized, bioguide_id="S"),
         ],
         "member_terms": [dict(bioguide_id="P", term_index=0)],
         "fec_candidate_history": [dict(candidate_id='P"é', cycle=2026), dict(candidate_id="", cycle=2024)],
@@ -53,9 +55,10 @@ def publication(folder):
             data = path.read_bytes()
             family = spec["family"]
             artifact = "a" * 64
-            url = f"https://data.spicygov.ai/generations/{family}/{artifact}/{name}.parquet"
+            prefix = f"generations/{family}/{artifact}"
+            url = f"https://data.spicygov.ai/{prefix}/{name}.parquet"
             tables.append(dict(
-                id=name, family=family, artifactDigest="sha256:" + artifact, metadataState="older-publication",
+                id=name, family=family, prefix=prefix, artifactDigest="sha256:" + artifact, metadataState="older-publication",
                 recordIdentity=dict(basis="declared_main_key", columns=spec["key"]),
                 rows=len(rows[name]), bytes=len(data), columns=[dict(name=k, type=v) for k, v in fields.items()],
                 members=[dict(url=url, sha256="sha256:" + digest(data), rows=len(rows[name]),
@@ -82,6 +85,7 @@ class TableProfiles(unittest.TestCase):
         return build(self.snapshot, self.folder, self.output)
 
     def test_records_and_pages(self):
+        self.catalog["tables"][0]["memberCount"] = 1
         receipt = self.generate()
         files = list(self.output.iterdir())
         self.assertEqual(receipt["objects"], len(files))
@@ -115,7 +119,9 @@ class TableProfiles(unittest.TestCase):
         parents = entries("committee_assignments.parent_system_code")
         self.assertEqual(list(parents), ['["string:A","number:0"]'])
         self.assertFalse(next(iter(parents.values()))["rows"][0]["linkable"])
-        self.assertEqual(len(entries("committee_assignments.system_code")), 2)
+        self.assertEqual(receipt["stats"]["committees"]["incomplete"], 1)
+        self.assertEqual(set(entries("committee_assignments.system_code")),
+                         {'["string:A","number:0"]', '["string:B","number:0"]'})
         self.assertIn('["string:P","bigint:0"]', entries("member_terms"))
         self.assertIn('["string:P\\"é","number:2026"]', entries("fec_candidate_history"))
         self.assertEqual(len(entries("fec_candidate_history.candidate_id")), 1)
@@ -143,7 +149,13 @@ class TableProfiles(unittest.TestCase):
     def test_refusals_never_publish(self):
         table = self.catalog["tables"][0]
         join = self.catalog["joins"][0]
+        supporting = ("processing_evidence", "diagnostics", "source_evidence", "reference_data")
         for obj, field, bad in [
+            *((table, "category", category) for category in supporting),
+            (table, "memberCount", 2), (table, "memberCount", True),
+            (table, "memberManifest", {"key": "manifest.json"}),
+            (table, "prefix", table["prefix"].replace("committee-rosters", "members")),
+            (table, "prefix", table["prefix"][:-1] + "b"), (table, "prefix", None),
             (table, "members", table["members"] * 2), (table, "columns", table["columns"][1:]),
             (table, "rows", 0), (table, "bytes", 10), (table["members"][0], "sha256", "sha256:" + "a"*64),
             (table["members"][0], "etag", 'W/"weak"'), (table["members"][0], "url", "https://example.net"),
@@ -151,7 +163,7 @@ class TableProfiles(unittest.TestCase):
             (join["completeKey"], "parent", False), (join, "normalization", "lower"),
             (join, "child_filter", "anything"),
         ]:
-            with self.subTest(field=field):
+            with self.subTest(field=field, bad=bad):
                 original = obj.copy()
                 obj[field] = bad
                 with self.assertRaises(ValueError):
