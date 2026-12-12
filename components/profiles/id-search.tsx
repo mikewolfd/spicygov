@@ -5,6 +5,12 @@ import { pretty, type Dataset } from '../../lib/catalog';
 import { profileDisposition, profileRoute, profileScopes, resolveProfileInput } from '../../lib/profile-keys';
 import type { NavigateProfile } from '../../lib/profile-types';
 
+// A copied preview link should pass through the same strict parser as a production link.
+export function resolveSearch(tables: Dataset[], input: string, origin: string) {
+  const trimmed = input.trim();
+  return resolveProfileInput(tables, trimmed.startsWith(origin + '/?') ? trimmed.slice(origin.length) : trimmed);
+}
+
 export function IdSearch({tables, onNavigate}: {tables: Dataset[]; onNavigate: NavigateProfile}) {
   const [open, setOpen] = useState(false);
   const [dataset, setDataset] = useState('');
@@ -23,7 +29,7 @@ export function IdSearch({tables, onNavigate}: {tables: Dataset[]; onNavigate: N
     const grouped = filters.length === 1 && scope.includes(filters[0].column);
     const route = table
       ? profileRoute(table, filters, grouped ? 'collection' : 'profile')
-      : resolveProfileInput(tables, value);
+      : resolveSearch(tables, value, window.location.origin);
     if ('reason' in route) {
       setMessage(route.kind === 'choose' ? 'Select a dataset to specify which ID you mean.' : route.reason);
       return;

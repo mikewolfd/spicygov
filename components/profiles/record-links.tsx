@@ -23,6 +23,19 @@ export function chamber(type: unknown) {
   return type === 'sen' ? 'U.S. Senate' : type === 'rep' ? 'U.S. House' : text(type);
 }
 
+export function committeeRole(row: Row) {
+  const position = text(row.position);
+  if (!position || !row.position_basis) return position;
+  const basis = row.position_basis === 'inferred' ? 'inferred from directory order' : text(row.position_basis);
+  return position + ' (' + basis + ')';
+}
+
+export function registrationSummary(row: Row) {
+  return joined(row.registration_status ? 'Reported status ' + row.registration_status : '',
+    row.registration_date ? 'Registered ' + row.registration_date : '',
+    row.registration_expiration_date ? 'Expiration ' + row.registration_expiration_date : '');
+}
+
 export function RecordLink({table, row, collection, onNavigate, origin}: {
   table: Dataset; row: Row; collection: Collection; onNavigate: NavigateProfile; origin?: string;
 }) {
@@ -52,12 +65,15 @@ export function RecordLink({table, row, collection, onNavigate, origin}: {
     case 'amendments': title = text(row.purpose); subtitle = joined(row.amendment_id, row.submitted_date); break;
     case 'committee_assignments':
       title = text(row.committee_name);
-      subtitle = joined(row.position, row.chamber, row.congress != null ? 'Congress ' + row.congress : '');
+      subtitle = joined(committeeRole(row), row.chamber, row.congress != null ? 'Congress ' + row.congress : '');
       break;
     case 'member_votes': title = joined(row.position, row.vote_id); subtitle = text(row.vote_date); break;
     case 'house_activity_reports': title = text(row.title); subtitle = text(row.date_issued); break;
     case 'fec_candidate_history': title = text(row.name); subtitle = joined(row.cycle, row.party, row.office_state); break;
-    case 'sam_entities': title = text(row.legal_business_name); subtitle = joined(row.state, row.registration_status); break;
+    case 'sam_entities':
+      title = joined(row.legal_business_name, row.entity_eft_indicator ? 'EFT indicator ' + row.entity_eft_indicator : 'No EFT indicator');
+      subtitle = joined(row.state, registrationSummary(row));
+      break;
   }
   if (!title) title = Object.entries(row)
     .filter(([k,v]) => v != null && typeof v !== 'object' && String(v).length <= 160 && !k.endsWith('_sha256'))

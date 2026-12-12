@@ -6,7 +6,9 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {build} from 'esbuild';
 
 const {outputFiles} = await build({
-  entryPoints: ['components/profiles/profile-view.tsx'], bundle:true, format:'cjs', platform:'node',
+  stdin:{resolveDir:process.cwd(), contents:`export * from './components/profiles/profile-view';
+    export {resolveSearch} from './components/profiles/id-search';`},
+  bundle:true, format:'cjs', platform:'node',
   external:['react','react/jsx-runtime'], write:false,
 });
 const mod = {exports:{}};
@@ -67,4 +69,42 @@ test('sparse windows and failed reads cannot report confirmed zero',()=>{
   for(const status of ['ambiguous','missing','incomplete']) {
     assert.doesNotMatch(render({lookup:{status}}),/Joni Ernst|One exact match/);
   }
+});
+
+test('committee seats distinguish printed positions from inferred roles', () => {
+  const table = dataset('committee_assignments','congress','system_code','bioguide_id');
+  const seats = ['inferred','printed'].map(position_basis=>({
+    committee_name:'Agriculture', position:'Ranking Member', position_basis,
+  }));
+  const html = render({sections:[{...service,table}], page:{...page,rows:seats}});
+  assert.match(html,/Ranking Member \(inferred from directory order\)/);
+  assert.match(html,/Ranking Member \(printed\)/);
+});
+
+test('SAM rows identify distinct registrations and qualify their reported status and dates', () => {
+  const table = dataset('sam_entities','uei','entity_eft_indicator');
+  const rows = ['001','002',null].map(entity_eft_indicator=>({
+    legal_business_name:'Sample Co', uei:'ABC123456789', entity_eft_indicator, registration_status:'Active',
+    registration_date:'2020-03-12', registration_expiration_date:'2021-03-11',
+  }));
+  const html = render({sections:[{...service,table}], page:{...page,rows}});
+  assert.match(html,/EFT indicator 001/);
+  assert.match(html,/EFT indicator 002/);
+  assert.match(html,/No EFT indicator/);
+  assert.match(html,/Reported status Active/);
+  assert.match(html,/Registered 2020-03-12/);
+  assert.match(html,/Expiration 2021-03-11/);
+  assert.equal(html.match(/href="[^"]*entity_eft_indicator/g)?.length,2);
+});
+
+
+test('copied same-origin links round trip without trusting arbitrary pasted hosts', () => {
+  const origin = 'http://127.0.0.1:4173';
+  const search = input => mod.exports.resolveSearch([members],input,origin);
+  const member = search('E000295');
+  assert.equal(member.kind,'profile');
+  assert.deepEqual(search(origin + member.href),member);
+  assert.deepEqual(search('https://spicygov.ai' + member.href),member);
+  assert.equal(search(origin + '@example.com' + member.href).kind,'unavailable');
+  assert.equal(search(origin + member.href + '&detail=1').kind,'unavailable');
 });

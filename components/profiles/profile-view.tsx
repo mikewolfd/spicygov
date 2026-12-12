@@ -4,7 +4,7 @@ import { count, pretty, publicationDate, tableMetadataMessage, type Dataset, typ
 import { makeHref } from '../../lib/explorer-location';
 import { profileRoute } from '../../lib/profile-keys';
 import type { ProfileViewProps } from '../../lib/profile-types';
-import { chamber, joined, ProfileLink, RecordLink, relatedHref, text } from './record-links';
+import { chamber, committeeRole, joined, ProfileLink, RecordLink, registrationSummary, relatedHref, text } from './record-links';
 
 function CopyLink({href}: {href: string}) {
   const [result, setResult] = useState('');
@@ -100,6 +100,16 @@ function Evidence({table}: {table: Dataset}) {
   </details>;
 }
 
+function facts(table: Dataset, row: Row): Row {
+  if (table.id === 'sam_entities') return {
+    name: row.legal_business_name, state: row.state, registration: registrationSummary(row),
+  };
+  if (table.id === 'committee_assignments') return {
+    committee: row.committee_name, chamber: row.chamber, position: committeeRole(row),
+  };
+  return row;
+}
+
 export function ProfileView(props: ProfileViewProps) {
   const {table,row,route,busy,lookup,progress,error,onNavigate,onRetry,onContinue,onStop} = props;
   const grouped = route.kind === 'collection';
@@ -127,7 +137,7 @@ export function ProfileView(props: ProfileViewProps) {
       row && !grouped && table.id === 'congress_bills' ? <BillSummary {...props} table={table} row={row}/> :
       <><h1>{table.label}</h1>
         <p className="profile-byline">{route.filters.map(f => pretty(f.column) + ' ' + f.value).join(' · ')}</p>
-        {row && !grouped && <dl className="profile-facts">{Object.entries(row)
+        {row && !grouped && <dl className="profile-facts">{Object.entries(facts(table, row))
           .filter(([k,v]) => v != null && !route.filters.some(f => f.column === k) && typeof v !== 'object' && String(v).length <= 220)
           .slice(0,6).map(([key,v]) => <div key={key}><dt>{pretty(key)}</dt><dd>{text(v)}</dd></div>)}</dl>}
       </>}
