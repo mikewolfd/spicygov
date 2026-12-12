@@ -228,10 +228,12 @@ def build(snapshot, folder, output):
             size += len(data)
             count += 1
 
-        config = {"threads": 2, "memory_limit": "1GiB", "max_temp_directory_size": "600MiB",
+        config = {"threads": 2, "memory_limit": "1GiB",
                   "temp_directory": str(Path(tmp) / "spill")}
         roots, stats = {}, {}
         with duckdb.connect(config=config) as db:
+            # DuckDB 1.5.5 reports the connect-time spill limit but only enforces it after SET.
+            db.execute("SET max_temp_directory_size = ?", [f"{blocks['MAX_SPILL_BYTES']}B"])
             sources = {n: load(db, tables[n], path) for n, path in paths.items()}
             for name in TABLES:
                 stats[name] = {"prepared": 0, "incomplete": 0, "duplicateRows": 0}
