@@ -197,3 +197,27 @@ test('a committee roster and a roll-call vote distinguish the people in each row
     for(const row of rows) assert.match(html,new RegExp('>'+row.bioguide_id+'(?: |<)'));
   }
 });
+
+test('prepared profiles disclose selected fields and distinguish zero from an unavailable section',()=>{
+  const table=dataset('committees','system_code');
+  const counts={'committees.parent_system_code':0};
+  const row={system_code:'hsag00',name:'Agriculture'};
+  const section={id:table.id,table,label:'Subcommittees',preparedIndex:'committees.parent_system_code'};
+  const html=render({table,row,lookup:undefined,preparedTable:{row,counts},sections:[section],
+    route:{kind:'profile',id:table.id,filters:[{column:'system_code',value:'hsag00'}],href:'/?view=profile'}});
+  assert.match(html,/Subcommittees \(0\)/);
+  assert.match(html,/earlier publication/);
+  assert.match(html,/Open the full record/);
+  assert.match(html,/detail=1/);
+});
+
+test('unverified rows remain visible without profile links in publication order',()=>{
+  const rows=['First','Second','Third'].map((name,i)=>({candidate_id:'FEC',cycle:i===2?'2024':'2022',name}));
+  const html=render({table:candidate,row:null,sections:[{table:candidate,id:candidate.id}],
+    route:{kind:'collection',id:candidate.id,href:'/?view=collection',filters:[{column:'candidate_id',value:'FEC'}]},
+    page:{...page,id:candidate.id,rows,linkable:[false,false,true],offset:10,count:13,hasPrevious:true}});
+  assert.match(html,/First.*Second.*Third/);
+  assert.match(html,/11–13 of 13 records/);
+  assert.equal(html.match(/view=profile/g)?.length,1);
+  assert.doesNotMatch(html,/Latest/);
+});

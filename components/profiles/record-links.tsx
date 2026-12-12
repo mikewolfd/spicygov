@@ -38,8 +38,8 @@ export function registrationSummary(row: Row) {
     row.registration_expiration_date ? 'Expiration ' + row.registration_expiration_date : '');
 }
 
-export function RecordLink({table, row, collection, onNavigate, origin}: {
-  table: Dataset; row: Row; collection: Collection; onNavigate: NavigateProfile; origin?: string;
+export function RecordLink({table, row, collection, onNavigate, origin, linkable = true}: {
+  table: Dataset; row: Row; collection: Collection; onNavigate: NavigateProfile; origin?: string; linkable?: boolean;
 }) {
   const local = profileForRow(table, row);
   let href = local.kind === 'profile' ? local.href : undefined;
@@ -69,6 +69,10 @@ export function RecordLink({table, row, collection, onNavigate, origin}: {
       title = origin === 'committees' ? text(row.bill_id) : joined(row.name,row.system_code);
       subtitle = text(row.chamber);
       break;
+    case 'committees':
+      title = text(row.name) || text(row.system_code);
+      subtitle = joined(row.system_code,row.chamber,row.committee_type);
+      break;
     case 'committee_assignments':
       title = origin === 'committees'
         ? joined([row.name_first,row.name_last].filter(Boolean).join(' '),row.bioguide_id) : text(row.committee_name);
@@ -91,9 +95,9 @@ export function RecordLink({table, row, collection, onNavigate, origin}: {
     .filter(([k,v]) => v != null && typeof v !== 'object' && String(v).length <= 160 && !k.endsWith('_sha256'))
     .slice(0, 3).map(([k,v]) => pretty(k) + ' ' + display(v)).join(' · ') || table.label;
   return <li>
-    {href ? <ProfileLink href={href} onNavigate={onNavigate}>{title}</ProfileLink> : title}
+    {linkable && href ? <ProfileLink href={href} onNavigate={onNavigate}>{title}</ProfileLink> : title}
     {subtitle && <p>{subtitle}</p>}
-    {local.kind === 'profile' && local.href !== href &&
+    {linkable && local.kind === 'profile' && local.href !== href &&
       <ProfileLink href={local.href} onNavigate={onNavigate}>View cosponsorship</ProfileLink>}
   </li>;
 }
