@@ -1,8 +1,8 @@
 # Prepared member and bill profiles
 
-This opt-in pilot puts a verified summary, related counts and dated records on the first screen of an Explorer profile. An ordinary build keeps the existing exact reader. A prepared hit supplies only the fields in [the public field list](../lib/prepared-fields.json). The drawer and full lists still use the original Parquet files.
+This opt-in build puts a verified summary, related counts and dated records on the first screen of an Explorer profile. An ordinary build keeps the existing exact reader. A prepared hit supplies only the fields in [the public field list](../lib/prepared-fields.json). The drawer and full lists still use the original Parquet files.
 
-## Build a local candidate
+## Build a local candidate for every member and bill
 
 From a clean SpicyGov worktree with the usual Node dependencies installed, use a fresh working directory outside the checkout. The selector reads the public catalog and checks file versions with HEAD. The builder runs offline with Python 3.11 or later and DuckDB 1.5.5.
 
@@ -13,7 +13,7 @@ From a clean SpicyGov worktree with the usual Node dependencies installed, use a
 ```sh
 python3 scripts/build-prepared-profiles.py --snapshot "$WORK/selected.json" \
   --input "$INPUT" --output "$WORK/objects" \
-  --member E000295 --member A000001 --bill 119-s-4952 --bill 119-s-3727 \
+  --all \
   > "$WORK/receipt.json" &&
 manifest=$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1])).manifest' "$WORK/receipt.json") &&
 VITE_PREPARED_PROFILES_SHA256="$manifest" npm run build &&
@@ -21,34 +21,49 @@ cp -R "$WORK/objects" dist/prepared-profiles &&
 npm run preview
 ```
 
+The version 2 builder checks every parent and child key across the selected
+files. It reads sorted rows and retains one hash partition at a time. DuckDB
+uses two threads, a 1 GiB database memory limit and private temporary space
+beside the output. Allow additional memory for Python and space for temporary
+sorts. The builder writes the descriptor last and renames the staged directory
+when complete. If interrupted before the rename, leave any private staging
+files out of the preview and restart with the same verified inputs.
+
+To produce the smaller version 1 pilot, replace `--all` with
+`--member E000295 --bill 119-s-4952`. Do not mix these modes.
+
 The output directory must be new. Only the immutable JSON objects belong under `dist/prepared-profiles`. The build pins the manifest by SHA-256. Keep these pilot artifacts local. To disable the pilot, rebuild without the environment variable and omit the objects.
 
 ## What to verify
 
-Search for a selected member ID and follow that same sponsor from a selected bill. Both should open one URL. The overview should use a manifest and one key range, plus version checks against the contributing files. Compare the facts with View record. Follow a term and an action to check both parts of their keys. Try an unselected ID and confirm that the usual exact lookup still works.
+Search for a selected member ID and follow that same sponsor from a selected bill. Both should open one URL. The overview should use a manifest and a bounded path through the index, plus version checks against the contributing files. Compare the facts with View record. Follow a term and an action to check both parts of their keys. Check that `30-hr-260½` and `30-hr-260` open distinct records. Remove a block in a disposable copy to verify fallback to exact lookup.
 
 The builder checks source sizes, hashes, schema, record counts, key uniqueness and reverse joins. It selects up to three rows per section, ordered by date descending with the record key breaking ties. Counts cover matching rows in the selected publication. Zero published action rows can coexist with a latest action date reported by the bill itself. The site keeps source coverage and earlier-publication warnings visible.
 
 The browser rejects invalid hashes, changed files, missing keys and unqualified relationships. A failed or timed-out overview falls back to exact lookup. Stop cancels the request. After a hit, opening an expanded section keeps its checked file version and requests a catalog reload if the file changes.
 
-The pilot accepts explicit ASCII member and bill keys. Other keys keep the ordinary reader, including historical IDs containing fractions. Each decoded object is capped at 256 KiB. A larger rollout needs a measured directory size, hosting limits and a decision on release ownership. No production workflow selects or ships this pilot.
+Version 1 accepts selected ASCII keys. Version 2 includes historical bill IDs containing fractions. Each decoded object is capped at 256 KiB. A larger rollout needs a measured directory size, hosting limits and a decision on release ownership. No production workflow selects or ships this pilot.
 
 Run `python3 -B tests/test_prepared_profiles.py` for the producer and `npm test` for browser reader and component checks.
 
-## Version 2 block format under test
+## Version 2 lookup
 
 The offline Python producer in `scripts/profile_blocks.py` and the reader in
-`lib/profile-blocks.ts` implement one table index. The application still reads
-the version 1 pilot described above. A version 2 root alone cannot establish
-which publication is current, whether a table is complete or whether its
-fields are public.
+`lib/profile-blocks.ts` implement one table index. The selector is a SHA-256 digest of the manifest.
+It pins the table roots and source versions. The `member-bill-1` policy fixes
+the builder format, approved fields and key order in `lib/prepared-fields.json`,
+the exact reverse joins and the preview ordering above. Change this identifier
+on both sides if the policy changes. Keep the application switch off until the
+whole generated set has been independently checked against the selected files.
 
 - Use the declared key order and literal strings. Each component uses the same
   typed equality as `filterKey`. Encode the resulting array as compact UTF-8
   JSON. Preserve text exactly, including the fraction in `30-hr-260½`.
-- The root digest identifies one block. A directory routes by the next byte
-  of the key's SHA-256 digest. Follow at most three directories, then check
-  the complete key in the leaf. A block is limited to 256 KiB decoded.
+- The root digest identifies one block. The first directory routes by the first
+  byte of the key's SHA-256 digest. Partitions over 128 KiB split again using
+  one more hex digit, or two digits if needed to fit. The application reads
+  at most four objects including the manifest and checks the complete key
+  in the leaf. A block is limited to 256 KiB decoded.
 - For reproducible hashes the producer emits compact JSON with recursively
   sorted payload fields. Readers verify the digest of the original bytes,
   the directory format, the block header, the prefix and strict key order.

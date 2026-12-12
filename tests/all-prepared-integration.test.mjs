@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import test from 'node:test';
+import {build} from 'esbuild';
+
+// Keep the actual CLI, its emitted bytes and the browser reader in one offline check.
+test('the all-key builder feeds exact member and fractional bill searches without a scan', async t => {
+  const result = spawnSync(process.env.SOURCE_CATALOG_PYTHON || 'python3', ['-B', '-c', `
+import json, runpy, subprocess, sys
+fixture = runpy.run_path("tests/test_prepared_profiles.py")["PreparedProfiles"]()
+fixture.setUp()
+try:
+    fixture.source("congress_bills", [
+        {"bill_id":k, "title":title, "sponsor_bioguide_id":"M1"}
+        for k,title in [("30-hr-260", "Whole"), ("30-hr-260½", "Fraction")]
+    ])
+    fixture.source("bill_actions", [
+        {"bill_id":"30-hr-260½", "action_index":i, "action_date":"1848-01-01"}
+        for i in (3, 1, 2, 0)
+    ])
+    snapshot = fixture.root / "selected.json"
+    snapshot.write_text(json.dumps({"tables":list(fixture.tables.values()), "joins":fixture.joins}))
+    receipt = json.loads(subprocess.check_output([
+        sys.executable, "-B", "scripts/build-prepared-profiles.py", "--all",
+        "--snapshot", str(snapshot), "--input", str(fixture.root), "--output", str(fixture.output)
+    ]))
+    files = {p.name:p.read_text() for p in fixture.output.glob("*.json")}
+    print(json.dumps([json.loads(snapshot.read_text()), receipt["manifest"], files]))
+finally:
+    fixture.tearDown()
+    fixture.doCleanups()
+`], {encoding:'utf8', timeout:30000});
+  assert.equal(result.status, 0, result.stderr);
+  const [collection, manifest, files] = JSON.parse(result.stdout);
+  const {outputFiles} = await build({stdin:{resolveDir:process.cwd(), contents:`
+    export {readPreparedProfile} from './lib/prepared-profiles';
+    export {resolveProfileInput} from './lib/profile-keys';`},
+    bundle:true, platform:'browser', format:'esm', write:false});
+  const {readPreparedProfile, resolveProfileInput} = await import(
+    'data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
+  const table = id => collection.tables.find(d => d.id === id);
+  const reads = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    reads.push([url, options.method ?? 'GET']);
+    if (options.method === 'HEAD') {
+      const file = collection.tables.flatMap(d => d.members).find(f => f.url === url);
+      return new Response(null, {headers:{etag:file.etag, 'content-length':String(file.byteSize)}});
+    }
+    const body = files[url.slice('/prepared-profiles/'.length)];
+    return body ? new Response(body) : new Response('', {status:404});
+  });
+  for (const [key, title] of [['30-hr-260½', 'Fraction'], ['30-hr-260', 'Whole']]) {
+    const route = resolveProfileInput(collection.tables, key);
+    assert.equal(route.kind, 'profile');
+    const bill = await readPreparedProfile(collection, table(route.id), route.filters, manifest);
+    assert.equal(bill?.row.title, title);
+    const actions = bill.sections.bill_actions;
+    assert.equal(actions.count, title === 'Fraction' ? 4 : 0);
+    assert.deepEqual(actions.rows.map(a => a.action_index), title === 'Fraction' ? [0n, 1n, 2n] : []);
+  }
+  const member = await readPreparedProfile(collection, table('members'),
+    [{column:'bioguide_id', value:'M1'}], manifest);
+  assert.equal(member?.row.name_first, 'Zoë');
+  assert.equal(member.sections.congress_bills.count, 2);
+  assert.equal(member.sections.member_terms.rows[0].term_index, 0n);
+  assert.ok(reads.every(([url, method]) => method === 'HEAD' || /^\/prepared-profiles\/[a-f0-9]{64}\.json$/.test(url)));
+});
