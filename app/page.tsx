@@ -1,7 +1,8 @@
 "use client";
 import { ProfilePage } from '../components/profile-page';
 import { IdSearch } from '../components/profiles/id-search';
-import { parseProfileHref, profileForJoin, profileForRow, type ProfileRoute } from '../lib/profile-keys';
+import { parseProfileHref, type ProfileRoute } from '../lib/profile-keys';
+import { profileLinks } from '../lib/profile-links';
 import type { PreparedProfile } from '../lib/prepared-profiles';
 import type { NavigateProfile } from '../lib/profile-types';
 import { SourceConnections } from '../components/source-connections';
@@ -110,7 +111,7 @@ function shortSummary(table: Dataset) {
 function ProfileLink({href, onNavigate, children}: {
   href: string; onNavigate: NavigateProfile; children: React.ReactNode;
 }) {
-  return <a href={href} className="cell-link" title="View full profile" onClick={event => {
+  return <a href={href} className="cell-link" title={href.endsWith('&view=collection') ? 'View matching records' : 'View full profile'} onClick={event => {
     event.stopPropagation();
     if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -224,6 +225,7 @@ export default function Explorer({readProfile}: {readProfile?: ProfileReader} = 
   const recordError = activeRecordState?.error ?? "";
   const lookup = activeRecordState?.lookup;
   const lookupProgress = activeRecordState?.progress ?? 0;
+  const profiles = profileLinks(collection, table);
   const outgoingRecordConnections=connections.filter(join=>!isIncomingJoin(join,location.id));
   const sourceConnections = table ? navigation.filter(s=>s.source===table.id||s.targets.some(t=>t.table===table.id)) : [];
   const availableColumns = table
@@ -760,6 +762,8 @@ export default function Explorer({readProfile}: {readProfile?: ProfileReader} = 
     restoring.current = null;
   }, [location, table, activeList, busy, scanIntent.id, settledScanId, activeRecordState]);
   function follow(join: Join, row: Row) {
+    const route = profiles?.reference(join, row);
+    if (route) return openProfile(route.href);
     const t = joinTarget(join, location.id);
     if (
       !catalog.some((d) => d.id === t.id) ||
@@ -818,23 +822,7 @@ export default function Explorer({readProfile}: {readProfile?: ProfileReader} = 
   const matching = datasets.filter((t) =>
     (t.label + " " + t.id).toLowerCase().includes(search.toLowerCase()),
   );
-  function profileHref(row: Row, column?: string) {
-    if (!table) return;
-    if ((table.id === 'members' || table.id === 'congress_bills') &&
-        (!column || table.recordIdentity?.columns.includes(column))) {
-      const result = profileForRow(table, row);
-      if (result.kind === 'profile') return result.href;
-    }
-    if (!column) return;
-    const targets = new Set<string>();
-    for (const join of outgoingRecordConnections) {
-      if (!join.child_columns.includes(column) || !['members', 'congress_bills'].includes(join.parent)) continue;
-      const result = profileForJoin(collection, table.id, join, row);
-      if (result.kind === 'profile') targets.add(result.href);
-    }
-    if (targets.size === 1) return [...targets][0];
-  }
-  const drawerProfile = record && !recordBusy && !recordError && !profile ? profileHref(record) : undefined;
+  const drawerProfile = record && !recordBusy && !recordError && !profile ? profiles?.record(record) : undefined;
   const sidebar = (
     <>
       <div className="sidebar-heading">
@@ -1157,7 +1145,7 @@ export default function Explorer({readProfile}: {readProfile?: ProfileReader} = 
                           </button>
                         </td>
                         {activeColumns.map((c) => {
-                          const href = profileHref(r, c);
+                          const href = profiles?.field(r, c)?.href;
                           const links = connections.filter(
                             (j) =>
                               joinTarget(j, location.id).local.includes(c) &&
@@ -1440,7 +1428,9 @@ export default function Explorer({readProfile}: {readProfile?: ProfileReader} = 
             </SheetDescription>
           </SheetHeader>
           <div className="record-scroll" ref={recordScrollRef}>
-            {drawerProfile && <ProfileLink href={drawerProfile} onNavigate={openProfile}>View full profile <ChevronRight size={16} /></ProfileLink>}
+            {drawerProfile && <ProfileLink href={drawerProfile.href} onNavigate={openProfile}>
+              {drawerProfile.kind === 'collection' ? 'View matching records' : 'View full profile'} <ChevronRight size={16} />
+            </ProfileLink>}
             {recordBusy && (
               <p className="record-loading" role="status">
                 {location.detail?`Checking exact identity · ${count(lookupProgress)} of ${table?count(table.rows):'…'} records`:'Loading remaining fields…'}
@@ -1455,7 +1445,7 @@ export default function Explorer({readProfile}: {readProfile?: ProfileReader} = 
               <Button variant="outline" onClick={showRelatedRecords}>Show related records</Button>
             </div>}
             {table?.id === 'bill_versions' && record && !recordBusy && !recordError && <BillPrintingSource row={record} />}
-            {record &&
+            {record && !recordBusy && !recordError &&
               outgoingRecordConnections.some((j) =>
                 connectionFilters(j, location.id, record) !== null,
               ) && (
@@ -1479,7 +1469,8 @@ export default function Explorer({readProfile}: {readProfile?: ProfileReader} = 
                       )
                       .map((j, i) => {
                         const t = joinTarget(j, location.id),
-                          target = catalog.find((d) => d.id === t.id);
+                          target = catalog.find((d) => d.id === t.id),
+                          destination = profiles?.reference(j, record);
                         return (
                           <button
                             key={i}
@@ -1491,7 +1482,10 @@ export default function Explorer({readProfile}: {readProfile?: ProfileReader} = 
                             <span>
                               {connectionLabel(j, target?.label ?? pretty(t.id))}
                               <small>
-                                {j.child===location.id&&j.direction!=='incoming'&&target&&completeIdentity(target,connectionFilters(j,location.id,record)! )?'Open record · checks for one exact match · ':'Show related records · '}
+                                {destination?.kind === 'profile' ? 'Open profile · checks for one exact match · '
+                                  : destination?.kind === 'collection' ? 'View matching records · '
+                                  : target && completeIdentity(target,connectionFilters(j,location.id,record)!)
+                                    ? 'Open record · checks for one exact match · ' : 'Show related records · '}
                                 {t.local
                                   .map((k) => `${k}: ${display(record[k])}`)
                                   .join(" · ")}
@@ -1544,7 +1538,7 @@ export default function Explorer({readProfile}: {readProfile?: ProfileReader} = 
                   {table?.columns
                     .filter((c) => record && c.name in record)
                     .map((c) => {
-                      const href = !recordBusy && !recordError && profileHref(record!, c.name);
+                      const href = !recordBusy && !recordError && profiles?.field(record!, c.name)?.href;
                       const fieldCitations = citationsByField.get(c.name) ?? [];
                       const handleCiteClick = fieldCitations.some((item) => item.targetTable && item.filters)
                         ? onInlineCiteClick
@@ -1556,7 +1550,7 @@ export default function Explorer({readProfile}: {readProfile?: ProfileReader} = 
                             <span>{c.type}</span>
                           </dt>
                           <dd>
-                            {href && !fieldCitations.length ? (
+                            {href && !fieldCitations.length && !/^https?:\/\//.test(display(record![c.name])) ? (
                               <ProfileLink href={href} onNavigate={openProfile}>
                                 <RecordText column={c.name} value={record![c.name]} showOriginal
                                   mark={markedTarget?.target === 'field' && markedTarget.field === c.name ? location.mark : undefined}

@@ -1696,3 +1696,35 @@ test('prepared reads replace only full profiles, cancel on Stop and discard stal
   assert.equal(drawer.requests.length,1);
   assert.equal(pending.length,4);
 });
+
+test('a partial amendment row waits for the drawer to load the revision before offering a profile', () => {
+  const keys = ['amendment_id','update_date','source_revision_sha256'];
+  const table = {
+    id:'amendments', label:'Amendments', summary:'', metadataState:'current',
+    rows:1, members:[], columns:keys.map(name=>({name,type:'VARCHAR'})),
+    recordIdentity:{basis:'declared_main_key',uniqueness:'unknown',columns:keys},
+  };
+  const explorer = mountExplorer({id:table.id,view:'records',cursor:0,filters:[]},{tables:[table],joins:[]});
+  const respond = row => {
+    latestRead(explorer).worker.onmessage({data:{type:'result',rows:[row],positions:[0],cursor:1,done:true}});
+    explorer.settle();
+  };
+  const partial = {amendment_id:'119-samdt-12'};
+  assert.deepEqual(latestRead(explorer).request.columns,['amendment_id']);
+  respond(partial);
+  const links = item => elements(item, e=>e.type?.name==='ProfileLink');
+  const [entry] = explorer.view.list;
+  assert.deepEqual(links(entry),[]);
+  entry.props.onClick();
+  explorer.settle();
+  assert.deepEqual(links(explorer.view.sheet),[]);
+  assert.deepEqual(latestRead(explorer).request.columns,keys);
+  const full = {...partial,update_date:'2026-11-01',source_revision_sha256:'a'.repeat(64)};
+  respond(full);
+  const [open] = links(explorer.view.sheet);
+  assert.deepEqual(explorer.view.toolState.rows,[partial]);
+  open.props.onNavigate(open.props.href);
+  explorer.settle();
+  assert.equal(latestRead(explorer).request.type,'lookup');
+  assert.deepEqual(latestRead(explorer).request.filters,keys.map(column=>({column,value:full[column]})));
+});
