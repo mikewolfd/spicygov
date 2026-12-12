@@ -50,6 +50,29 @@ VETO_ROWS = {
 }
 
 
+# One selected example per measure and status combination, keyed as the reader expects.
+COUNTY = "census_acs_county_observations"
+COUNTY_ROWS = {
+    '["number:2024","string:01001","string:population"]':
+        dict(vintage=2024, county_geoid="01001", measure="population", name="Autauga County, Alabama",
+             unit="persons", estimate_status="numeric", margin_status="controlled_estimate",
+             estimate_raw="59947", margin_raw="-555555555", estimate_annotation=None, margin_annotation="*****"),
+    '["number:2024","string:01001","string:median_household_income"]':
+        dict(vintage=2024, county_geoid="01001", measure="median_household_income", name="Autauga County, Alabama",
+             unit="USD; inflation-adjusted to vintage", estimate_status="numeric", margin_status="numeric",
+             estimate_raw="72481", margin_raw="5640", estimate_annotation=None, margin_annotation=None),
+    '["number:2024","string:02060","string:population"]':
+        dict(vintage=2024, county_geoid="02060", measure="population", name="Bristol Bay Borough, Alaska",
+             unit="persons", estimate_status="numeric", margin_status="numeric",
+             estimate_raw="918", margin_raw="88", estimate_annotation=None, margin_annotation=None),
+    '["number:2024","string:35011","string:median_household_income"]':
+        dict(vintage=2024, county_geoid="35011", measure="median_household_income", name="De Baca County, New Mexico",
+             unit="USD; inflation-adjusted to vintage", estimate_status="unavailable",
+             margin_status="insufficient_observations", estimate_raw="-666666666", margin_raw="-222222222",
+             estimate_annotation="-", margin_annotation="**"),
+}
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -78,6 +101,7 @@ def publication(folder):
             for i in range(11)
         ],
         "bill_summaries": [],
+        COUNTY: [row.copy() for row in COUNTY_ROWS.values()],
         **{name: [row.copy() for row in examples] for name, examples in VETO_ROWS.items()},
         **{name: [dict(CBO_ROW, **dimensions)] for name, dimensions in CBO_DIMENSIONS.items()},
     }
@@ -101,6 +125,13 @@ def publication(folder):
                 fields = {k: "BIGINT" if isinstance(v, int) else "VARCHAR" for k, v in rows[name][0].items()}
                 excluded = ["source_url", "footnotes_json", "source_locator_json", "metadata_json"]
                 excluded += ["raw_row_json"] if name.endswith("administrations") else ["headers_json", "raw_total_json"]
+                fields.update(dict.fromkeys(excluded, "VARCHAR"))
+                for row in rows[name]:
+                    row.update(dict.fromkeys(excluded, "NEVER-EXPOSE"))
+            if name == COUNTY:
+                fields = dict.fromkeys(rows[name][0], "VARCHAR")
+                fields.update(vintage="INTEGER", estimate="DECIMAL(38,6)", margin_of_error="DECIMAL(38,6)")
+                excluded = ["variable_metadata_json", "value_sources_json", "metadata_sources_json"]
                 fields.update(dict.fromkeys(excluded, "VARCHAR"))
                 for row in rows[name]:
                     row.update(dict.fromkeys(excluded, "NEVER-EXPOSE"))
@@ -197,6 +228,11 @@ class TableProfiles(unittest.TestCase):
                     for field, value in record["row"].items():
                         self.assertIs(type(value), type(examples[0][field]))
                 self.assertEqual(receipt["stats"][name], dict(prepared=len(examples), incomplete=0, duplicateRows=0))
+
+        self.assertEqual(policy["tables"][COUNTY]["family"], "census-acs")
+        self.assertEqual(policy["tables"][COUNTY]["key"], ["vintage", "county_geoid", "measure"])
+        self.assertEqual(entries(COUNTY), {k: {"row": row, "counts": {}} for k, row in COUNTY_ROWS.items()})
+        self.assertEqual(receipt["stats"][COUNTY], dict(prepared=len(COUNTY_ROWS), incomplete=0, duplicateRows=0))
 
         committees = entries("committees")
         self.assertEqual(set(committees), {'["string:A"]', '["string:B"]'})
