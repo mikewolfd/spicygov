@@ -116,13 +116,16 @@ def identity(name, row):
         key = canonical_key([spec["fields"][k] for k in spec["key"]], literals)
     except ValueError:
         return None
-    # Only unusually large keys can exceed profileRoute's encoded URL ceiling.
-    if len(key) > 1000:
-        filters = [{"column": k, "value": v} for k, v in zip(spec["key"], literals)]
-        where = quote_plus(compact(filters), safe="*").replace("~", "%7E")
-        if len(f"/?table={name}&where={where}&view=profile") > 16384:
-            return None
+    if len(key) > 1000 and not fits_route(name, spec["key"], literals, "profile"):
+        return None
     return key
+
+
+def fits_route(name, columns, values, view):
+    # Match profileRoute's encoded URL limit for both records and groups.
+    filters = [{"column": k, "value": v} for k, v in zip(columns, values, strict=True)]
+    where = quote_plus(compact(filters), safe="*").replace("~", "%7E")
+    return len(f"/?table={name}&where={where}&view={view}") <= 16384
 
 
 def batches(cursor):
@@ -181,6 +184,8 @@ def pages(db, name, field, parent, stats):
         ORDER BY 1, 2, 3, file_row_number
     """)
     for (prefix, value, page, total), group in groupby(batches(cursor), lambda item: item[:4]):
+        if not parent and len(value) > 1000 and not fits_route(name, [field], [value], "collection"):
+            continue
         if parent and identity(parent, {pk: value}) is None:
             continue
         try:

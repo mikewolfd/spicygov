@@ -33,7 +33,8 @@ def publication(folder):
             dict(congress="119", system_code=oversized, bioguide_id="S"),
         ],
         "member_terms": [dict(bioguide_id="P", term_index=0)],
-        "fec_candidate_history": [dict(candidate_id='P"é', cycle=2026), dict(candidate_id="", cycle=2024)],
+        "fec_candidate_history": [dict(candidate_id='P"é', cycle=2026), dict(candidate_id="", cycle=2024),
+                                  dict(candidate_id=oversized, cycle=2022)],
         "sam_entities": [
             dict(uei="U", entity_eft_indicator=None if i == 3 else str(i % 10),
                  legal_business_name=str(100-i), registration_date="2024-02-29")

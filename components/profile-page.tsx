@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { readPreparedPage } from '../lib/prepared-tables';
 import { ProfileView } from './profiles/profile-view';
 import { profileSections, sectionBinding, sectionRequest } from '../lib/profile-sections';
 import type { ProfilePageProps, SectionPage } from '../lib/profile-types';
@@ -65,11 +66,9 @@ export function ProfilePage(props: ProfilePageProps) {
       if (manifest && !position.pinned) {
         if (expected === 0) return finish({...empty, status:'ready', count:0, done:true});
         const timeout = AbortSignal.any([signal, AbortSignal.timeout(1500)]);
-        // A stalled module download must respect the same deadline as the data read.
         const expired = new Promise<undefined>(resolve =>
           timeout.addEventListener('abort', () => resolve(undefined), {once:true}));
-        const reader = await Promise.race([import('../lib/prepared-tables').catch(() => undefined), expired]);
-        const result = await Promise.race([expired, reader?.readPreparedPage(collection,target,manifest,
+        const result = await Promise.race([expired, readPreparedPage(collection,target,manifest,
           position.cursor,position.prepared?.count ?? expected,timeout)]);
         if (signal.aborted) return;
         if (result) {
