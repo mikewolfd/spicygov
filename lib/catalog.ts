@@ -588,7 +588,7 @@ export function connectionLabel(join: Join, targetLabel: string): string {
   return join.direction === 'incoming' ? 'Records referencing this record' : 'Referenced record';
 }
 // A conditional relationship describes only the specified subset of child rows.
-function childConditions(join: Join, child?: Dataset): Filter[] | null {
+export function childConditions(join: Join, child?: Dataset): Filter[] | null {
   const conditions = join.child_filter;
   if (conditions === undefined) return [];
   if (!conditions || typeof conditions !== 'object' || Array.isArray(conditions)) return null;

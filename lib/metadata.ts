@@ -7,6 +7,7 @@ export type Join = SemanticRoleMetadata & {
   child: string;
   child_columns: string[];
   child_filter?: Record<string,string>;
+  normalization?: {child_transforms:string[]; parent_transforms:string[]};
   parent: string;
   parent_columns: string[];
   kind: string;

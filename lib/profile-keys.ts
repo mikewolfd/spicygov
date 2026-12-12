@@ -1,4 +1,4 @@
-import { connectionFilters, supportingSection, type Collection, type Dataset, type Filter, type Join, type Row } from './catalog';
+import { childConditions, connectionFilters, supportingSection, type Collection, type Dataset, type Filter, type Join, type Row } from './catalog';
 import { parseExact } from './exact-json';
 import { filterKey, isStructuredColumnType, keyType, rowKey, validFilter, validateFilterValue } from './filter-values';
 import { completeIdentity } from './record-lookup';
@@ -104,6 +104,19 @@ export function profileForJoin(collection: Collection, sourceTableId: string, li
       (join.directions && join.directions.forward?.available !== true) ||
       (!group && join.completeKey && join.completeKey.parent !== true) || !hasValues(source, row, join.child_columns)) {
     return unavailable('No complete forward reference is available.');
+  }
+  if (!childConditions(join, source)) return unavailable('The publication has invalid link conditions.');
+  // A profile URL can express only exact key values. Never rewrite a source ID to guess a target.
+  if (join.normalization !== undefined) {
+    const equivalent = (op: string, i: number) => {
+      const value = String(row[join.child_columns[i]]);
+      return op === 'identity' || op === 'cast_varchar' ||
+        (value === value.trim() && (op === 'nonempty' || (op === 'upper' && value === value.toUpperCase())));
+    };
+    for (const ops of [join.normalization?.child_transforms, join.normalization?.parent_transforms]) {
+      if (!Array.isArray(ops) || ops.length !== join.child_columns.length || !ops.every(equivalent))
+        return unavailable('This link requires a transformed key.');
+    }
   }
   // Preserve declared date-to-text and canonical integer links. profileRoute checks the target range.
   const integer = /^U?(?:TINYINT|SMALLINT|INTEGER|BIGINT)$/;

@@ -193,3 +193,16 @@ test('only an explicitly declared group key opens a collection from another sour
   blocked(link({...join,parent_columns:['entity_eft_indicator']}));
   blocked(link({...join,directions:{forward:{available:false}}}));
 });
+
+test('a normalized comparison cannot manufacture an exact record link',()=>{
+  const source=table('source',{member:'VARCHAR'});
+  const link=(value,transform)=>{
+    const join={child:source.id,parent:members.id,child_columns:['member'],parent_columns:['bioguide_id'],
+      normalization:{child_transforms:[transform],parent_transforms:[transform]}};
+    return profileForJoin({tables:[source,members],joins:[join]},source.id,join,{member:value});
+  };
+  assert.equal(link('E000295','upper').kind,'profile');
+  blocked(link('e000295','upper'));
+  blocked(link(' E000295','nonempty'));
+  blocked(link('E000295','unknown'));
+});
