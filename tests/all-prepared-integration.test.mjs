@@ -10,12 +10,18 @@ import json, runpy, subprocess, sys
 fixture = runpy.run_path("tests/test_prepared_profiles.py")["PreparedProfiles"]()
 fixture.setUp()
 try:
+    fixture.source("members", [{"bioguide_id":"E000295", "name_first":"Zoë"}])
+    fixture.source("member_terms", [{"bioguide_id":"E000295", "term_index":0}])
+    for link in fixture.joins:
+        link["directions"]["forward"] = {"available":True}
     fixture.source("congress_bills", [
-        {"bill_id":k, "title":title, "sponsor_bioguide_id":"M1"}
+        {"bill_id":k, "title":title, "sponsor_bioguide_id":"E000295"}
         for k,title in [("30-hr-260", "Whole"), ("30-hr-260½", "Fraction")]
     ])
+    # Force the fractional bill over the first partition threshold.
     fixture.source("bill_actions", [
-        {"bill_id":"30-hr-260½", "action_index":i, "action_date":"1848-01-01"}
+        {"bill_id":"30-hr-260½", "action_index":i, "action_date":"1848-01-01",
+         "action_text":"x"*132000 if i==0 else "Short"}
         for i in (3, 1, 2, 0)
     ])
     snapshot = fixture.root / "selected.json"
@@ -34,9 +40,9 @@ finally:
   const [collection, manifest, files] = JSON.parse(result.stdout);
   const {outputFiles} = await build({stdin:{resolveDir:process.cwd(), contents:`
     export {readPreparedProfile} from './lib/prepared-profiles';
-    export {resolveProfileInput} from './lib/profile-keys';`},
+    export {resolveProfileInput, profileForJoin} from './lib/profile-keys';`},
     bundle:true, platform:'browser', format:'esm', write:false});
-  const {readPreparedProfile, resolveProfileInput} = await import(
+  const {readPreparedProfile, resolveProfileInput, profileForJoin} = await import(
     'data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
   const table = id => collection.tables.find(d => d.id === id);
   const reads = [];
@@ -49,17 +55,23 @@ finally:
     const body = files[url.slice('/prepared-profiles/'.length)];
     return body ? new Response(body) : new Response('', {status:404});
   });
+  const memberRoute = resolveProfileInput(collection.tables, 'E000295');
+  assert.equal(memberRoute.kind, 'profile');
+  const sponsor = collection.joins.find(j => j.child === 'congress_bills');
   for (const [key, title] of [['30-hr-260½', 'Fraction'], ['30-hr-260', 'Whole']]) {
+    const start = reads.length;
     const route = resolveProfileInput(collection.tables, key);
     assert.equal(route.kind, 'profile');
     const bill = await readPreparedProfile(collection, table(route.id), route.filters, manifest);
     assert.equal(bill?.row.title, title);
+    assert.deepEqual(profileForJoin(collection, route.id, sponsor, bill.row), memberRoute);
+    const gets = reads.slice(start).filter(([, method]) => method === 'GET');
+    assert.equal(gets.length, title === 'Fraction' ? 4 : 3);
     const actions = bill.sections.bill_actions;
     assert.equal(actions.count, title === 'Fraction' ? 4 : 0);
     assert.deepEqual(actions.rows.map(a => a.action_index), title === 'Fraction' ? [0n, 1n, 2n] : []);
   }
-  const member = await readPreparedProfile(collection, table('members'),
-    [{column:'bioguide_id', value:'M1'}], manifest);
+  const member = await readPreparedProfile(collection, table(memberRoute.id), memberRoute.filters, manifest);
   assert.equal(member?.row.name_first, 'Zoë');
   assert.equal(member.sections.congress_bills.count, 2);
   assert.equal(member.sections.member_terms.rows[0].term_index, 0n);
