@@ -9,7 +9,7 @@ import {pathToFileURL} from 'node:url';
 
 const {outputFiles} = await build({
   stdin: {resolveDir: process.cwd(), contents: `
-    export {loadCollection, DATA_BASE, supportingSection} from './lib/catalog';
+    export {loadCollection, applyMetadata, DATA_BASE, supportingSection} from './lib/catalog';
     export {parseMetadata} from './lib/metadata';
     export {navigationColumns} from './lib/navigation';
     export {browseFields} from './lib/shared-browse';
@@ -17,7 +17,7 @@ const {outputFiles} = await build({
   `},
   bundle: true, platform: 'node', format: 'esm', write: false,
 });
-const {loadCollection, DATA_BASE, parseMetadata, supportingSection, navigationColumns,
+const {loadCollection, applyMetadata, DATA_BASE, parseMetadata, supportingSection, navigationColumns,
   browseFields, profileDisposition, profileScopes} = await import(
     `data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`);
 
@@ -38,44 +38,64 @@ function describe(table) {
     groupColumns: profileScopes(table),
     sharedFields: browseFields(table).map(({axis, column}) =>
       ({axis, column, requires: axis === 'session' ? ['congress'] : []})),
-    notes: table.connectionNotes,
+    joinAudit: table.joinAudit, notes: table.connectionNotes,
   };
 }
 
 // One row per declaration, including self-links. Reverse means looking up source rows by target.
-function directions(target) {
+function directions(target, blocked = target?.available === false) {
   const describe = name => {
-    const route = target.directions?.[name];
+    const route = target?.directions?.[name];
     return {
-      available: target.available === false ? false : route?.available ?? null,
+      available: blocked ? false : route?.available ?? null,
+      declaredAvailable: blocked ? route?.available : undefined,
       lookup: route?.lookup?.status ?? null,
     };
   };
   return {forward: describe('forward'), reverse: describe('reverse')};
 }
 
+const role = entry => entry?.role ?? entry?.semanticRole ?? entry?.semantic_role ??
+  entry?.citationRole ?? entry?.citation_role;
+
 function relationships(collection, bundle) {
+  function rejection(join) {
+    // Replay just this declaration to get the catalog's specific rejection, not unrelated table notes.
+    const endpoints = collection.tables.filter(t => t.id === join?.child || t.id === join?.parent);
+    const {tables} = applyMetadata(endpoints, {...bundle, joins: [join], omittedJoins: [], navigation: []});
+    return tables[0]?.connectionNotes[0] ?? 'No published endpoint for this declaration.';
+  }
   const scalar = join => ({
     source: join?.child, sourceColumns: join?.child_columns,
     target: join?.parent, targetColumns: join?.parent_columns,
+    role: role(join), completeKey: join?.completeKey,
   });
   const accepted = new Set(collection.joins.map(j => JSON.stringify(scalar(j))));
   const recipes = collection.navigation ?? [];
   const included = new Set(recipes.map(s => s.id));
   return {
     joins: collection.joins.map(j => ({...scalar(j), ...directions(j), meaning: j.reason})),
-    rejected: (bundle?.joins ?? []).map(scalar).filter(j => !accepted.has(JSON.stringify(j))),
+    rejected: (bundle?.joins ?? []).filter(j => !accepted.has(JSON.stringify(scalar(j))))
+      .map(j => ({...scalar(j), ...directions(j, true), reason: rejection(j)})),
     omitted: bundle?.omittedJoins ?? [],
     navigation: recipes.flatMap(spec => spec.targets.map((target, index) => ({
       id: spec.id, index, mode: spec.mode, source: spec.source,
       sourceColumns: navigationColumns({...spec, targets: [target]}),
       target: target.table, targetColumns: target.columns,
+      role: role(target) ?? role(spec), completeKey: target.completeKey,
       ...directions(target), reason: target.unavailableReason ?? spec.unavailableReason ??
         (target.available === false ? 'Required fields or endpoint unavailable.' : undefined),
     }))),
     excludedNavigation: (bundle?.navigation ?? []).filter(spec => !included.has(spec.id))
-      .map(spec => ({id: spec.id, source: spec.source, targets: spec.targets.map(t => t.table),
-        reason: 'Source unavailable to the selected Explorer collection.'})),
+      .map(spec => ({
+        id: spec.id, source: spec.source, role: role(spec),
+        sourceMetadata: collection.tables.find(t => t.id === spec.source)?.metadataState ?? 'unpublished',
+        reason: spec.unavailableReason ?? 'Source unavailable to the selected Explorer collection.',
+        targets: spec.targets.map(t => ({
+          target: t.table, targetColumns: t.columns, role: role(t), completeKey: t.completeKey,
+          reason: t.unavailableReason, ...directions(t, true),
+        })),
+      })),
   };
 }
 
@@ -119,7 +139,7 @@ export async function auditProfiles() {
   const relationshipsByKind = relationships(collection, bundle);
   return {
     format: 'spicygov-profile-coverage/1',
-    semantics: 'Declared routes only. A record requires an exact check. Null direction availability means undeclared.',
+    semantics: 'Availability describes catalog navigation only. A record disposition permits an exact key check, which must still prove uniqueness. Null direction availability means undeclared.',
     inputsLoaded: Boolean(bundle) && !warnings.length && !collection.publicationsPending &&
       metadata.state !== 'unavailable' && metadata.state !== 'loading',
     inputs: inputs.sort((a,b) => a.url.localeCompare(b.url)), warnings, metadata,

@@ -111,3 +111,34 @@ test('invalid metadata never yields a successful empty inventory', async t => {
   assert.equal(report.metadata.state, 'unavailable');
   assert.ok(report.tables.every(row => row.disposition.kind === 'unavailable'));
 });
+
+test('retain relationship evidence and distinguish catalog rejection reasons from source declarations', async t => {
+  const data = inputs();
+  const metadata = data['/explorer-metadata.v1.json'];
+  metadata.tables.evidence.joinAudit = {status: 'excluded', reason: 'Evidence only'};
+  Object.assign(metadata.joins[0], {role: 'reference', completeKey: {child: false, parent: true}});
+  metadata.joins.push({...relation, child_columns: ['absent']}, {...relation, parent_columns: []});
+  const [active, excluded] = metadata.navigation;
+  active.role = 'reference';
+  active.targets[0].completeKey = true;
+  excluded.unavailableReason = 'Source paused';
+  Object.assign(excluded.targets[0], {
+    unavailableReason: 'Target missing', completeKey: false,
+    directions: {forward: {available: true, lookup: {status: 'scan'}}},
+  });
+  const report = await run(t, data);
+  const {joins, rejected, navigation, excludedNavigation} = report.relationships;
+  assert.equal(report.tables.find(row => row.table === 'evidence').joinAudit.reason, 'Evidence only');
+  assert.equal(joins[0].role, 'reference');
+  assert.deepEqual(joins[0].completeKey, {child: false, parent: true});
+  assert.match(rejected[0].reason, /not published/);
+  assert.match(rejected[1].reason, /no longer published/);
+  assert.match(rejected[2].reason, /invalid or incomplete/);
+  assert.equal(navigation[0].role, 'reference');
+  assert.equal(navigation[0].completeKey, true);
+  assert.equal(excludedNavigation[0].reason, 'Source paused');
+  const target = excludedNavigation[0].targets[0];
+  assert.equal(target.reason, 'Target missing');
+  assert.deepEqual(target.targetColumns, ['id']);
+  assert.deepEqual(target.forward, {available: false, declaredAvailable: true, lookup: 'scan'});
+});
