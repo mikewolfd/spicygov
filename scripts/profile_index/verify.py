@@ -238,6 +238,7 @@ def verify(manifest: dict, paths: list[str], objects: Path, digest: str) -> dict
         "max_temp_directory_size": os.getenv("PROFILE_INDEX_TEMP_LIMIT", "2GiB"),
         "temp_directory": tmp, "TimeZone": "UTC",
     }) as db:
+        db.execute("SET enable_progress_bar_print = false")  # stdout carries a single JSON report.
         check_inputs(db, manifest, paths)
         for i in range(partitions):
             start, end = i * len(files) // partitions, (i+1) * len(files) // partitions
