@@ -2,6 +2,7 @@ import type {Dataset,Filter,Row} from './catalog';
 import {readPage,renewTableVersion} from './reader';
 import {recordKeyCache,identityKey} from './subject-key-cache';
 import {subjectBinding,versionBound} from './reader-binding';
+import {allowedKey,legacyCboTable} from './profile-key-rules';
 import {validFilter} from './filter-values';
 export type LookupResult={status:'found'|'missing'|'ambiguous'|'incomplete';cursor:number;positions:number[];row?:Row};
 let continuation:{request:string;table:Dataset;cursor:number;positions:number[]}|undefined;
@@ -12,7 +13,8 @@ export function completeIdentity(table:Dataset,filters:Filter[]):boolean {
   const identity=table.recordIdentity?.columns;
   return !!identity?.length && new Set(identity).size===identity.length && identity.length===filters.length &&
     filters.every(validFilter) && new Set(filters.map(f=>f.column)).size===filters.length &&
-    identity.every(c=>!!c&&table.columns.some(column=>column.name===c)&&filters.some(f=>f.column===c&&!f.values));
+    identity.every(c=>!!c&&table.columns.some(column=>column.name===c)&&filters.some(f=>f.column===c&&!f.values)) &&
+    allowedKey(table.id, identity.map(c => filters.find(f => f.column === c)!));
 }
 export async function bindLookupMembers(table:Dataset, signal?: AbortSignal):Promise<Dataset> {
   const members=[];
@@ -39,10 +41,15 @@ export async function lookupRecord(table:Dataset,filters:Filter[],cursor=0,previ
   if(!result.done)return {status:'incomplete',cursor:result.cursor,positions};
   if(!positions.length)return {status:'missing',cursor:result.cursor,positions};
   const detail=await readPage({table,columns:table.columns.map(c=>c.name),filters:[],cursor:positions[0],limit:1});
-  if(detail.positions[0]!==positions[0])throw new Error('The matched record is no longer readable in this publication.');
+  if(detail.positions[0]!==positions[0] || !qualifiedRow(table,filters,detail.rows[0]))throw new Error('The matched record is no longer readable in this publication.');
   return {status:'found',cursor:result.cursor,positions,row:detail.rows[0]};
 }
+function qualifiedRow(table:Dataset,filters:Filter[],row:Row) {
+  return allowedKey(table.id,table.recordIdentity!.columns.map(c => filters.find(f => f.column === c)!),row);
+}
+
 export async function locateRecord(table:Dataset,filters:Filter[],cursor=0,previous:number[]=[],onProgress:(n:number)=>void=()=>{}):Promise<LookupResult> {
+  if (!completeIdentity(table,filters) && filters.every(validFilter)) table = legacyCboTable(table,filters) ?? table;
   if(!completeIdentity(table,filters))throw new Error('This reference supplies a scope, not a complete record identity. Show related records.');
   if(!cursor&&previous.length)throw new Error('Invalid record lookup continuation.');
   const request=JSON.stringify([subjectBinding(table),table.recordIdentity!.columns,filters]);
@@ -86,6 +93,6 @@ async function locatedDetail(table:Dataset,filters:Filter[],witnesses:number[],c
   if(positions.length>1)return {status:'ambiguous',cursor,positions};
   const position=positions[0];
   const detail=await readPage({table,columns:table.columns.map(c=>c.name),filters,cursor:position,limit:1,maxScanRows:1});
-  if(detail.positions[0]!==position)throw new Error('The admitted locator no longer matches its exact subject key. Reload the catalog.');
+  if(detail.positions[0]!==position || !qualifiedRow(table,filters,detail.rows[0]))throw new Error('The admitted locator no longer matches its exact subject key. Reload the catalog.');
   return {status:'found',cursor,positions,row:detail.rows[0]};
 }

@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { ArrowRight, Search } from 'lucide-react';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
-import { pretty, type Dataset } from '../../lib/catalog';
+import {keyRule} from '../../lib/profile-key-rules';
+import { pretty, type Dataset, type Filter } from '../../lib/catalog';
 import { profileDisposition, profileRoute, profileScopes, resolveProfileInput } from '../../lib/profile-keys';
 import type { NavigateProfile } from '../../lib/profile-types';
 
@@ -9,6 +10,39 @@ import type { NavigateProfile } from '../../lib/profile-types';
 export function resolveSearch(tables: Dataset[], input: string, origin: string) {
   const trimmed = input.trim();
   return resolveProfileInput(tables, trimmed.startsWith(origin + '/?') ? trimmed.slice(origin.length) : trimmed);
+}
+
+// Leaving a box blank omits a component. Only the explicit checkbox
+// selects a record with a missing value (including SAM's default registration).
+export function searchFields(table: Dataset, fields: string[], form: FormData) {
+  const rule = keyRule(table.id);
+  const filters: Filter[] = [];
+  fields.forEach((column,i) => {
+    const value = String(form.get('field-' + i) ?? '');
+    if (form.has('missing-' + i) && rule?.null?.includes(column)) filters.push({column,value:'',isNull:true});
+    else if (form.has('missing-' + i) && rule?.empty?.includes(column)) filters.push({column,value:''});
+    else if (value) filters.push({column,value});
+  });
+  const grouped = filters.length === 1 && profileScopes(table).includes(filters[0].column);
+  return profileRoute(table, filters, grouped ? 'collection' : 'profile');
+}
+
+function KeyField({dataset, column, index, initial, required}: {
+  dataset:string; column:string; index:number; initial:string; required:boolean;
+}) {
+  const [missing,setMissing] = useState(false);
+  const rule = keyRule(dataset);
+  const label = pretty(column);
+  const optional = rule?.null?.includes(column) || rule?.empty?.includes(column);
+  return <div>
+    <label>{label}
+      <input name={'field-' + index} defaultValue={initial} required={required && !missing} disabled={missing}/>
+    </label>
+    {optional && <label className="key-absent">
+      <input type="checkbox" name={'missing-' + index} checked={missing} onChange={e => setMissing(e.target.checked)}/>
+      No {label}
+    </label>}
+  </div>;
 }
 
 export function IdSearch({tables, onNavigate, initialTable, onOpen, error}: {
@@ -29,11 +63,8 @@ export function IdSearch({tables, onNavigate, initialTable, onOpen, error}: {
     event.preventDefault();
     if (!ready || unavailable) return;
     const form = new FormData(event.currentTarget);
-    const filters = fields.map((column, i) => ({column, value: String(form.get('field-' + i) ?? '')}))
-      .filter(f => f.value !== '');
-    const grouped = filters.length === 1 && scope.includes(filters[0].column);
     const route = table
-      ? profileRoute(table, filters, grouped ? 'collection' : 'profile')
+      ? searchFields(table, fields, form)
       : resolveSearch(tables, value, window.location.origin);
     if ('reason' in route) {
       setMessage(route.kind === 'choose' ? 'Select a dataset to specify which ID you mean.' : route.reason);
@@ -63,9 +94,8 @@ export function IdSearch({tables, onNavigate, initialTable, onOpen, error}: {
               <option key={t.id} value={t.id}>{t.label} ({t.id})</option>)}
           </select>
         </label>
-        {fields.map((name, i) => <label key={dataset + name}>{pretty(name)}
-          <input name={'field-' + i} defaultValue={i ? '' : value} required={!scope.length || scope.includes(name)}/>
-        </label>)}
+        {fields.map((name, i) => <KeyField key={dataset + name} dataset={dataset} column={name}
+          index={i} initial={i ? '' : value} required={!scope.length || scope.includes(name)}/>)}
         {scope.length > 0 && <p>Enter just the {pretty(scope[0])} to see all matching records.</p>}
         {(error || unavailable || message) && <p role="alert">{error || (unavailable ?
           'This dataset is unavailable. Choose another dataset.' : message)}</p>}

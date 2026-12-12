@@ -27,7 +27,7 @@ export function profileLinks(collection: Collection, source: Dataset | undefined
   function record(row: Row) {
     const route = profileForRow(table, row);
     if (route.kind === 'profile') return route;
-    // A registration can legitimately lack an EFT indicator.
+    // A projection may omit the companion field. An explicit null was handled above.
     if (scopes.length === 1) return group(row, scopes[0]);
   }
 

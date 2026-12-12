@@ -103,7 +103,7 @@ export async function readPreparedTable(collection: Collection, table: Dataset, 
     const route = profileRoute(table,filters);
     if (route.kind !== 'profile') return;
     const fields = tables[table.id].fields;
-    const key = canonicalKey(route.filters.map(f => fields[f.column]),route.filters.map(f => f.value));
+    const key = canonicalKey(route.filters.map(f => fields[f.column]),route.filters.map(f => f.isNull ? null : f.value),table.id);
     if (!key) return;
     const relations = policy.relations.filter(r => r.parent === table.id);
     const result = await lookup(collection,table,manifest,table.id,key,relations,signal);

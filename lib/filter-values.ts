@@ -7,6 +7,7 @@ export function validFilter(value: unknown): value is Filter {
   if (!value || typeof value !== 'object') return false;
   const f = value as Filter;
   return typeof f.column === 'string' && typeof f.value === 'string' &&
+    (f.isNull === undefined || f.isNull === true && f.value === '' && f.values === undefined) &&
     (f.values === undefined || Array.isArray(f.values) && f.values.length > 0 && f.values.length <= MAX_FILTER_VALUES && f.values.every(v => typeof v === 'string'));
 }
 /** Return the exact literal list the reader matches (`values` overrides `value` when present). */
@@ -95,6 +96,7 @@ export function rowKey(value: unknown, type: string): string | undefined {
 }
 export function matchesFilters(row: Row, filters: Filter[], columns?:Dataset['columns']): boolean {
   return filters.every(f => {
+    if (f.isNull) return validFilter(f) && Object.hasOwn(row,f.column) && row[f.column] === null;
     const type=columns?.find(c=>c.name===f.column)?.type, actual=storedValue(row[f.column],type);
     if(actual===undefined)return false;
     const typed=!!type&&keyType(type);
@@ -108,6 +110,7 @@ export function matchesFilters(row: Row, filters: Filter[], columns?:Dataset['co
 /** Unsupported types retain exact post-filtering and do not claim index pruning. */
 export function parquetFilter(filters:Filter[],columns:Dataset['columns']):ParquetQueryFilter|undefined {
   const predicates=filters.flatMap(f=> {
+    if (f.isNull) return []; // Check explicit null after decoding, never prune on the empty string.
     const type=columns.find(c=>c.name===f.column)?.type;
     if(!type||!(['VARCHAR','DATE','BOOLEAN','FLOAT','DOUBLE'].includes(type)||integerBits[type]))return [];
     const values=effectiveFilterValues(f).map(v=>typedValue(v,type));

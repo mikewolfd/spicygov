@@ -76,7 +76,11 @@ test('UEIs and candidate IDs open groups, while complete registrations and cycle
     const group = links.field(row,field);
     assert.equal(group.kind,'collection');
     assert.deepEqual(group.filters,[{column:field,value:'000100'}]);
-    assert.deepEqual(links.record({...row,[companion]:null}),group);
+    const absent = links.record({...row,[companion]:null});
+    if (table.id === 'sam_entities') {
+      assert.equal(absent.kind,'profile');
+      assert.deepEqual(absent.filters[1],{column:companion,value:'',isNull:true});
+    } else assert.deepEqual(absent,group);
     assert.deepEqual(links.record({[field]:'000100'}),group);
     assert.equal(links.record(row).kind,'profile');
     assert.deepEqual(links.field(row,companion),links.record(row));

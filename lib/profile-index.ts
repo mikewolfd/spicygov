@@ -8,7 +8,7 @@ import {profileForRow, profileRoute} from './profile-keys';
 import {readParquetProfile} from './profile-parquet';
 import {DATA_BASE, digest, object, size} from './publication-evidence';
 
-type Columns = {key:string[][]; fields:string[][]};
+type Columns = {keyEncoding?:number; key:string[][]; fields:string[][]};
 type SourceFile = {url:string; byteSize:number; etag:string};
 const tables: Record<string,Columns> = policy;
 const publicDigest = (value: unknown): value is string => digest(value) && value.startsWith('sha256:');
@@ -78,7 +78,7 @@ function restore(value: string, type: string) {
 
 function restoreRow({key,fields}: Columns, filters: Filter[], payload: Row) {
   if (!shape(payload,['v']) || !Array.isArray(payload.v) || payload.v.length !== fields.length) return;
-  const row: Row = Object.fromEntries(key.map(([name,type],i) => [name,restore(filters[i].value,type)]));
+  const row: Row = Object.fromEntries(key.map(([name,type],i) => [name,filters[i].isNull ? null : restore(filters[i].value,type)]));
   for (const [i,[name,type]] of fields.entries()) {
     const value = payload.v[i];
     if (value === null) row[name] = null;
@@ -108,7 +108,7 @@ export async function readProfileIndex(collection: Collection, table: Dataset, f
           const matches = table.columns.filter(c => c.name === name);
           return matches.length === 1 && matches[0].type === type;
         })) return;
-    const key = canonicalKey(columns.key.map(([,type]) => type),route.filters.map(f => f.value));
+    const key = canonicalKey(columns.key.map(([,type]) => type),route.filters.map(f => f.isNull ? null : f.value),table.id);
     if (!key) return;
     const root = await loadObject(manifest,signal,'prepared-tables');
     if (!shape(root,['version','tables']) || root.version !== 6 || !object(root.tables) ||
@@ -116,7 +116,10 @@ export async function readProfileIndex(collection: Collection, table: Dataset, f
     const id = root.tables[table.id];
     if (!hash(id)) return;
     const source = await loadObject(id,signal,'prepared-tables');
-    if (!shape(source,['version','id','family','artifactDigest','rows','bytes','members','key','fields','root']) ||
+    const encoding = columns.keyEncoding;
+    if (!shape(source,['version','id','family','artifactDigest','rows','bytes','members','key','fields','root',
+        ...(encoding === undefined ? [] : ['keyEncoding'])]) || source.keyEncoding !== encoding ||
+        (encoding !== undefined && encoding !== 1) ||
         source.version !== 6 || !hash(source.root) ||
         JSON.stringify(source.key) !== JSON.stringify(columns.key) ||
         JSON.stringify(source.fields) !== JSON.stringify(columns.fields)) return;

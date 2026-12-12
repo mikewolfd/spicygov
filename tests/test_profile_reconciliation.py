@@ -42,8 +42,8 @@ def digest(data):
 def entry(value):
     row = dict(source_record_id=value, variable="Rate", date="2026Q1", vintage="2026-01",
                file_type="annual", value_raw="0.0100", unit="%", category="Tax", series_description=None,
-               estimate_type="Actual", section="Taxes", variable_note=None)
-    return [encode(["string:" + value]).decode(), dict(row=row, counts={})]
+               estimate_type="Actual", section="Taxes", variable_note=None, source_file="annual_cy.csv")
+    return [encode(["string:" + value, "string:annual_cy.csv"]).decode(), dict(row=row, counts={})]
 
 
 class Reconciliation(unittest.TestCase):
@@ -136,7 +136,7 @@ class Reconciliation(unittest.TestCase):
                              ("\ufeffx\ufeff", True), ("x\x1f", False), ("x\x7f", False),
                              ("😀" * 1024, True), ("😀" * 1024 + "x", False)]:
             with self.subTest(value=value[:8], length=len(value)):
-                self.assertEqual(check["usable"](NAME, (value,)), valid)
+                self.assertEqual(check["usable"](NAME, (value, "annual_cy.csv")), valid)
         self.assertFalse(check["usable"](ADMIN, ("s", "甲" * 1000, "甲" * 1000)))
 
     def test_county_pairs_and_statuses(self):

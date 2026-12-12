@@ -13,10 +13,10 @@ type Folder = 'prepared-profiles' | 'prepared-tables';
 
 // Directories and group lists have the same inclusive lower-bound rule.
 // Compare encoded keys because JS string order differs for non-BMP characters.
-function select(entries: unknown[], target: Uint8Array, upper?: Uint8Array) {
+function select(table: string, entries: unknown[], target: Uint8Array, upper?: Uint8Array) {
   let previous = new Uint8Array(), index = -1;
   for (const [i, entry] of entries.entries()) {
-    if (!Array.isArray(entry) || !validKey(entry[0])) return;
+    if (!Array.isArray(entry) || !validKey(entry[0],table)) return;
     const first = encoder.encode(entry[0]);
     if (!precedes(previous,first) || (upper && !precedes(first,upper))) return;
     if (!precedes(target,first)) index = i;
@@ -97,7 +97,7 @@ export async function readParquetProfile(table: string, root: string, key: strin
   signal?: AbortSignal, version?: 6): Promise<Record<string,unknown> | undefined> {
   try {
     if (signal?.aborted || (folder !== 'prepared-profiles' && folder !== 'prepared-tables') ||
-        !table || typeof table !== 'string' || !hash(root) || !validKey(key)) return;
+        !table || typeof table !== 'string' || !hash(root) || !validKey(key,table)) return;
     const target = encoder.encode(key);
     let node = await loadObject(root,signal,folder);
     let lower: string | undefined, upper: Uint8Array | undefined;
@@ -109,7 +109,7 @@ export async function readParquetProfile(table: string, root: string, key: strin
           !Array.isArray(children) || (version === 6 && children.length > 768) ||
           (lower !== undefined && children[0]?.[0] !== lower) ||
           !children.every(c => Array.isArray(c) && c.length === 2 && hash(c[1]))) return;
-      const i = select(children,target,upper);
+      const i = select(table,children,target,upper);
       if (i === undefined) return;
       lower = children[i][0];
       if (children[i+1]) upper = encoder.encode(children[i+1][0]);
@@ -121,7 +121,7 @@ export async function readParquetProfile(table: string, root: string, key: strin
     if (!hash(file) || !hash(footerSha) || !size(bytes) || bytes > 16 * 1024 * 1024 ||
         !size(footer) || bytes-footer <= 8 || bytes-footer > maxRange ||
         !validGroups(groups,footer) || (lower !== undefined && lower !== groups[0][0])) return;
-    const i = select(groups,target,upper);
+    const i = select(table,groups,target,upper);
     if (i === undefined) return;
     const [first,start,digest,count] = groups[i];
     const end = groups[i+1]?.[1] ?? footer;
@@ -153,7 +153,7 @@ export async function readParquetProfile(table: string, root: string, key: strin
     if (rows.length !== count || rows[0].key !== first) return;
     let previous = new Uint8Array(), result;
     for (const row of rows) {
-      if (!validKey(row.key) || typeof row.payload !== 'string') return;
+      if (!validKey(row.key,table) || typeof row.payload !== 'string') return;
       const current = encoder.encode(row.key);
       if (!precedes(previous,current)) return;
       previous = current;

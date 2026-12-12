@@ -17,7 +17,7 @@ checker = runpy.run_path(str(HERE / "verify.py"))
 Objects, descriptors, same, require = (checker[k] for k in ("Objects", "descriptors", "same", "require"))
 
 
-def assemble(work: Path, output: Path, policy=POLICY):
+def assemble(work: Path, output: Path, policy=POLICY, *, strict=False):
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
     root = {"version": 6, "tables": {}}
@@ -38,6 +38,10 @@ def assemble(work: Path, output: Path, policy=POLICY):
                     selection["rows"] == report["rows"] ==
                     report["unique"] + report["duplicateRows"] + report["invalidRows"],
                     f"unchecked rows for {name}")
+            if strict:
+                require(report["unique"] == selection["rows"],
+                        f"{name} lost coverage: {report['invalidRows']} invalid rows, "
+                        f"{report['duplicateRows']} ambiguous rows in {report.get('duplicateGroups', 'unknown')} groups")
             count = 0
             for _, node in descriptors(store, name, manifest["root"]):
                 store.read(node["file"], ".parquet", 16 * 1024**2)
@@ -65,4 +69,4 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    print(json.dumps(assemble(**vars(parser.parse_args()))))
+    print(json.dumps(assemble(**vars(parser.parse_args()), strict=True)))

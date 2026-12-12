@@ -23,6 +23,14 @@ PAGE_SIZE = POLICY["pageSize"]
 SUPPORTING_CATEGORIES = ("processing_evidence", "diagnostics", "source_evidence", "reference_data")
 blocks = runpy.run_path(str(ROOT / "scripts/profile_blocks.py"))
 canonical_key = blocks["canonical_key"]
+rules = blocks["KEY_RULES"]
+if POLICY["keyEncoding"] != rules["version"]:
+    raise ValueError("Unsupported profile table key encoding")
+# Only the registrations key has an optional component in this policy.
+sam = rules["tables"]["sam_entities"]
+if TABLES["sam_entities"]["key"] != sam["key"]:
+    raise ValueError("Unexpected registration key")
+NULLABLE = {"sam_entities": {sam["key"].index(field) for field in sam["null"]}}
 
 
 def compact(value):
@@ -109,11 +117,10 @@ def projection(name):
 def identity(name, row):
     spec = TABLES[name]
     values = [row[k] for k in spec["key"]]
-    if None in values:
-        return None
-    literals = list(map(str, values))
+    literals = [None if v is None else str(v) for v in values]
     try:
-        key = canonical_key([spec["fields"][k] for k in spec["key"]], literals)
+        key = canonical_key([spec["fields"][k] for k in spec["key"]], literals,
+                            nullable=NULLABLE.get(name, ()))
     except ValueError:
         return None
     if len(key) > 1000 and not fits_route(name, spec["key"], literals, "profile"):
@@ -123,7 +130,8 @@ def identity(name, row):
 
 def fits_route(name, columns, values, view):
     # Match profileRoute's encoded URL limit for both records and groups.
-    filters = [{"column": k, "value": v} for k, v in zip(columns, values, strict=True)]
+    filters = [{"column": k, "value": "", "isNull": True} if v is None else {"column": k, "value": v}
+               for k, v in zip(columns, values, strict=True)]
     where = quote_plus(compact(filters), safe="*").replace("~", "%7E")
     return len(f"/?table={name}&where={where}&view={view}") <= 16384
 
@@ -138,22 +146,25 @@ def records(db, name, stats):
     key = spec["key"]
     tags = {"VARCHAR": "string", "INTEGER": "number", "BIGINT": "bigint"}
     parts = [f"'{tags[spec['fields'][k]]}:' || {k}::VARCHAR" for k in key]
+    for i in NULLABLE.get(name, ()):
+        parts[i] = f"coalesce({parts[i]}, '{blocks['NULL_COMPONENT']}')"
     counts = {r["child"] + "." + r["field"]:
               f"(SELECT count(*) FROM {r['child']} c WHERE c.{r['field']} = t.{key[0]})"
               for r in POLICY["relations"] if r["parent"] == name}
     cursor = db.execute(f"""
         SELECT left(sha256(to_json([{','.join(parts)}])::VARCHAR), 2) AS bucket,
-               count(*) OVER (PARTITION BY {','.join(key)}),
+               count(*) OVER by_key, row_number() OVER by_key,
                {', '.join([*counts.values(), projection(name)])}
-        FROM {name} t ORDER BY bucket
+        FROM {name} t WINDOW by_key AS (PARTITION BY {','.join(key)}) ORDER BY bucket
     """)
-    for prefix, multiplicity, *values in batches(cursor):
+    for prefix, multiplicity, position, *values in batches(cursor):
         row = dict(zip(spec["fields"], values[len(counts):], strict=True))
         encoded = identity(name, row)
         if encoded is None:
             stats["incomplete"] += 1
         elif multiplicity != 1:
             stats["duplicateRows"] += 1
+            stats["duplicateGroups"] += int(position == 1)
         else:
             if not hashlib.sha256(encoded.encode()).hexdigest().startswith(prefix):
                 raise ValueError("Inconsistent record routing")
@@ -210,7 +221,7 @@ def stamp(path):
     return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
 
 
-def build(snapshot, folder, output):
+def build(snapshot, folder, output, *, strict=False):
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
     tables = selection(snapshot)
@@ -236,10 +247,12 @@ def build(snapshot, folder, output):
             db.execute("SET max_temp_directory_size = ?", [f"{blocks['MAX_SPILL_BYTES']}B"])
             sources = {n: load(db, tables[n], path) for n, path in paths.items()}
             for name in TABLES:
-                stats[name] = {"prepared": 0, "incomplete": 0, "duplicateRows": 0}
+                stats[name] = {"prepared": 0, "incomplete": 0, "duplicateRows": 0, "duplicateGroups": 0}
                 roots[name] = blocks["build_partitioned"](name, records(db, name, stats[name]), put)
-                if sum(stats[name].values()) != sources[name]["rows"]:
+                if sum(stats[name][k] for k in ("prepared", "incomplete", "duplicateRows")) != sources[name]["rows"]:
                     raise ValueError(f"Unaccounted rows in {name}")
+                if strict and (stats[name]["incomplete"] or stats[name]["duplicateRows"]):
+                    raise ValueError(f"{name} lost coverage: {stats[name]}")
             lists = [dict(child=c, field=f) for c, f in POLICY["groups"].items()] + POLICY["relations"]
             for rel in lists:
                 index = rel["child"] + "." + rel["field"]
@@ -264,6 +277,6 @@ if __name__ == "__main__":
         parser.add_argument("--" + option, type=Path, required=True)
     args = parser.parse_args()
     try:
-        print(json.dumps(build(args.snapshot, args.input, args.output)))
+        print(json.dumps(build(args.snapshot, args.input, args.output, strict=True)))
     except (ValueError, KeyError, IndexError, TypeError, AttributeError, OSError, duckdb.Error) as exc:
         parser.error(str(exc))

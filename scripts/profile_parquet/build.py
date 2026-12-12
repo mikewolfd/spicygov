@@ -109,7 +109,7 @@ def entries(objects, table, sha, prefix=""):
         if not isinstance(pair, list) or len(pair) != 2 or not isinstance(pair[1], dict):
             raise ValueError("Invalid profile entry")
         key, payload = pair
-        blocks["_check_key"](key)
+        blocks["_check_key"](key, table)
         blocks["_check_payload"](payload)
         encoded = key.encode()
         if encoded <= previous or not digest(encoded).startswith(prefix):

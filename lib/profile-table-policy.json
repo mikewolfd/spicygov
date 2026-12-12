@@ -162,7 +162,8 @@
     "cbo_revenue_detail": {
       "family": "cbo-data",
       "key": [
-        "source_record_id"
+        "source_record_id",
+        "source_file"
       ],
       "fields": {
         "source_record_id": "VARCHAR",
@@ -176,7 +177,8 @@
         "series_description": "VARCHAR",
         "estimate_type": "VARCHAR",
         "section": "VARCHAR",
-        "variable_note": "VARCHAR"
+        "variable_note": "VARCHAR",
+        "source_file": "VARCHAR"
       }
     },
     "cbo_trust_fund": {
@@ -379,5 +381,6 @@
       "child": "committees",
       "field": "parent_system_code"
     }
-  ]
+  ],
+  "keyEncoding": 1
 }

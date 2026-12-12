@@ -137,3 +137,10 @@ test('narrow labels are uniform second-level splits with terminal leaves', async
   const branch = directory(route.slice(0,3),`"${route.slice(3,5)}":"${deep}"`);
   assert.equal(await lookup(first(directory(prefix,narrow(branch)))),undefined);
 });
+
+test('an approved SAM null key and its ordinary neighbor share a readable leaf',async()=>{
+  const records = [['["string:01","null:v1"]',{n:0}],['["string:01","string:001"]',{n:1}]];
+  const body = JSON.stringify({version:2,table:'sam_entities',prefix:'',records});
+  for (const [key,row] of records) assert.deepEqual(
+    await readProfileBlock('sam_entities',hash(body),key,async()=>Buffer.from(body)),row);
+});

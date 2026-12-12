@@ -7,6 +7,12 @@ import re
 from collections import defaultdict
 from datetime import date
 from itertools import groupby
+from pathlib import Path
+
+KEY_RULES = json.loads((Path(__file__).resolve().parents[1] / "lib/profile-key-rules.json").read_bytes())
+if KEY_RULES["version"] != 1:
+    raise ValueError("Unsupported profile key encoding")
+NULL_COMPONENT = "null:v1"
 
 MAX_BYTES = 256 * 1024
 MAX_SPILL_BYTES = 64 * 1024**2  # DuckDB cap shared by the table builder and batch estimator.
@@ -66,12 +72,13 @@ def _compact(value, *, sort_keys=False):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=sort_keys, allow_nan=False)
 
 
-def canonical_key(types, values):
+def canonical_key(types, values, *, nullable=()):
     """Mirror lib/filter-values.ts filterKey for literals in declared column order."""
     if (not isinstance(types, (list, tuple)) or not isinstance(values, (list, tuple))
             or not types or len(types) != len(values)):
         raise ValueError("Expected one literal per key column")
-    return _compact([_component(t, v) for t, v in zip(types, values, strict=True)])
+    return _compact([NULL_COMPONENT if v is None and i in nullable else _component(t, v)
+                     for i, (t, v) in enumerate(zip(types, values, strict=True))])
 
 
 # The encoded bigint tag is shared by int64 values and epoch nanoseconds.
@@ -79,7 +86,7 @@ MIN_NS = _nanoseconds("0000-01-01T00:00:00+23:59")
 MAX_NS = _nanoseconds("9999-12-31T23:59:59.999999999-23:59")
 
 
-def _check_key(key):
+def _check_key(key, table=None):
     if type(key) is not str or not key.startswith('["') or len(key) > MAX_BYTES:
         raise ValueError("Invalid encoded key")
     try:
@@ -88,7 +95,11 @@ def _check_key(key):
         raise ValueError("Nested profile key") from exc
     if not isinstance(parts, list) or not parts or _compact(parts) != key:
         raise ValueError("Noncanonical key")
-    for part in parts:
+    for i, part in enumerate(parts):
+        if part == NULL_COMPONENT and table == "sam_entities":
+            rule = KEY_RULES["tables"][table]
+            if len(parts) == len(rule["key"]) and rule["key"][i] in rule["null"]:
+                continue
         tag, _, value = part.partition(":") if type(part) is str else ("", "", "")
         _literal(value)
         if tag == "string":
@@ -117,10 +128,10 @@ def _check_payload(value, depth=3):
         raise ValueError("Unsupported payload value")
 
 
-def _encode_entries(entries):
+def _encode_entries(entries, table=None):
     records = {}
     for key, payload in entries:
-        _check_key(key)
+        _check_key(key, table)
         if key in records:
             raise ValueError("Duplicate profile key")
         if type(payload) is not dict:
@@ -205,7 +216,7 @@ def build_partitioned(table, entries, put):
     for prefix, group in groupby(entries, lambda pair: hashlib.sha256(pair[0].encode()).hexdigest()[:2]):
         if children and prefix <= next(reversed(children)):
             raise ValueError("Profile partitions are out of order")
-        children[prefix] = _partition(table, prefix, _encode_entries(group), put)
+        children[prefix] = _partition(table, prefix, _encode_entries(group, table), put)
     if not children:
         return _leaf(_header(table, ""), {}, [], put)
     return _directory(table, "", children, put)

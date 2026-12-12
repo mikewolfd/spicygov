@@ -30,6 +30,9 @@
   padding: 10px;
   border-radius: 4px;
 }
+.id-search-panel label.key-absent { display: flex; align-items: center; margin-top: 6px; font-weight: 400; }
+.id-search-panel .key-absent input { width: auto; padding: 0; }
+.id-search-panel input:disabled { background: var(--secondary); }
 .id-search-panel p { font-size: 14px; }
 .id-search-panel [role="alert"] { color: var(--destructive); }
 .id-search-panel .profile-btn, .profile-choices button[aria-pressed="true"] { color: white; background: var(--primary); }

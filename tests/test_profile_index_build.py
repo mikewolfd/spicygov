@@ -165,6 +165,9 @@ class ProfileIndexBuild(unittest.TestCase):
                 batch["process"](work, "events")
             selection.write_text(json.dumps(self.manifest))
             _, pin = batch["process"](work, "events")
+        with self.assertRaisesRegex(ValueError, "events lost coverage: 1 invalid rows, 2 ambiguous rows in 1 groups"):
+            assemble(work, self.output, policy, strict=True)
+        self.assertFalse(self.output.exists())
         report = assemble(work, self.output, policy)
         self.assertEqual((report["unique"], report["duplicateRows"], report["invalidRows"]), (1, 2, 1))
         self.assertEqual(self.load(report["manifest"]), {"version": 6, "tables": {"events": pin}})

@@ -103,6 +103,7 @@ class Verify(unittest.TestCase):
             children.append([first, child])
         result = self.check(dict(version=1, table="table", children=children))
         self.assertEqual([result[k] for k in ("rows", "unique", "duplicateRows", "invalidRows")], [11, 3, 3, 5])
+        self.assertEqual(result["duplicateGroups"], 1)
         self.assertEqual(result["partitions"], 2)
         self.assertEqual(result["bytes"], sum(p.stat().st_size for p in self.folder.iterdir()))
 

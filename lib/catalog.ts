@@ -9,7 +9,7 @@ export { publicationDate, tableMetadataMessage, metadataMessage } from "./metada
 export type { Join, MetadataStatus } from "./metadata";
 export { DATA_BASE } from './publication-evidence';
 export type Row = Record<string, unknown>;
-export type Filter = { column: string; value: string; values?: string[] };
+export type Filter = { column: string; value: string; values?: string[]; isNull?: true };
 export type Member = { url: string; rows: number; byteSize: number; sha256?: string; etag?: string };
 export type MemberManifestRef = { key: string; sha256: string; byteSize: number };
 export type CoverageInput = { id: string; url: string; rows: number; byteSize: number; sha256: string; etag: string };
@@ -628,6 +628,16 @@ export function isIncomingJoin(join: Join, id: string): boolean {
 }
 export function defaultColumns(table: Dataset): string[] {
   const preferred: Record<string, string[]> = {
+    // Include the evidence needed for exact links from visible rows.
+    cbo_revenue_detail: ['source_record_id','source_file','variable','date','value_raw','unit'],
+    cbo_data_snapshots: ['dataset','vintage','file_type','source_file','title','row_count'],
+    sam_entities: ['uei','entity_eft_indicator','legal_business_name','state','registration_status'],
+    fr_docket_links: ['document_number','publication_date','docket_source_ordinal','docket_id','link_source','title'],
+    public_activity_events: ['bill_id','event_type','subject_id','occurred_at','title'],
+    comments_index: ['agency_code','docket_id','year','month','row_count'],
+    sec_issuer_sources: ['cik','kind','continuation','observed_at'],
+    bill_committee_activities: ['bill_id','system_code','activity_name','activity_date','occurrence'],
+    treaties: ['congress_received','number','suffix','update_date','short_title','source_revision_sha256'],
     lobbying_quarterly_profiles: ["client_name", "registrant_name", "filing_year", "filing_period", "income", "expenses", "selection_status"],
     lobbying_filings: ["client_name", "registrant_name", "filing_year", "filing_period", "filing_type", "dt_posted"],
     lobbying_activities: ["filing_uuid", "activity_index", "general_issue_code", "general_issue_code_display", "description"],

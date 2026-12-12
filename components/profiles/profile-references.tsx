@@ -1,6 +1,7 @@
 import {connectionLabel, pretty, type Collection, type Dataset, type Row} from '../../lib/catalog';
 import {forwardLinks, readNavigationSource} from '../../lib/navigation';
 import {profileRoute, profileScopes, type ProfileRoute} from '../../lib/profile-keys';
+import {displayFilter} from '../../lib/profile-key-rules';
 import {profileLinks} from '../../lib/profile-links';
 import type {NavigateProfile} from '../../lib/profile-types';
 import {ProfileLink} from './record-links';
@@ -13,7 +14,7 @@ export function references(collection: Collection, table: Dataset, row: Row, cur
   const results = new Map<string,Reference>();
   function add(route: ProfileRoute | undefined, label: string, role: string) {
     if (!route || !('href' in route) || route.href === current || results.has(route.href)) return;
-    results.set(route.href, {href:route.href, label, role, key:route.filters.map(f=>f.value).join(' · ')});
+    results.set(route.href, {href:route.href, label, role, key:route.filters.map(displayFilter).join(' · ')});
   }
   for (const column of profileScopes(table)) {
     const value = row[column];

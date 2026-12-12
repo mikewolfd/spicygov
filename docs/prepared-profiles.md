@@ -114,8 +114,20 @@ before using a candidate. The private receipt separates unique complete records,
 duplicates and incomplete keys. Counts include every matching row in publication
 order. Committee lists cover only uniquely identified committees. Candidate
 history groups by candidate ID. Registrations group by unique entity identifier.
-A registration without an electronic funds transfer indicator remains visible
-in the group with no individual link.
+A registration without an electronic funds transfer indicator has its own
+profile. Supplying only the entity identifier still opens the group.
+
+### Exact key values
+
+[Key rules](../lib/profile-key-rules.json) list the only fields that may
+use an explicit null, empty string or embedded unit separator. Preserve the
+declared column order. A null filter uses `value: ""` and `isNull: true`,
+encoded as `null:v1` in the prepared key. An empty string uses `string:`.
+The text `null` uses `string:null`. A missing filter never stands for a null.
+Encode unit separators in JSON as `\u001f` and URL-encode the resulting JSON.
+The table policy digest and affected version 6 manifests bind key encoding
+version 1. Rebuild affected indexes and the reader together. See
+[shared examples](../tests/profile-key-vectors.json).
 
 Use **View record** for the full source row. A missing or damaged page restarts
 the ordinary reader from the beginning. A detected version change after a hit
@@ -137,9 +149,10 @@ the manifest. Run the Python tests with
 `python3 -B -m unittest discover -s tests -p 'test_*profile*.py'` from the project root.
 
 Check a conflicting revenue ID through ordinary lookup as well. Different
-source files can assign the same ID to different observations. Leave every
-row with that ID out of the prepared index. The profile must report the
-ambiguity even when one of the observations appears first in the source.
+source files can assign the same ID to different observations. Keep `source_file`
+in both the revenue detail and distribution snapshot keys. For old links
+without the filename, check uniqueness against the selected source and
+report ambiguity when the old key identifies multiple observations.
 
 ### Check the Senate veto summary
 
@@ -367,3 +380,31 @@ including empty members, with at most eight concurrent HEAD requests.
 A failed check, miss or timeout returns to ordinary lookup. Related scans
 retain the versions checked for the overview. No hosted workflow selects
 this local index.
+
+### Check combined coverage before using the local build
+
+The table generator and version 6 assembler stop on invalid or ambiguous
+record keys. Inspect the failing table and the private verification receipts.
+Preserve all rows that share an ambiguous key until the identity is resolved.
+
+After staging the three verified Parquet indexes, run the combined check.
+Use the same selected collection for inventory and the browser. Set
+`MEMBERS_CHECK` and `TABLES_CHECK` to the JSON outputs from
+`scripts/profile_parquet/verify.py` for versions 4 and 5. Set `BLOCKS` to
+the JSON receipt from `scripts/profile_tables/generate.py`. Use `WORK` for
+the version 6 selection and `SITE` for the built directory containing
+`prepared-profiles` and `prepared-tables`.
+
+```sh
+node scripts/profile_batches/inventory.mjs "$WORK/current.json" > "$WORK/inventory.json" &&
+python3 -B scripts/profile_index/coverage.py --inventory "$WORK/inventory.json" \
+  --site "$SITE" --members "$MEMBERS_CHECK" --tables "$TABLES_CHECK" \
+  --blocks "$BLOCKS" --index "$WORK/receipt.json" --verified "$WORK/verified" \
+  > "$WORK/coverage.json"
+```
+
+The check hashes staged files, compares the catalog and ordered keys with the
+verified selection, and accounts for each eligible source row once. Any
+exclusion, missing verification, catalog warning or mismatched file fails
+the command. Verified empty tables, supporting tables and unavailable tables
+have separate outcomes. Use the exit status before consuming the report.

@@ -17,7 +17,8 @@ CBO_DIMENSIONS = {
     "cbo_ten_year_budget": {},
     "cbo_economic_projections": dict(estimate_type="Projection"),
     "cbo_automatic_stabilizers": {},
-    "cbo_revenue_detail": dict(estimate_type="Actual", section="Taxes", variable_note="See note 1"),
+    "cbo_revenue_detail": dict(estimate_type="Actual", section="Taxes", variable_note="See note 1",
+                               source_file="annual_cy.csv"),
     "cbo_trust_fund": {},
     "cbo_historical_budget": {},
     "cbo_historical_economic": {},
@@ -110,6 +111,7 @@ def publication(folder):
                       dict(economics[0], source_record_id="0009", file_type="levels")])
     # Conflicting observations share a source ID in the published revenue data.
     revenue = rows["cbo_revenue_detail"]
+    revenue.append(dict(revenue[0], source_file="annual_cy_iit.csv", value_raw="2.00"))
     revenue.extend([dict(revenue[0], source_record_id="0008", value_raw=value) for value in ("1.00", "2.00")])
     tables = []
     with duckdb.connect() as db:
@@ -120,7 +122,7 @@ def publication(folder):
                 fields.update(value="DOUBLE", metadata_json="VARCHAR", source_file="VARCHAR")
                 for row in rows[name]:
                     row.update(value=float(row["value_raw"]), metadata_json='{"note":"NEVER-EXPOSE"}',
-                               source_file="NEVER-EXPOSE")
+                               source_file=row.get("source_file", "NEVER-EXPOSE"))
             if name in VETO_ROWS:
                 fields = {k: "BIGINT" if isinstance(v, int) else "VARCHAR" for k, v in rows[name][0].items()}
                 excluded = ["source_url", "footnotes_json", "source_locator_json", "metadata_json"]
@@ -177,6 +179,12 @@ class TableProfiles(unittest.TestCase):
         self.snapshot.write_text(json.dumps(self.catalog))
         return build(self.snapshot, self.folder, self.output)
 
+    def test_strict_build_refuses_exclusions_before_writing_the_manifest(self):
+        self.snapshot.write_text(json.dumps(self.catalog))
+        with self.assertRaisesRegex(ValueError, "lost coverage"):
+            build(self.snapshot, self.folder, self.output, strict=True)
+        self.assertFalse(self.output.exists())
+
     def test_records_and_pages(self):
         self.catalog["tables"][0]["memberCount"] = 1
         receipt = self.generate()
@@ -204,16 +212,22 @@ class TableProfiles(unittest.TestCase):
         for name, dimensions in CBO_DIMENSIONS.items():
             with self.subTest(table=name):
                 self.assertEqual(policy["tables"][name]["family"], "cbo-data")
-                self.assertEqual(policy["tables"][name]["key"], ["source_record_id"])
+                key = ["source_record_id", "source_file"] if name == "cbo_revenue_detail" else ["source_record_id"]
+                self.assertEqual(policy["tables"][name]["key"], key)
                 row = dict(CBO_ROW, **dimensions)
                 expected = {'["string:0007"]': {"row": row, "counts": {}}}
+                if name == "cbo_revenue_detail":
+                    second = dict(row, source_file="annual_cy_iit.csv", value_raw="2.00")
+                    expected = {'["string:0007","string:annual_cy.csv"]': {"row": row, "counts": {}},
+                                '["string:0007","string:annual_cy_iit.csv"]': {"row": second, "counts": {}}}
                 if name == "cbo_long_term_economic":
                     for key, kind in (("0008", "lfp_rates"), ("0009", "levels")):
                         expected[f'["string:{key}"]'] = {"row": dict(row, source_record_id=key, file_type=kind),
                                                         "counts": {}}
                 self.assertEqual(entries(name), expected)
                 duplicates = 2 if name == "cbo_revenue_detail" else 0
-                self.assertEqual(receipt["stats"][name], dict(prepared=len(expected), incomplete=0, duplicateRows=duplicates))
+                self.assertEqual(receipt["stats"][name], dict(prepared=len(expected), incomplete=0, duplicateRows=duplicates,
+                                                             duplicateGroups=int(duplicates > 0)))
 
         for name, examples in VETO_ROWS.items():
             with self.subTest(table=name):
@@ -227,12 +241,12 @@ class TableProfiles(unittest.TestCase):
                 for record in actual.values():
                     for field, value in record["row"].items():
                         self.assertIs(type(value), type(examples[0][field]))
-                self.assertEqual(receipt["stats"][name], dict(prepared=len(examples), incomplete=0, duplicateRows=0))
+                self.assertEqual(receipt["stats"][name], dict(prepared=len(examples), incomplete=0, duplicateRows=0, duplicateGroups=0))
 
         self.assertEqual(policy["tables"][COUNTY]["family"], "census-acs")
         self.assertEqual(policy["tables"][COUNTY]["key"], ["vintage", "county_geoid", "measure"])
         self.assertEqual(entries(COUNTY), {k: {"row": row, "counts": {}} for k, row in COUNTY_ROWS.items()})
-        self.assertEqual(receipt["stats"][COUNTY], dict(prepared=len(COUNTY_ROWS), incomplete=0, duplicateRows=0))
+        self.assertEqual(receipt["stats"][COUNTY], dict(prepared=len(COUNTY_ROWS), incomplete=0, duplicateRows=0, duplicateGroups=0))
 
         committees = entries("committees")
         self.assertEqual(set(committees), {'["string:A"]', '["string:B"]'})
@@ -253,13 +267,14 @@ class TableProfiles(unittest.TestCase):
         self.assertIn('["string:P\\"é","number:2026"]', entries("fec_candidate_history"))
         self.assertEqual(len(entries("fec_candidate_history.candidate_id")), 1)
         self.assertEqual(entries("bill_summaries"), {})
-        self.assertEqual(receipt["stats"]["sam_entities"], dict(prepared=8, incomplete=1, duplicateRows=2))
+        self.assertEqual(receipt["stats"]["sam_entities"], dict(prepared=9, incomplete=0, duplicateRows=2, duplicateGroups=1))
+        self.assertIsNone(entries("sam_entities")['["string:U","null:v1"]']["row"]["entity_eft_indicator"])
         pages = entries("sam_entities.uei")
         first, last = [pages[f'["string:U","number:{i}"]'] for i in range(2)]
         self.assertEqual([first["count"], last["count"], len(first["rows"]), len(last["rows"])], [11, 11, 10, 1])
         items = first["rows"] + last["rows"]
         self.assertEqual([item["row"]["legal_business_name"] for item in items], [str(100-i) for i in range(11)])
-        self.assertEqual([i for i, item in enumerate(items) if not item["linkable"]], [0, 3, 10])
+        self.assertEqual([i for i, item in enumerate(items) if not item["linkable"]], [0, 10])
         self.assertEqual(items[0]["row"]["registration_date"], "2024-02-29")
         with self.assertRaises(FileExistsError):
             self.generate()

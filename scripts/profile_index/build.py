@@ -26,6 +26,8 @@ import pyarrow.parquet as pq
 parquet = runpy.run_path(str(Path(__file__).resolve().parents[1] / "profile_parquet/build.py"))
 compact, digest, LIMIT, SCHEMA = (parquet[k] for k in ("compact", "digest", "LIMIT", "SCHEMA"))
 blocks = parquet["blocks"]
+RULES = blocks["KEY_RULES"]["tables"]
+POLICY = json.loads((parquet["ROOT"] / "lib/profile-index-fields.json").read_bytes())
 GROUP_TARGET = 192 * 1024
 BATCH_ROWS = 16384
 KEY_TYPES = {"VARCHAR", "DATE", "INTEGER", "BIGINT", "TIMESTAMP WITH TIME ZONE"}
@@ -33,7 +35,17 @@ FIELD_TYPES = {"VARCHAR", "DATE", "INTEGER", "BIGINT", "SMALLINT", "BOOLEAN"}
 
 
 def validate(db, manifest, paths):
-    if (manifest.keys() != {"version", "id", "family", "artifactDigest", "rows", "bytes",
+    extra = set()
+    if manifest["id"] in RULES:
+        rule = RULES[manifest["id"]]
+        extra.add("keyEncoding")
+        if ([name for name, _ in manifest["key"]] != rule["key"] or
+                manifest["id"] not in POLICY or type(manifest.get("keyEncoding")) is not int or
+                manifest["keyEncoding"] != blocks["KEY_RULES"]["version"]):
+            raise ValueError("Unsupported key encoding or column order")
+    if manifest["id"] in POLICY and any(manifest.get(k) != v for k, v in POLICY[manifest["id"]].items()):
+        raise ValueError("Profile fields do not match the selected policy")
+    if (manifest.keys() != extra | {"version", "id", "family", "artifactDigest", "rows", "bytes",
                             "members", "key", "fields"} or manifest["version"] != 6
             or not re.fullmatch(r"[a-zA-Z0-9_]+", manifest["id"])
             or not re.fullmatch(r"[a-zA-Z0-9_-]+", manifest["family"])
@@ -85,15 +97,60 @@ def fits(value, limit):
             "ELSE false END")
 
 
+def allowed(column, choices):
+    # Choices come from the checked-in field policy, never from a source row.
+    literals = ", ".join("'" + choice.replace("'", "''") + "'" for choice in choices)
+    return f"{quoted(column)} IN ({literals})"
+
+
+def text_check(name, rule):
+    col = quoted(name)
+    nonblank = f"regexp_matches({col}, '[^{blocks['BLANK']}]')"
+    valid = [rf"({nonblank} AND NOT regexp_matches({col}, '[\x00-\x1f\x7f]'))"]
+    if name in rule.get("empty", []):
+        event = allowed("event_type", rule["emptyEvents"]) if "emptyEvents" in rule else "true"
+        valid.append(f"({col} = '' AND {event})")
+    if name in rule.get("separator", []):
+        event = allowed("event_type", rule["separatorEvents"])
+        # Only nonblank parts, no other control characters.
+        blank_part = rf"(^|\x1f)[{blocks['BLANK']}]*(\x1f|$)"
+        valid.append(rf"""({event} AND NOT regexp_matches({col}, '[\x00-\x1e\x7f]')
+                           AND NOT regexp_matches({col}, '{blank_part}'))""")
+    return f"({fits(col, 2048)} AND ({' OR '.join(valid)}))"
+
+
+def route_check(manifest):
+    """Match URLSearchParams, paying for serialization only on large keys."""
+    prefix = len(f"/?table={manifest['id']}&where=&view=profile")
+    filters, lengths = [], []
+    for name, kind in manifest["key"]:
+        col, label = quoted(name), "'" + name.replace("'", "''") + "'"
+        if kind == "VARCHAR":
+            lengths.append(f"coalesce(strlen({col}), 0)")
+        value = (f"strftime({col}, '%Y-%m-%dT%H:%M:%S.%fZ')" if kind == "TIMESTAMP WITH TIME ZONE"
+                 else f"{col}::VARCHAR")
+        filters.append(f"""CASE WHEN {col} IS NULL THEN json_object('column',{label},'value','','isNull',true)
+                            ELSE json_object('column',{label},'value',{value}) END""")
+    # At most eight encoded characters per raw byte (U+001F becomes %5Cu001F).
+    # Reserve 32 bytes for non-string values and include the optional null marker.
+    template = [{"column": k, "value": "" if t == "VARCHAR" else "0"*32, "isNull": True}
+                for k, t in manifest["key"]]
+    maximum = (16384 - prefix - 3 * len(compact(template))) // 8
+    raw = " + ".join(lengths) or "0"
+    encoded = f"url_encode(json_array({','.join(filters)})::VARCHAR)"
+    where = f"replace(replace(replace({encoded}, '%20', '+'), '%2A', '*'), '~', '%7E')"
+    return f"CASE WHEN {raw} <= {maximum} THEN true ELSE strlen({where}) <= {16384 - prefix} END"
+
+
 def expressions(manifest):
+    rule = RULES.get(manifest["id"], {})
     checks, parts, values, samples = [], [], [], []
     for name, typ in manifest["key"]:
         col = quoted(name)
-        checks.append(f"{col} IS NOT NULL")
+        check = f"{col} IS NOT NULL"
         samples.append(f"left({col}::VARCHAR, 100)")
         if typ == "VARCHAR":
-            checks.extend([fits(col, 2048), f"regexp_matches({col}, '[^{blocks['BLANK']}]')",
-                           f"NOT regexp_matches({col}, '[\\x00-\\x1f\\x7f]')"])
+            check = text_check(name, rule)
             parts.append(f"'string:' || {col}")
         elif typ == "DATE":
             checks.append(f"year({col}) BETWEEN 0 AND 9999")
@@ -105,12 +162,28 @@ def expressions(manifest):
         else:
             tag = "number" if typ == "INTEGER" else "bigint"
             parts.append(f"'{tag}:' || {col}::VARCHAR")
+        if name in rule.get("null", []):
+            parts[-1] = f"coalesce({parts[-1]}, '{blocks['NULL_COMPONENT']}')"
+            context = [allowed(k, choices) for k, choices in rule.get("when", {}).items()]
+            null_case = " AND ".join([f"{col} IS NULL", *context])
+            check = f"({check} OR ({null_case}))"
+        checks.append(check)
+    if "nullGroups" in rule:
+        # Permit a complete key or exactly one declared group of absent fields.
+        cases = [" AND ".join(f"{quoted(k)} IS {'NOT ' if k not in group else ''}NULL" for k in rule["null"])
+                 for group in [[], *rule["nullGroups"]]]
+        checks.append("(" + " OR ".join(cases) + ")")
     for name, typ in manifest["fields"]:
         col = quoted(name)
         values.append(f"CASE WHEN {fits(col, 220)} THEN {col} END" if typ == "VARCHAR" else f"{col}::VARCHAR")
     key = f"json_array({','.join(parts)})::VARCHAR"
+    if "separator" in rule:
+        # DuckDB emits uppercase U+001F escapes. Protect literal backslashes
+        # with a byte absent from JSON before matching the browser's spelling.
+        key = rf"replace(replace(replace({key}, '\\', chr(1)), '\u001F', '\u001f'), chr(1), '\\')"
     payload = f"json_object('v', json_array({','.join(values)}))::VARCHAR"
     sample = f"json_array({','.join(samples)})::VARCHAR"
+    checks.append(route_check(manifest))
     return key, payload, sample, " AND ".join(checks)
 
 

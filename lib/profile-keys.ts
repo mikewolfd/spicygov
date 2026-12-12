@@ -2,6 +2,7 @@ import { childConditions, connectionFilters, supportingSection, uniqueTables, ty
 import { parseExact } from './exact-json';
 import { filterKey, isStructuredColumnType, keyType, rowKey, validFilter, validateFilterValue } from './filter-values';
 import { completeIdentity } from './record-lookup';
+import {allowedKey, legacyCboTable} from './profile-key-rules';
 import grammar from './source-link-grammar.json' with { type: 'json' };
 
 type Disposition = { kind: 'record' | 'supporting' | 'unavailable'; columns: string[]; reason: string };
@@ -51,22 +52,27 @@ export function profileScopes(table: Dataset): string[] {
 }
 
 function literal(f: unknown): f is Filter {
-  return validFilter(f) && Object.keys(f).length === 2 && f.values === undefined &&
-    f.value.length <= MAX_VALUE && !!f.value.trim() && !/[\u0000-\u001f\u007f]/.test(f.value);
+  return validFilter(f) && Object.keys(f).length === (f.isNull ? 3 : 2) && f.values === undefined &&
+    f.value.length <= MAX_VALUE;
 }
 
 /** Build both typed search results and links with the same canonical key order. */
 export function profileRoute(table: Dataset, filters: Filter[], view: View = 'profile'): ProfileRoute {
   const disposition = profileDisposition(table);
   if (disposition.kind !== 'record') return unavailable(disposition.reason);
-  if (!filters.every(literal)) return unavailable('Supply one nonblank literal per key field.');
+  if (!filters.every(literal)) return unavailable('Supply one exact value per key field.');
   const columns = view === 'profile' ? disposition.columns : profileScopes(table);
   if (view === 'profile' ? !completeIdentity(table, filters)
       : view !== 'collection' || filters.length !== 1 || !columns.includes(filters[0].column)) {
     return unavailable(columns.length ? `Required fields: ${columns.join(', ')}.` : 'This grouping is unavailable.');
   }
-  const ordered = columns.map(column => ({column, value: filters.find(f => f.column === column)!.value}));
-  for (const {column, value} of ordered) {
+  const ordered = columns.map(column => {
+    const {value,isNull} = filters.find(f => f.column === column)!;
+    return {column,value,...(isNull ? {isNull} : {})};
+  });
+  if (!allowedKey(table.id, ordered)) return unavailable('This key has a missing or unsupported value.');
+  for (const {column, value, isNull} of ordered) {
+    if (isNull) continue;
     const type = table.columns.find(c => c.name === column)!.type;
     const check = validateFilterValue(value, type);
     if (!check.ok) return unavailable(check.reason);
@@ -76,10 +82,11 @@ export function profileRoute(table: Dataset, filters: Filter[], view: View = 'pr
   return {kind: view, id: table.id, filters: ordered, href};
 }
 
-function hasValues(table: Dataset, row: Row, columns: string[]) {
+function hasValues(table: Dataset, row: Row, columns: string[], allowNull = false) {
   return columns.every(name => {
     const type = table.columns.find(c => c.name === name)?.type;
     if (!type || !exactKeyType(type) || !Object.hasOwn(row, name)) return false;
+    if (row[name] === null && allowNull) return true;
     const exact = rowKey(row[name], type);
     return exact !== undefined && String(row[name]).length <= MAX_VALUE && exact === filterKey(String(row[name]), type);
   });
@@ -87,8 +94,11 @@ function hasValues(table: Dataset, row: Row, columns: string[]) {
 
 export function profileForRow(table: Dataset, row: Row): ProfileRoute {
   const columns = table.recordIdentity?.columns ?? [];
-  if (!hasValues(table, row, columns)) return unavailable('The row lacks a complete, exact key.');
-  return profileRoute(table, columns.map(column => ({column, value: String(row[column])})));
+  const filters = columns.map(column => row[column] === null
+    ? {column, value:'', isNull:true as const} : {column, value:String(row[column])});
+  if (!hasValues(table, row, columns, true) || !allowedKey(table.id, filters, row))
+    return unavailable('The row lacks a complete, exact key.');
+  return profileRoute(table, filters);
 }
 
 /** Accept an active join or its forward copy from related(), never an inferred relationship. */
@@ -151,7 +161,8 @@ export function parseProfileHref(tables: Dataset[], input: string): ProfileRoute
     if (matches.length !== 1) return unavailable('Choose an available dataset.');
     const filters = parseExact(params.get('where')!, false, {maxDepth: 2});
     if (!Array.isArray(filters) || !filters.every(literal)) return badLink();
-    return profileRoute(matches[0], filters, view);
+    const old = view === 'profile' && legacyCboTable(matches[0],filters);
+    return profileRoute(old || matches[0], filters, view);
   } catch {
     return badLink();
   }

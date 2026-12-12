@@ -94,7 +94,7 @@ function identity(table,row) {
   const route = profileForRow(table,row);
   if (route.kind !== 'profile') return;
   const {fields,key} = policy.tables[table.id];
-  return canonicalKey(key.map(k=>fields[k]), route.filters.map(f=>f.value));
+  return canonicalKey(key.map(k=>fields[k]), route.filters.map(f=>f.isNull ? null : f.value),table.id);
 }
 
 function validatePayloads(root,tables,load) {

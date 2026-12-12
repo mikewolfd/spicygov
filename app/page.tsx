@@ -54,6 +54,7 @@ import {
 } from '@/lib/explorer-location';
 import { requiresCatalogReload } from '@/lib/reader';
 import type { RecordSort } from '@/lib/record-sort';
+import {displayFilter} from '@/lib/profile-key-rules';
 import {completeIdentity,type LookupResult} from '@/lib/record-lookup';
 import {physicalPublicationIdentity, subjectBinding} from '@/lib/reader-binding';
 import { Button } from "@/components/ui/button";
@@ -103,6 +104,14 @@ const datasetSections = [
   { name: "Elections", description: "Campaigns & political money" },
   { name: "Law & courts", description: "Laws, codes & court records" },
 ];
+function emptyExplanation(table: Dataset) {
+  if (table.kind === "empty" && table.id === "financial_changes" && table.emptyReason &&
+      table.coverage?.includes("section_diff_items.financial_from_amounts")) {
+    return "Amount pairing is disabled. See financial_from_amounts and financial_to_amounts in section_diff_items for the reported figures.";
+  }
+  return table.emptyReason || "This publication contains no rows for this table.";
+}
+
 function shortSummary(table: Dataset) {
   return (
     (table.summary.length > 160
@@ -1122,7 +1131,7 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
                       onClick={() => removeFilter(f)}
                     >
                       <span>
-                        {f.column} = <b>{f.value}</b>
+                        {f.column} = <b>{displayFilter(f)}</b>
                       </span>
                       <X size={13} />
                     </button>
@@ -1252,12 +1261,12 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
                     <Search size={28} />
                     <h2>
                       {table?.rows === 0
-                        ? "No records published yet"
+                        ? "No records in this publication"
                         : !done ? "No match in the checked records" : "No matching records"}
                     </h2>
                     <p>
                       {table?.rows === 0
-                        ? "This dataset is published with an empty table."
+                        ? emptyExplanation(table)
                         : !done ? "The search is incomplete. Choose Next to check more records." : "The selected values did not match any records in this publication."}
                     </p>
                     {!!(location.filters.length || location.connection) && (
@@ -1384,7 +1393,7 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
                 </div>
               </div>
               <TableProvenance table={table} catalog={catalog} />
-              {table.rows === 0 && <p className="empty-publication">No rows in this publication. {table.emptyReason || "No reason is documented."}</p>}
+              {table.rows === 0 && <p className="empty-publication">{emptyExplanation(table)}</p>}
               <details className="coverage-note">
                 <summary>
                   Coverage & limitations <span>{table.kind}</span>

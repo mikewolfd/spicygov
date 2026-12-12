@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import runpy
 import tempfile
+from urllib.parse import quote_plus
 
 import duckdb
 import pyarrow as pa
@@ -27,10 +28,38 @@ LIMIT, SCHEMA = base["LIMIT"], base["SCHEMA"]
 KEY_TYPES = {"VARCHAR", "INTEGER", "BIGINT", "DATE", "TIMESTAMP WITH TIME ZONE"}
 FIELD_TYPES = {"VARCHAR", "INTEGER", "BIGINT", "DATE", "SMALLINT", "BOOLEAN"}
 BATCH = 32768
+POLICY = json.loads((Path(__file__).resolve().parents[2] / "lib/profile-index-fields.json").read_bytes())
+ENCODED = {"bill_committee_activities", "comments_index", "fr_docket_links", "public_activity_events",
+           "sec_issuer_sources", "treaties"}
 
 
 def check_inputs(db, manifest, paths):
-    require(set(manifest) == {"version", "id", "family", "artifactDigest", "members",
+    name = manifest["id"]
+    extra = {"keyEncoding"} if name in ENCODED else set()
+    if name in ENCODED:
+        require(same(manifest.get("keyEncoding"), 1), "wrong key encoding")
+    if name in POLICY:
+        require(all(same(manifest.get(k), v) for k, v in POLICY[name].items()), "wrong selected fields")
+
+    def fits_route(parts):
+        filters = []
+        for (column, kind), part in zip(manifest["key"], parts, strict=True):
+            if part is None:
+                return False
+            if part == "null:v1":
+                filters.append(dict(column=column, value="", isNull=True))
+            else:
+                # Timestamp keys store nanoseconds. Their UTC route has fixed microsecond width.
+                value = "2000-01-01T00:00:00.000000Z" if kind == "TIMESTAMP WITH TIME ZONE" else part.split(":", 1)[1]
+                filters.append(dict(column=column, value=value))
+        where = quote_plus(base["compact"](filters), safe="*").replace("~", "%7E")
+        return len(f"/?table={name}&where={where}&view=profile") <= 16384
+
+    db.create_function("fits_profile_route", fits_route, ["VARCHAR[]"], "BOOLEAN")
+    if name == "public_activity_events":
+        # json.dumps and JSON.stringify both use lowercase control escapes.
+        db.create_function("encode_event_key", lambda parts: base["compact"](parts), ["VARCHAR[]"], "VARCHAR")
+    require(set(manifest) == extra | {"version", "id", "family", "artifactDigest", "members",
                               "rows", "bytes", "key", "fields"} and manifest["version"] == 6,
             "invalid source manifest")
     members = manifest["members"]
@@ -79,8 +108,34 @@ def component(name, kind):
     return f"'{tag}:' || {col}::VARCHAR"
 
 
+def source_component(table, name, kind):
+    """Freeze the reviewed exceptions independently from the producer's field rules."""
+    col, ordinary = ident(name), component(name, kind)
+    if (table, name) in {("bill_committee_activities", "activity_date"), ("treaties", "suffix")}:
+        return f"CASE WHEN {col} = '' THEN 'string:' ELSE {ordinary} END"
+    if table == "public_activity_events" and name == "subject_id":
+        return rf"""CASE
+            WHEN event_type IN ('bill_added', 'stage_changed') AND subject_id = '' THEN 'string:'
+            WHEN event_type = 'version_added' AND contains(subject_id, chr(31))
+              AND {fits(col, 2048)} AND NOT regexp_matches(subject_id, '[\x00-\x1e\x7f]')
+              AND list_bool_and(list_transform(string_split(subject_id, chr(31)), lambda part:
+                NOT regexp_full_match(part, '[ \x{{a0}}\x{{1680}}\x{{2000}}-\x{{200a}}\x{{2028}}\x{{2029}}\x{{202f}}\x{{205f}}\x{{3000}}\x{{feff}}]*')))
+            THEN 'string:' || subject_id ELSE {ordinary} END"""
+    null_for = {
+        ("comments_index", "year"): "month IS NULL AND docket_id IS NOT NULL",
+        ("comments_index", "month"): "year IS NULL AND docket_id IS NOT NULL",
+        ("comments_index", "docket_id"): "year IS NOT NULL AND month IS NOT NULL",
+        ("fr_docket_links", "docket_source_ordinal"): "link_source = 'regulations_dot_gov_info'",
+        ("sec_issuer_sources", "continuation"): "true",
+    }.get((table, name))
+    if null_for:
+        return f"CASE WHEN {col} IS NULL AND {null_for} THEN 'null:v1' ELSE {ordinary} END"
+    return ordinary
+
+
 def source_batches(db, manifest, paths, lower, upper):
-    parts = ", ".join(component(*pair) for pair in manifest["key"])
+    parts = ", ".join(source_component(manifest["id"], *pair) for pair in manifest["key"])
+    encode = "encode_event_key" if manifest["id"] == "public_activity_events" else "to_json"
     values = []
     for name, kind in manifest["fields"]:
         col = ident(name)
@@ -97,17 +152,24 @@ def source_batches(db, manifest, paths, lower, upper):
     predicate = " AND ".join(bounds) or "true"
     if lower is None:
         predicate = f"k IS NULL OR ({predicate})"
+    # Encoded JSON bytes expand at most threefold in a URL. Allow separately
+    # for field names, filter syntax, null markers and timestamp formatting.
+    overhead = len(manifest["id"]) + 64 + sum(180 + 3*len(base["compact"](k).encode()) for k, _ in manifest["key"])
     query = f"""
         WITH components AS (
             SELECT [{parts}] AS typed_parts, [{', '.join(values)}] AS field_values
             FROM read_parquet(?, hive_partitioning=false)
-        ), keyed AS (
-            SELECT CASE WHEN list_count(typed_parts) = {len(manifest['key'])}
-                        THEN to_json(typed_parts)::VARCHAR END AS k,
+        ), encoded AS (
+            SELECT typed_parts, {encode}(typed_parts)::VARCHAR AS encoded_key,
                    CASE WHEN list_count(typed_parts) = {len(manifest['key'])}
                         THEN to_json({{'v': field_values}})::VARCHAR
                         ELSE left(to_json(typed_parts)::VARCHAR, 220) END AS body
             FROM components
+        ), keyed AS (
+            SELECT CASE WHEN list_count(typed_parts) <> {len(manifest['key'])} THEN NULL
+                        WHEN {overhead} + strlen(encoded_key)*3 <= 16384 THEN encoded_key
+                        WHEN fits_profile_route(typed_parts) THEN encoded_key END AS k, body
+            FROM encoded
         )
         SELECT k, body FROM keyed WHERE {predicate} ORDER BY k NULLS LAST
     """
@@ -137,6 +199,7 @@ def unique_batches(reader, stats):
             count = pc.sum(repeated).as_py()
             if count:
                 stats["duplicateRows"] += count
+                stats["duplicateGroups"] += pc.sum(pc.and_(repeated, pc.not_equal(keys, left))).as_py()
                 samples = stats["duplicateSamples"]
                 samples.extend(pc.filter(keys, repeated).slice(0, 3 - len(samples)).to_pylist())
                 batch = batch.filter(pc.invert(repeated))
@@ -226,7 +289,7 @@ def verify(manifest: dict, paths: list[str], objects: Path, digest: str) -> dict
     root = candidate.get("root")
     require(same(candidate, dict(manifest, root=root)), "candidate manifest mismatch")
     files = list(descriptors(store, manifest["id"], root))
-    stats = dict(manifest=digest, rows=manifest["rows"], unique=0, duplicateRows=0, invalidRows=0,
+    stats = dict(manifest=digest, rows=manifest["rows"], unique=0, duplicateRows=0, duplicateGroups=0, invalidRows=0,
                  duplicateSamples=[], invalidSamples=[], files=len(files), groups=0,
                  maxGroupBytes=0, maxUncompressedBytes=0, maxFooterBytes=0)
     # A bounded job can trade repeated column scans for smaller external sorts.

@@ -1,5 +1,6 @@
 import type { Dataset, Filter } from './catalog';
 import { readColumnBatches, renewTableVersion } from './reader';
+import { NULL_TAG, keyRule } from './profile-key-rules';
 import { filterKey, keyType, rowKey } from './filter-values';
 import { checkMemberCounts, subjectBinding, versionBound } from './reader-binding';
 
@@ -13,7 +14,7 @@ const OVERSIZED = new Error('The key population exceeds its memory estimate.');
 export function identityKey(table: Dataset, filters: Filter[]): string | undefined {
   const components = table.recordIdentity!.columns.map(name => {
     const filter = filters.find(f => f.column === name)!;
-    return filterKey(filter.value, table.columns.find(c => c.name === name)!.type);
+    return filter.isNull ? NULL_TAG : filterKey(filter.value, table.columns.find(c => c.name === name)!.type);
   });
   return components.every(c => c !== undefined) ? JSON.stringify(components) : undefined;
 }
@@ -33,11 +34,12 @@ export async function recordKeyCache(table: Dataset, onProgress: (n: number) => 
     retained = prior;
     return prior;
   }
+  const nullable = keyRule(table.id)?.null;
   const positions = new Map<string, number[]>();
   let position = 0, estimatedBytes = 0;
   const result = await readColumnBatches(table, names, MAX_ROWS, rows => {
     for (const row of rows) {
-      const components = names.map((n, i) => rowKey(row[n], types[i]));
+      const components = names.map((n, i) => row[n] === null && nullable?.includes(n) ? NULL_TAG : rowKey(row[n], types[i]));
       if (components.every(c => c !== undefined)) {
         const key = JSON.stringify(components), existing = positions.get(key);
         if (!existing) { estimatedBytes += 256 + key.length * 2; positions.set(key, [position]); }

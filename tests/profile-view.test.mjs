@@ -96,7 +96,7 @@ test('SAM rows identify distinct registrations and qualify their reported status
   assert.match(html,/Reported status Active/);
   assert.match(html,/Registered 2020-03-12/);
   assert.match(html,/Expiration 2021-03-11/);
-  assert.equal(html.match(/href="[^"]*entity_eft_indicator/g)?.length,2);
+  assert.equal(html.match(/href="[^"]*entity_eft_indicator/g)?.length,3);
 });
 
 

@@ -7,6 +7,7 @@ import { requiresCatalogReload } from '../../lib/reader';
 import { makeHref } from '../../lib/explorer-location';
 import { CountySummary } from './county-summary';
 import { ProfileReferences } from './profile-references';
+import {displayFilter,legacyCboTable} from '../../lib/profile-key-rules';
 import { profileForRow, profileRoute } from '../../lib/profile-keys';
 import type { ProfileViewProps } from '../../lib/profile-types';
 import { chamber, committeeRole, joined, ProfileLink, RecordLink, registrationSummary, relatedHref, text } from './record-links';
@@ -241,6 +242,7 @@ function facts(table: Dataset, row: Row): Row {
 export function ProfileView(props: ProfileViewProps) {
   const {table,row,route,busy,lookup,progress,error,onNavigate,onRetry,onContinue,onStop} = props;
   const grouped = route.kind === 'collection';
+  const legacy = table && route.kind === 'profile' && legacyCboTable(table,route.filters);
   if (busy || error || !table || !('href' in route) || (!grouped && (!row || (!props.preparedTable && !props.previews && lookup?.status !== 'found')))) {
     const incomplete = lookup?.status === 'incomplete';
     const message = error || ('reason' in route ? route.reason :
@@ -251,16 +253,21 @@ export function ProfileView(props: ProfileViewProps) {
       <h1>{busy ? 'Checking profile…' : 'Profile unavailable'}</h1>
       <p>{busy ? count(progress) + ' rows checked' : message}</p>
       {busy && table && <button className="profile-btn" onClick={onStop}>Stop</button>}
-      {!busy && <button className="profile-btn" onClick={incomplete ? onContinue : onRetry}>{incomplete ? 'Continue checking' : 'Retry'}</button>}
+      {!busy && legacy && lookup?.status === 'ambiguous' && 'href' in route
+        ? <ProfileLink href={makeHref({id:route.id,view:'records',cursor:0,filters:route.filters})}
+            onNavigate={onNavigate}>Choose a record by source file</ProfileLink>
+        : !busy && <button className="profile-btn" onClick={incomplete ? onContinue : onRetry}>{incomplete ? 'Continue checking' : 'Retry'}</button>}
     </div>;
   }
   const heading = row && !grouped ? recordTitle(table,row) : table.label;
-  const detail = makeHref({id:table.id, view:'records', cursor:0, detail:true, filters:route.filters});
+  const resolved = legacy && row && profileForRow(table,row);
+  const exact = resolved && resolved.kind === 'profile' ? resolved : route;
+  const detail = makeHref({id:table.id, view:'records', cursor:0, detail:true, filters:exact.filters});
   return <article className="profile-screen" key={route.href}>
     <div className="profile-toolbar">
       <span><BookOpen size={15}/> {grouped ? 'Collection' : table.id === 'members' ? 'Member of Congress' : table.id === 'congress_bills' ? 'Congressional bill' : table.label}</span>
       {!grouped && <ProfileLink href={detail} onNavigate={onNavigate}>View record <ArrowUpRight size={15}/></ProfileLink>}
-      <CopyLink href={route.href}/>
+      <CopyLink href={exact.href}/>
     </div>
     {row && !grouped && table.id === 'members' ? <MemberSummary {...props} row={row}/> :
       row && !grouped && table.id === 'congress_bills' ? <BillSummary {...props} table={table} row={row}/> :
@@ -270,7 +277,7 @@ export function ProfileView(props: ProfileViewProps) {
       row && !grouped && table.family === 'cbo-data' && 'variable' in row && 'value_raw' in row ?
         <CboObservation table={table} row={row}/> :
       <><h1>{heading}</h1>
-        <p className="profile-byline">{route.filters.map(f => pretty(f.column) + ' ' + f.value).join(' · ')}</p>
+        <p className="profile-byline">{exact.filters.map(f => pretty(f.column) + ' ' + displayFilter(f)).join(' · ')}</p>
         {row && !grouped && <dl className="profile-facts">{Object.entries(facts(table, row))
           .filter(([k,v]) => v != null && v !== heading && v !== '' && !route.filters.some(f => f.column === k) && typeof v !== 'object' && String(v).length <= 220)
           .slice(0,6).map(([key,v]) => <div key={key}><dt>{pretty(key)}</dt><dd>{text(v)}</dd></div>)}</dl>}

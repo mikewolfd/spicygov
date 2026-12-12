@@ -31,7 +31,7 @@ DIMENSIONS = {
     "cbo_long_term_budget": (),
     "cbo_long_term_economic": ("sex", "age_group"),
     "cbo_potential_gdp": (),
-    "cbo_revenue_detail": ("estimate_type", "section", "variable_note"),
+    "cbo_revenue_detail": ("estimate_type", "section", "variable_note", "source_file"),
     "cbo_tax_parameters": (),
     "cbo_ten_year_budget": (),
     "cbo_trust_fund": (),
@@ -60,7 +60,8 @@ COUNTY_EVIDENCE = dict.fromkeys(("dataset", "geography", "state_code", "county_c
     "estimate": "DECIMAL(38,6)", "margin_of_error": "DECIMAL(38,6)",
 }
 BATCH = {
-    **{name: dict(family="cbo-data", key=["source_record_id"], fields=dict.fromkeys(BASE + extra, "VARCHAR"))
+    **{name: dict(family="cbo-data", fields=dict.fromkeys(BASE + extra, "VARCHAR"),
+                  key=["source_record_id", "source_file"] if name == "cbo_revenue_detail" else ["source_record_id"])
        for name, extra in DIMENSIONS.items()},
     COUNTY: dict(family="census-acs", key=["vintage", "county_geoid", "measure"],
                  fields={"vintage": "INTEGER"} | dict.fromkeys((

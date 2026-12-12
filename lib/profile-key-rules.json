@@ -1,0 +1,107 @@
+{
+  "version": 1,
+  "tables": {
+    "sam_entities": {
+      "null": [
+        "entity_eft_indicator"
+      ],
+      "key": [
+        "uei",
+        "entity_eft_indicator"
+      ]
+    },
+    "fr_docket_links": {
+      "null": [
+        "docket_source_ordinal"
+      ],
+      "when": {
+        "link_source": [
+          "regulations_dot_gov_info"
+        ]
+      },
+      "key": [
+        "document_number",
+        "publication_date",
+        "docket_source_ordinal",
+        "docket_id"
+      ]
+    },
+    "comments_index": {
+      "null": [
+        "docket_id",
+        "year",
+        "month"
+      ],
+      "nullGroups": [
+        [
+          "year",
+          "month"
+        ],
+        [
+          "docket_id"
+        ]
+      ],
+      "key": [
+        "agency_code",
+        "docket_id",
+        "year",
+        "month"
+      ]
+    },
+    "sec_issuer_sources": {
+      "null": [
+        "continuation"
+      ],
+      "key": [
+        "cik",
+        "kind",
+        "continuation"
+      ]
+    },
+    "bill_committee_activities": {
+      "empty": [
+        "activity_date"
+      ],
+      "key": [
+        "bill_id",
+        "system_code",
+        "activity_name",
+        "activity_date",
+        "occurrence"
+      ]
+    },
+    "treaties": {
+      "empty": [
+        "suffix"
+      ],
+      "key": [
+        "congress_received",
+        "number",
+        "suffix",
+        "update_date",
+        "source_revision_sha256"
+      ]
+    },
+    "public_activity_events": {
+      "empty": [
+        "subject_id"
+      ],
+      "separator": [
+        "subject_id"
+      ],
+      "emptyEvents": [
+        "bill_added",
+        "stage_changed"
+      ],
+      "separatorEvents": [
+        "version_added"
+      ],
+      "key": [
+        "bill_id",
+        "event_type",
+        "subject_id",
+        "occurred_at"
+      ]
+    }
+  }
+}
