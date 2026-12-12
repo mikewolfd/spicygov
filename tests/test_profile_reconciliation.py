@@ -173,6 +173,15 @@ class Reconciliation(unittest.TestCase):
             with self.subTest(rows=rows), self.assertRaisesRegex(ValueError, reason):
                 self.verify()
 
+    def test_veto_observation_requires_a_browser_timestamp(self):
+        # Rehash both sources and both indexes so only timestamp validity can reject them.
+        for observed in ("2026-11-13 11:38:03+00:00", "2026-02-30T11:38:03Z", "2026-11-13T11:38Z",
+                         "2026-11-13T11:38:03", "2026-11-13T11:38:03+0000", "2026-11-13T11:38:03+01:60"):
+            self.write_table(ADMIN, [dict(row, observed_at=observed) for row in self.spans])
+            self.write_table(SNAPSHOT, [dict(self.footer, observed_at=observed)])
+            with self.subTest(observed=observed), self.assertRaises(ValueError):
+                self.verify()
+
     def test_veto_selection(self):
         original = json.loads(self.snapshot.read_bytes())
         relation = dict(parent=SNAPSHOT, child=ADMIN, field="snapshot_id")
