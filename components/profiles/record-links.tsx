@@ -25,9 +25,11 @@ export function chamber(type: unknown) {
 
 export function committeeRole(row: Row) {
   const position = text(row.position);
-  if (!position || !row.position_basis) return position;
+  const note = row.entry_label === 'after_departure' ? 'Listed after departure'
+    : row.entry_label === 'corrected' ? 'Corrected directory entry'
+    : row.entry_label === 'no_congress_gov_code' ? 'No Congress.gov code' : text(row.entry_label);
   const basis = row.position_basis === 'inferred' ? 'inferred from directory order' : text(row.position_basis);
-  return position + ' (' + basis + ')';
+  return joined(note, position && basis ? position + ' (' + basis + ')' : position);
 }
 
 export function registrationSummary(row: Row) {

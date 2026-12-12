@@ -108,3 +108,17 @@ test('copied same-origin links round trip without trusting arbitrary pasted host
   assert.equal(search(origin + '@example.com' + member.href).kind,'unavailable');
   assert.equal(search(origin + member.href + '&detail=1').kind,'unavailable');
 });
+
+test('preserve directory qualifications in both seat views and dates without action text', () => {
+  const table = dataset('committee_assignments','congress','system_code','bioguide_id');
+  const seat = {position:'Member', position_basis:'printed',entry_label:'after_departure',committee_name:'Agriculture'};
+  assert.match(render({sections:[{...service,table}], page:{...page,rows:[seat]}}),/listed after departure/i);
+  assert.match(render({table,row:seat}),/listed after departure/i);
+  assert.match(render({table:bills,row:{bill_id:'119-s-4952',latest_action_date:'2026-09-01'}}),/2026-09-01/);
+});
+
+test('renew the catalog on a stale section and retry ordinary read errors', () => {
+  const failed = error => render({page:{...page,status:'error',error}});
+  assert.match(failed('Reload the catalog to verify this publication.'),/>Reload catalog<\/button>/);
+  assert.match(failed('Network unavailable'),/>Retry<\/button>/);
+});

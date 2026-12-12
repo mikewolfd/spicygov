@@ -27,7 +27,7 @@ const reverseLabels: Record<string,string> = {
 const previewFields: Record<string,string[]> = {
   member_terms: ['term_start','term_end','term_state','term_party','term_type','term_district'],
   congress_bills: ['title','introduced_date','sponsor_bioguide_id'],
-  committee_assignments: ['committee_name','position','position_basis','chamber','congress'],
+  committee_assignments: ['committee_name','position','position_basis','entry_label','chamber','congress'],
   member_votes: ['vote_date','position','chamber','roll_number'],
   house_activity_reports: ['title','date_issued'],
   bill_actions: ['action_text','action_date'],

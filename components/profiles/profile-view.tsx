@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ArrowUpRight, BookOpen, Check, Link2 } from 'lucide-react';
 import { count, pretty, publicationDate, tableMetadataMessage, type Dataset, type Row } from '../../lib/catalog';
+import { requiresCatalogReload } from '../../lib/reader';
 import { makeHref } from '../../lib/explorer-location';
 import { profileRoute } from '../../lib/profile-keys';
 import type { ProfileViewProps } from '../../lib/profile-types';
@@ -53,7 +54,7 @@ function BillSummary({row, table, collection, onNavigate}: ProfileViewProps & {r
     <dl className="profile-facts">
       <div><dt>Sponsor</dt><dd>{href ? <ProfileLink href={href} onNavigate={onNavigate}>{sponsor}</ProfileLink> : sponsor || 'Not listed'}</dd></div>
       <div><dt>Introduced</dt><dd>{text(row.introduced_date) || 'Unknown'}</dd></div>
-      {row.latest_action_text != null && <div><dt>Latest reported action</dt><dd>{joined(row.latest_action_date, row.latest_action_text)}</dd></div>}
+      {Boolean(row.latest_action_date || row.latest_action_text) && <div><dt>Latest reported action</dt><dd>{joined(row.latest_action_date, row.latest_action_text)}</dd></div>}
     </dl>
   </>;
 }
@@ -75,7 +76,10 @@ function Connections(props: ProfileViewProps) {
       <p className="profile-muted">{active.table.label} · {publicationDate(active.table.published)}</p>
       {tableMetadataMessage(active.table.metadataState) && <p className="profile-muted">{tableMetadataMessage(active.table.metadataState)}</p>}
       {page.status === 'loading' ? <div role="status">Checking records · {count(page.progress)} rows scanned <button className="profile-btn" onClick={onStopSection}>Stop</button></div>
-        : page.status !== 'ready' ? <div role="status">{page.error || (page.status === 'stopped' ? 'Read stopped.' : 'Records could not be loaded.')} <button className="profile-btn" onClick={onRetrySection}>Retry</button></div>
+        : page.status !== 'ready' ? <div role="status">{page.error || (page.status === 'stopped' ? 'Read stopped.' : 'Records could not be loaded.')}
+          {requiresCatalogReload(page.error)
+            ? <button className="profile-btn" onClick={() => window.location.reload()}>Reload catalog</button>
+            : <button className="profile-btn" onClick={onRetrySection}>Retry</button>}</div>
         : <>
           <ul>{page.rows.map((row,i) => <RecordLink key={i} row={row} table={active.table} origin={props.table?.id} collection={collection} onNavigate={onNavigate}/>)}</ul>
           {!page.rows.length && <p role="status">{!page.done ? 'No matches in this window. Continue checking.' :
