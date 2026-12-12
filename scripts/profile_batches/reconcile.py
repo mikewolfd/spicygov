@@ -264,7 +264,9 @@ def reconcile(snapshot, folder, objects, manifest, policy_path=POLICY):
         raise ValueError("Manifest, policy or selected batch mismatch")
     paths = {name: folder / f"{name}.parquet" for name in BATCH}
     before = {name: stamp(path) for name, path in paths.items()}
-    with duckdb.connect(config={"threads": 2, "memory_limit": "512MB", "max_temp_directory_size": "0B"}) as db:
+    with duckdb.connect(config={"threads": 2, "memory_limit": "512MB"}) as db:
+        # DuckDB 1.5.5 can still spill when this limit is supplied at connection time.
+        db.execute("SET max_temp_directory_size = '0B'")
         stats = {name: compare(db, tables[name], policy["tables"][name], root, path, objects)
                  for name, path in paths.items()}
     if stats[ADMIN]["vetoTotals"] != stats[SNAPSHOT]["vetoTotals"]:
