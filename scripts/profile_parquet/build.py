@@ -18,6 +18,10 @@ import pyarrow.parquet as pq
 ROOT = Path(__file__).resolve().parents[2]
 blocks = runpy.run_path(str(ROOT / "scripts/profile_blocks.py"))
 LIMIT = blocks["MAX_BYTES"]
+# Keep the group and the per-file footer small for single-key HTTP reads.
+# An individual wide profile may exceed this target up to the hard limit.
+GROUP_TARGET = 64 * 1024
+GROUPS_PER_FILE = 24
 SCHEMA = pa.schema([pa.field(name, pa.string(), nullable=False) for name in ("key", "payload")])
 POLICY = json.loads((ROOT / "lib/profile-table-policy.json").read_bytes())
 
@@ -130,7 +134,7 @@ def sorted_groups(records):
         if i and key <= rows[i - 1][0]:
             raise ValueError("Duplicate key across leaves")
         width = len(key) + len(payload) + 8  # PLAIN byte-array length prefixes
-        if i > start and (i - start == 512 or used + width > LIMIT // 2):
+        if i > start and (i - start == 512 or used + width > GROUP_TARGET):
             yield rows[start:i]
             start, used = i, 0
         used += width
@@ -180,7 +184,7 @@ def write_index(table, records, put):
         groups.append(group)
         stats["rows"] += len(group)
         stats["groups"] += 1
-        if len(groups) == 64:
+        if len(groups) == GROUPS_PER_FILE:
             flush()
     if groups:
         flush()

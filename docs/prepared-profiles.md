@@ -261,14 +261,15 @@ version 5 for the other tables. The ordinary build and existing JSON pins still
 work. The release selector above does not publish these versions.
 
 With PyArrow 23.0.0, set `WORK` to the original build directory and `manifest`
-to its verified SHA-256 digest. Choose a new local output directory. Run all
+to its verified SHA-256 digest. Set `OBJECTS="$WORK/objects"` for version 2
+or `OBJECTS="$WORK/table-objects"` for version 3. Use a new output directory. Run all
 three checks before using the candidate.
 
 ```sh
-python3 -B scripts/profile_parquet/build.py --objects "$WORK/objects" \
+python3 -B scripts/profile_parquet/build.py --objects "$OBJECTS" \
   --manifest "$manifest" --output "$WORK/packed" > "$WORK/packed.json" &&
 packed=$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1])).manifest' "$WORK/packed.json") &&
-python3 -B scripts/profile_parquet/verify.py --objects "$WORK/objects" \
+python3 -B scripts/profile_parquet/verify.py --objects "$OBJECTS" \
   --manifest "$manifest" --candidate "$packed" --output "$WORK/packed" &&
 node tests/profile-release/check-parquet.mjs "$packed" "$WORK/packed"
 ```

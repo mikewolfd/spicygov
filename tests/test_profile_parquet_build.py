@@ -92,7 +92,7 @@ class ProfileParquet(unittest.TestCase):
                 yield row["key"], json.loads(row["payload"])
 
     def test_multi_file_round_trip_and_determinism(self):
-        rows = [(f'["string:{i}"]', {"i": i}) for i in range(64 * 512)]
+        rows = [(f'["string:{i}"]', {"i": i}) for i in range(24 * 512)]
         rows += [(blocks["canonical_key"](["VARCHAR"], [v]), {"x": [None, True, v, 2**53 - 1]})
                  for v in ('"½', "\ue000", "𐀀")]
         root = self.profiles(rows)
@@ -110,7 +110,7 @@ class ProfileParquet(unittest.TestCase):
             self.assertEqual(first, descriptor["groups"][0][0])
             actual.extend(self.descriptor_rows(descriptor))
         self.assertEqual(actual, sorted(rows))
-        self.assertEqual(report["stats"]["members"], {"rows": len(rows), "groups": 65, "files": 2})
+        self.assertEqual(report["stats"]["members"], {"rows": len(rows), "groups": 25, "files": 2})
         self.assertEqual(report["objects"], len(list(self.output.iterdir())))
         self.assertEqual(report["bytes"], sum(p.stat().st_size for p in self.output.iterdir()))
         self.assertEqual(build(manifest, self.objects, self.output.with_name("repeat")), report)
@@ -123,7 +123,7 @@ class ProfileParquet(unittest.TestCase):
         indexes = list(sources) + [k + "." + v for k, v in policy["groups"].items()]
         indexes.extend(r["child"] + "." + r["field"] for r in policy["relations"])
         page = "fec_candidate_history.candidate_id"
-        rows = [(f'["string:C","number:{i}"]', {"rows": [{"text": "λ" * 40000}], "count": 30})
+        rows = [(f'["string:C","number:{i}"]', {"rows": [{"text": "λ" * 18000}], "count": 30})
                 for i in (2, 0, 1)]
         roots = {t: blocks["build_blocks"](t, rows if t == page else [], self.put) for t in indexes}
         root = dict(version=3, policy=sha(writer["compact"](policy)), sources=sources, roots=roots)
