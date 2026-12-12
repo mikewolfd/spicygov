@@ -13,15 +13,20 @@ export async function loadBytes(id: string, signal?: AbortSignal, folder: 'prepa
   if (!hash(id)) return;
   signal?.throwIfAborted();
   const response = await fetch('/' + folder + '/' + id + '.json', {signal, redirect:'error'});
-  if (folder === 'prepared-tables' && response.status === 412) throw new PublicationChanged();
-  if (response.status !== 200 || !response.body) return;
+  if (response.status === 412) throw new PublicationChanged();
+  if (response.status !== 200 || response.redirected) return;
+  return boundedBody(response, maxBytes);
+}
+
+export async function boundedBody(response: Response, limit: number) {
+  if (!response.body || !size(limit) || limit > maxBytes) return;
   const stream = response.body.getReader();
-  const bytes = new Uint8Array(maxBytes);
+  const bytes = new Uint8Array(limit);
   let length = 0;
   for (;;) {
     const {done, value} = await stream.read();
     if (done) break;
-    if (length + value.length > maxBytes) {
+    if (length + value.length > limit) {
       await stream.cancel();
       return;
     }

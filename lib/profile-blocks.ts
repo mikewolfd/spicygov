@@ -44,14 +44,14 @@ function component(part: unknown) {
   return minTime <= n && n <= maxTime;
 }
 
-function validKey(key: unknown): key is string {
+export function validKey(key: unknown): key is string {
   if (typeof key !== 'string' || key.length > maxBytes) return false;
   const parts = parseExact(key, false, {maxDepth: 1});
   return Array.isArray(parts) && parts.length > 0 && parts.every(component) &&
     JSON.stringify(parts) === key;
 }
 
-function validJson(value: unknown): boolean {
+export function validJson(value: unknown): boolean {
   if (typeof value === 'bigint') return false;
   if (typeof value === 'number') return Number.isFinite(value) &&
     (!Number.isInteger(value) || Number.isSafeInteger(value));
@@ -69,7 +69,7 @@ async function sha(bytes: Uint8Array<ArrayBuffer>) {
   return Array.from(new Uint8Array(hash), x => x.toString(16).padStart(2, '0')).join('');
 }
 
-function precedes(a: Uint8Array, b: Uint8Array) {
+export function precedes(a: Uint8Array, b: Uint8Array) {
   for (let i = 0; i < Math.min(a.length, b.length); i++) {
     if (a[i] !== b[i]) return a[i] < b[i];
   }
