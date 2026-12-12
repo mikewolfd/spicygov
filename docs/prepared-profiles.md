@@ -118,3 +118,70 @@ Use **View record** for the full source row. A missing or damaged page restarts
 the ordinary reader from the beginning. A detected version change after a hit
 requires a catalog reload. An empty index alone cannot establish a missing record.
 Test the build with `python3 -B tests/test_profile_tables.py` and `npm test`.
+
+## Size a candidate before expanding coverage
+
+Run the following from the SpicyGov root with Node dependencies, Python 3.11+
+and PyArrow installed. Use a private working directory. Start with a saved
+`loadCollection()` result, such as the `catalog.json` from an existing column
+audit. Check its selection date and warnings. The inventory uses both listed
+bytes and row count to flag larger tables. The browser has separate memory
+limits for its key map.
+
+```sh
+node scripts/profile_batches/inventory.mjs "$WORK/catalog.json" > "$WORK/inventory.json"
+python3 -B scripts/profile_batches/sample.py --inventory "$WORK/inventory.json" \
+  --local "$WORK/local.json" > "$WORK/samples.json"
+python3 -B scripts/profile_batches/estimate.py --inventory "$WORK/inventory.json" \
+  --samples "$WORK/samples.json" > "$WORK/estimate.json"
+```
+
+Use a JSON object in `local.json` mapping each selected `sha256:<hex>` file
+digest to its retained local path. The sampler hashes the file before use.
+After checking local holdings, add `--allow-ranges` for missing files to read
+bounded portions of public Parquet files. This checks file versions, byte
+ranges and the selected footer. Only full-file hashing verifies every byte.
+Use an external process and disk monitor. The decoded batch limit applies
+after Arrow has allocated memory.
+
+The sampler reads five keys from a low-cost row group per large table. It
+reports a nonzero exit on any missing sample. Retain the error log. For a
+specific refusal, retry with `--table TABLE` after reviewing the cause. A large
+footer can require a higher `--file-mib` budget. Combine successful samples
+once per table from the same inventory. Review incomplete keys separately.
+Keep the sample files private.
+
+The default scenario adds 128 hypothetical bytes for display fields to each
+serialized key and key row. Use `--extra-bytes` to explore another width.
+The estimate assumes the widest sampled entry for every source row. Check
+actual uniqueness, payload tails, skew, list sizes, scratch use and delivery
+costs before sizing a build. A failed uniform capacity check requires a
+smaller verified population, smaller rows or a different directory layout.
+No scenario authorizes a release. Keep multipart tables on ordinary lookup
+until the release owner can verify the entire ordered file set, including
+access changes and empty files, within the browser budget.
+
+## Rehearse selection and rollback locally
+
+Use two independently pinned version 3 manifest digests and their matching
+private selections. Give each version its own object directory containing
+only reachable files. Verify row and page parity against the source files
+independently. The verifier checks internal consistency and cannot establish
+that the builder used the correct source values or preserved their order.
+
+```sh
+node tests/profile-release/verify.mjs \
+  "$OLD_DIGEST" "$OLD/selected.json" "$OLD/objects" \
+  "$NEW_DIGEST" "$NEW/selected.json" "$NEW/objects"
+node --test tests/profile-release.test.mjs
+```
+
+The command checks object hashes, sizes, routing, source declarations,
+approved fields, counts and links. It exercises a switch and rollback with an
+in-memory selector. The tests simulate competing writers, lost acknowledgements,
+revoked access and damaged or stale inputs. Reading the active revision must
+remain possible when the selected data is unavailable. A rollback also needs
+a verified target. Disable prepared reads if neither version qualifies.
+These checks make no remote writes and provide no evidence of hosted cache
+behavior or current access. Keep the trusted digest and source checks separate
+from the files being evaluated.
