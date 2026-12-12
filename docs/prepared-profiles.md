@@ -97,6 +97,7 @@ python3 -B scripts/profile_tables/generate.py --snapshot "$WORK/tables.json" \
 manifest=$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1])).manifest' "$WORK/tables-receipt.json") &&
 python3 -B scripts/profile_batches/reconcile.py --snapshot "$WORK/tables.json" \
   --input "$INPUT" --objects "$WORK/table-objects" --manifest "$manifest" &&
+node tests/profile-release/verify.mjs "$manifest" "$WORK/tables.json" "$WORK/table-objects" &&
 VITE_PREPARED_TABLES_SHA256="$manifest" npm run build &&
 cp -R "$WORK/table-objects" dist/prepared-tables &&
 npm run preview
@@ -129,9 +130,11 @@ period and data vintage. Keep `file_type` visible to distinguish fiscal and
 calendar years or rates and levels. The publication date describes the dataset
 release and can differ from the vintage of the estimate.
 
-The independent check before the build compares the selected observations
+Before the app builds, `reconcile.py` compares each selected observation
 with the prepared records, including the text of each value and the fields
-allowed by the policy.
+allowed by the policy. The release verifier then checks all indexes in
+the manifest. Run the Python tests with
+`python3 -B -m unittest discover -s tests -p 'test_*profile*.py'` from the project root.
 
 Check a conflicting revenue ID through ordinary lookup as well. Different
 source files can assign the same ID to different observations. Leave every
@@ -182,8 +185,14 @@ access changes and empty files, within the browser budget.
 
 ## Rehearse selection and rollback locally
 
-Use two independently pinned version 3 manifest digests and their matching
-private selections. Give each version its own object directory containing
+For a change to the field policy, verify each manifest separately with its
+matching code and selection. Keep the prior app and objects together. Test
+rollback by opening a previously supported ID and an ID added by the new
+app. The prior app should still resolve the added ID through ordinary lookup.
+
+When both versions use the same policy, use two independently pinned
+version 3 manifest digests and their matching private selections. Give
+each version its own object directory containing
 only reachable files. Verify row and page parity against the source files
 independently. The verifier checks internal consistency and cannot establish
 that the builder used the correct source values or preserved their order.
