@@ -14,9 +14,10 @@
 .id-trigger { margin-left: auto; white-space: nowrap; }
 .id-trigger:hover, .profile-btn:hover { background: var(--secondary); }
 .id-search-panel {
+  max-height: min(85dvh, var(--radix-popover-content-available-height, 85dvh));
+  overflow: auto;
   width: min(360px, calc(100vw - 24px));
-  max-height: var(--radix-popover-content-available-height);
-  overflow-y: auto;
+
 }
 .id-search-panel form, .id-search-panel label { display: grid; gap: 8px; min-width: 0; }
 .id-search-panel form { gap: 16px; }

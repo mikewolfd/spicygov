@@ -42,6 +42,9 @@ import { fetchJson } from "../lib/publication-evidence";
 import { parseRegisterSourcePeriods, type RegisterSourcePeriods } from "../lib/register-source-periods";
 import "../app/globals.css";
 import "./style.css";
+import "../components/profiles/profiles.css";
+import { IdSearch } from "../components/profiles/id-search";
+import { profileDisposition } from "../lib/profile-keys";
 
 const TableDetail = lazy(() =>
   import("../components/source-table-detail").then((module) => ({
@@ -368,6 +371,7 @@ function SourcesPage() {
     manifest ? "ready" : catalogError ? "unavailable" : "pending",
     error ? "unavailable" : publicationsPending ? "pending" : "ready");
   const busy = resultState === "pending";
+  const initialTable = location.table && tables.find(t => t.id === location.table && profileDisposition(t).kind === "record")?.id;
   const detailPending = location.table
     ? publicationsPending || (!entries.length && !error)
     : !manifest && !catalogError;
@@ -392,6 +396,8 @@ function SourcesPage() {
           <a href="/mcp/">MCP</a>
           <a href="https://docs.spicygov.ai">Data docs</a>
         </nav>
+        <IdSearch key={initialTable ?? ""} tables={publicationsPending ? [] : tables} initialTable={initialTable}
+          error={error} onNavigate={href => window.location.assign(href)} />
       </header>
       <main
         id="sources"

@@ -1,3 +1,5 @@
+import type { Dataset } from '../lib/catalog';
+import { TopicProfileLink } from './profiles/topic-profile-link';
 import { useEffect, useState } from 'react';
 import {
   loadRules, loadSubjects, publisherPdf, subjectsUrl, thesaurusSuggestions,
@@ -12,7 +14,8 @@ function href(query: string, subject?: FilingSubject, includeWords = true, page 
   return '/topics/?' + params;
 }
 
-function RuleList({ query, subject, includeWords, page }: {
+function RuleList({ query, subject, includeWords, page, table }: {
+  table?: Dataset;
   query: string; subject?: FilingSubject; includeWords: boolean; page: number;
 }) {
   const [result, setResult] = useState<Awaited<ReturnType<typeof loadRules>>>();
@@ -47,7 +50,8 @@ function RuleList({ query, subject, includeWords, page }: {
           return <li key={rule.document_number}>
             <p className="topic-record-meta">{rule.publication_date} · {rule.document_number}</p>
             <a className="topic-record-title" href={pdf || rule.html_url}>{rule.title}{pdf && ' (PDF)'}</a>
-            <p className="topic-record-reason">{subject ? 'Filed under ' + subject.name
+            <p className="topic-record-reason"><TopicProfileLink table={table}
+              row={{document_number:rule.document_number, publication_date:rule.publication_date}} />{subject ? 'Filed under ' + subject.name
               : rule.title.toLowerCase().includes(query.toLowerCase()) ? 'Words in the rule title' : 'Federal Register text match'}
               {pdf && <> · <a href={rule.html_url}>Federal Register record</a></>}
             </p>
@@ -63,7 +67,7 @@ function RuleList({ query, subject, includeWords, page }: {
   </section>;
 }
 
-export function FederalRuleResults({ query }: { query: string }) {
+export function FederalRuleResults({ query, table }: { query: string; table?: Dataset }) {
   const params = new URLSearchParams(location.search);
   const slug = params.get('fr');
   const includeWords = !slug || params.get('frWords') !== '0';
@@ -122,7 +126,7 @@ export function FederalRuleResults({ query }: { query: string }) {
     </details>
     {slug && subjects && !selected && <p role="alert">The selected filing subject is unavailable in the publisher’s list.
       {' '}<a href={href(query)}>Clear filing subject</a></p>}
-    {(!slug || selected) && <RuleList key={JSON.stringify([query, slug, includeWords, page])}
+    {(!slug || selected) && <RuleList table={table} key={JSON.stringify([query, slug, includeWords, page])}
       query={query} page={page} includeWords={includeWords} subject={selected} />}
   </section>;
 }

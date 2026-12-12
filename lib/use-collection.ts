@@ -26,10 +26,11 @@ export function mergePendingCatalog(previous: Collection, incoming: Collection):
   };
 }
 
-export function useCollection(retry = 0) {
+export function useCollection(retry = 0, enabled = true) {
   const [collection, setCollection] = useState<Collection>({ tables: [], joins: [], metadata: loadingMetadata });
   const [error, setError] = useState('');
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     setError('');
     loadCollection(controller.signal, (partial) =>
@@ -40,6 +41,6 @@ export function useCollection(retry = 0) {
         if (!controller.signal.aborted) setError(error.message);
       });
     return () => controller.abort();
-  }, [retry]);
+  }, [retry, enabled]);
   return { ...collection, error };
 }

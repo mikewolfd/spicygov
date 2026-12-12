@@ -1,3 +1,5 @@
+import type { Dataset } from '../lib/catalog';
+import { TopicProfileLink } from './profiles/topic-profile-link';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   billLabel, billSource, congressTopicIndex as index, documentSource, explorer, filedBills,
@@ -75,7 +77,8 @@ const termUrl = (query: string, subject?: string) => '/topics/?' + new URLSearch
   q: query, source: 'congress', ...(subject ? { billSubject: subject } : {}),
 });
 
-function Bills({ query, bills, hearings, testimony }: {
+function Bills({ query, bills, hearings, testimony, table }: {
+  table?: Dataset;
   query: string; bills: ReadState<Bill>; hearings: ReadState<Hearing>; testimony: ReadState<Statement>;
 }) {
   const [subjectQuery, setSubjectQuery] = useState(query);
@@ -116,7 +119,8 @@ function Bills({ query, bills, hearings, testimony }: {
           render={bill => <li key={bill.bill_id}><details>
             <summary className="topic-record-title">{billLabel(bill.bill_id)} · {bill.title || 'Title unavailable'}</summary>
             <p className="topic-record-reason">Bill subject: {selected}</p>
-            <p><a href={explorer + '?' + new URLSearchParams({ tab: 'subjects', subject: bill.bill_id })}>Open bill in Congress Explorer</a>
+            <p><TopicProfileLink table={table} row={{bill_id:bill.bill_id}} />
+              <a href={explorer + '?' + new URLSearchParams({ tab: 'subjects', subject: bill.bill_id })}>Open bill in Congress Explorer</a>
               {' · '}<a href={billSource(bill.bill_id)}>Publisher’s bill subject record (BILLSTATUS)</a></p>
             <h4>Hearings that explicitly list this bill</h4>
             <Status state={hearings} name="Hearing links" />
@@ -173,13 +177,13 @@ function Testimony({ query, data, hearings }: { query: string; data: ReadState<S
   </section>;
 }
 
-export function CongressTopicResults({ query }: { query: string }) {
+export function CongressTopicResults({ query, table }: { query: string; table?: Dataset }) {
   const bills = useTable(loadBills), hearings = useTable(loadHearings), testimony = useTable(loadTestimony);
   return <section aria-labelledby="congress-topic-heading">
     <h2 id="congress-topic-heading">Bills, hearings and testimony</h2>
     <p className="topic-scope">Bill subjects and hearing titles cover the records in <a href={index.manifest}>
       Congressional Tech release {index.release.slice(0, 12)}</a>. The witness search covers the drinking-water hearings in that release.</p>
-    <Bills query={query} bills={bills} hearings={hearings} testimony={testimony} />
+    <Bills table={table} query={query} bills={bills} hearings={hearings} testimony={testimony} />
     <Titles query={query} hearings={hearings} testimony={testimony} />
     <Testimony query={query} data={testimony} hearings={hearings} />
   </section>;

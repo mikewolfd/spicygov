@@ -11,18 +11,23 @@ export function resolveSearch(tables: Dataset[], input: string, origin: string) 
   return resolveProfileInput(tables, trimmed.startsWith(origin + '/?') ? trimmed.slice(origin.length) : trimmed);
 }
 
-export function IdSearch({tables, onNavigate}: {tables: Dataset[]; onNavigate: NavigateProfile}) {
+export function IdSearch({tables, onNavigate, initialTable, onOpen, error}: {
+  tables: Dataset[]; onNavigate: NavigateProfile; initialTable?: string; onOpen?: () => void; error?: string;
+}) {
   const [open, setOpen] = useState(false);
-  const [dataset, setDataset] = useState('');
+  const [dataset, setDataset] = useState(initialTable ?? '');
   const [value, setValue] = useState('');
   const [message, setMessage] = useState('');
   const table = tables.find(t => t.id === dataset);
-  const fields = table ? profileDisposition(table).columns : [];
+  const disposition = table && profileDisposition(table);
+  const fields = disposition?.kind === 'record' ? disposition.columns : [];
   const scope = table ? profileScopes(table) : [];
-  const ready = tables.some(t => t.metadataState !== 'loading');
+  const ready = !error && tables.some(t => t.metadataState !== 'loading');
+  const unavailable = dataset && disposition?.kind !== 'record';
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!ready || unavailable) return;
     const form = new FormData(event.currentTarget);
     const filters = fields.map((column, i) => ({column, value: String(form.get('field-' + i) ?? '')}))
       .filter(f => f.value !== '');
@@ -39,16 +44,19 @@ export function IdSearch({tables, onNavigate}: {tables: Dataset[]; onNavigate: N
     onNavigate(route.href);
   }
 
-  return <Popover open={open} onOpenChange={setOpen}>
+  return <Popover open={open} onOpenChange={next => {
+    if (next) onOpen?.();
+    setOpen(next);
+  }}>
     <PopoverTrigger className="id-trigger" aria-label="Find by ID"><Search size={16}/><span>Find by ID</span></PopoverTrigger>
     <PopoverContent align="end" collisionPadding={12} className="id-search-panel" aria-label="Find by ID">
       <form onSubmit={submit} onChange={() => setMessage('')}>
         <h2>Find by ID</h2>
-        {!table && <label>Member ID, bill ID or profile link
+        {!dataset && <label>Member ID, bill ID or profile link
           <input type="search" placeholder="E000295 or 119-s-4952" value={value} onChange={e => setValue(e.target.value)} required/>
         </label>}
         <label>Dataset
-          <select value={dataset} onChange={e => setDataset(e.target.value)}>
+          <select value={unavailable ? "" : dataset} onChange={e => setDataset(e.target.value)}>
             <option value="">Detect member or bill</option>
             {open && tables.filter(t => profileDisposition(t).kind === 'record').map(t =>
               <option key={t.id} value={t.id}>{t.label} ({t.id})</option>)}
@@ -58,8 +66,9 @@ export function IdSearch({tables, onNavigate}: {tables: Dataset[]; onNavigate: N
           <input name={'field-' + i} defaultValue={i ? '' : value} required={!scope.length || scope.includes(name)}/>
         </label>)}
         {scope.length > 0 && <p>Enter just the {pretty(scope[0])} to see all matching records.</p>}
-        {message && <p role="alert">{message}</p>}
-        <button className="profile-btn" disabled={!ready}>{ready ? 'Look up ID' : 'Loading datasets…'} <ArrowRight size={16}/></button>
+        {(error || unavailable || message) && <p role="alert">{error || (unavailable ?
+          'This dataset is unavailable. Choose another dataset.' : message)}</p>}
+        <button className="profile-btn" disabled={!ready || !!unavailable}>{ready || error ? 'Look up ID' : 'Loading datasets…'} <ArrowRight size={16}/></button>
       </form>
     </PopoverContent>
   </Popover>;
