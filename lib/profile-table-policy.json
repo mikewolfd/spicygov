@@ -1,0 +1,132 @@
+{
+  "version": 1,
+  "pageSize": 10,
+  "tables": {
+    "committees": {
+      "family": "committee-rosters",
+      "key": [
+        "system_code"
+      ],
+      "fields": {
+        "system_code": "VARCHAR",
+        "name": "VARCHAR",
+        "chamber": "VARCHAR",
+        "committee_type": "VARCHAR",
+        "parent_system_code": "VARCHAR",
+        "parent_name": "VARCHAR",
+        "is_subcommittee": "BOOLEAN",
+        "is_current": "BOOLEAN",
+        "update_date": "VARCHAR"
+      }
+    },
+    "committee_assignments": {
+      "family": "committee-rosters",
+      "key": [
+        "congress",
+        "system_code",
+        "bioguide_id"
+      ],
+      "fields": {
+        "congress": "VARCHAR",
+        "system_code": "VARCHAR",
+        "bioguide_id": "VARCHAR",
+        "parent_system_code": "VARCHAR",
+        "committee_name": "VARCHAR",
+        "name_first": "VARCHAR",
+        "name_last": "VARCHAR",
+        "chamber": "VARCHAR",
+        "party": "VARCHAR",
+        "state": "VARCHAR",
+        "position": "VARCHAR",
+        "position_basis": "VARCHAR",
+        "entry_label": "VARCHAR"
+      }
+    },
+    "member_terms": {
+      "family": "members",
+      "key": [
+        "bioguide_id",
+        "term_index"
+      ],
+      "fields": {
+        "bioguide_id": "VARCHAR",
+        "term_index": "BIGINT",
+        "term_type": "VARCHAR",
+        "term_start": "VARCHAR",
+        "term_end": "VARCHAR",
+        "term_state": "VARCHAR",
+        "term_party": "VARCHAR",
+        "term_district": "VARCHAR"
+      }
+    },
+    "fec_candidate_history": {
+      "family": "fec-candidate-history",
+      "key": [
+        "candidate_id",
+        "cycle"
+      ],
+      "fields": {
+        "candidate_id": "VARCHAR",
+        "cycle": "INTEGER",
+        "name": "VARCHAR",
+        "party": "VARCHAR",
+        "office": "VARCHAR",
+        "office_state": "VARCHAR",
+        "office_district": "VARCHAR",
+        "election_year": "INTEGER",
+        "status": "VARCHAR",
+        "principal_committee_id": "VARCHAR"
+      }
+    },
+    "sam_entities": {
+      "family": "sam-entities",
+      "key": [
+        "uei",
+        "entity_eft_indicator"
+      ],
+      "fields": {
+        "uei": "VARCHAR",
+        "entity_eft_indicator": "VARCHAR",
+        "legal_business_name": "VARCHAR",
+        "state": "VARCHAR",
+        "registration_status": "VARCHAR",
+        "registration_date": "DATE",
+        "registration_expiration_date": "DATE"
+      }
+    },
+    "bill_summaries": {
+      "family": "bill-family",
+      "key": [
+        "bill_id",
+        "version_code",
+        "printing_id"
+      ],
+      "fields": {
+        "bill_id": "VARCHAR",
+        "version_code": "VARCHAR",
+        "printing_id": "VARCHAR"
+      }
+    }
+  },
+  "groups": {
+    "fec_candidate_history": "candidate_id",
+    "sam_entities": "uei"
+  },
+  "relations": [
+    {
+      "parent": "committees",
+      "child": "committee_assignments",
+      "field": "system_code"
+    },
+    {
+      "parent": "committees",
+      "child": "committee_assignments",
+      "field": "parent_system_code"
+    },
+    {
+      "parent": "committees",
+      "child": "committees",
+      "field": "parent_system_code"
+    }
+  ]
+}
