@@ -297,6 +297,7 @@ def build(manifest: dict, paths: list[str], output: Path) -> dict:
                           max_temp_directory_size=os.getenv("PROFILE_INDEX_TEMP_LIMIT", "2GiB"),
                           temp_directory=spill, preserve_insertion_order="false", TimeZone="UTC")
             with duckdb.connect(config=config) as db:
+                db.execute("SET enable_progress_bar = false")
                 validate(db, manifest, paths)
                 reader = ordered_batches(db, manifest, paths)
                 root = write_index(manifest["id"], unique_batches(reader, report), put, report)
