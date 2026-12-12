@@ -277,6 +277,15 @@ test('after a prepared parent miss, a filtered worker scan can hide duplicates u
     route:{kind:'profile',id:table.id,href:'/?view=profile',filters:[{column:'system_code',value:'A'}]},
     page:{...page,id:child.id,rows,done:true}});
   assert.match(show(undefined),/view=profile/);
+  assert.doesNotMatch(show('manifest'),/view=profile/);
+  // A reverse-only join or an extra role condition has no prepared page.
+  delete section.preparedIndex;
+  assert.doesNotMatch(show('manifest'),/view=profile/);
+  section.filters=[{column:'system_code',value:'B'},{column:'role',value:'member'}];
+  assert.doesNotMatch(show('manifest'),/view=profile/);
+  section.filters=[{column:'system_code',value:'B'}];
+  assert.match(show('manifest'),/view=profile/);
+  section.filters=filters;
   const html=show('manifest');
   assert.match(html,/Congress 119/);
   assert.doesNotMatch(html,/view=profile/);

@@ -104,9 +104,11 @@ function Connections(props: ProfileViewProps) {
   const links = active && page && (page.linkable ?? visibleLinks(active.table,page.rows));
   // A worker window cannot rule out another occurrence outside that window.
   // Filtering by a non-key field can also hide a duplicate under a different parent.
-  const unverified = active && page && !page.linkable && props.tableManifest && active.preparedIndex &&
-    isPreparedList(props.route,active.preparedIndex) &&
-    (!page.done || page.hasPrevious || !active.table.recordIdentity?.columns.includes(active.filters[0]?.column));
+  // Reverse-only and conditional joins have filters even when no prepared index applies.
+  const unverified = active && page && !page.linkable && props.tableManifest &&
+    active.filters.some(f => isPreparedList(props.route,active.table.id + '.' + f.column)) &&
+    (!page.done || page.hasPrevious || active.filters.length !== 1 ||
+      !active.table.recordIdentity?.columns.includes(active.filters[0].column));
   const hasTotal = (section: typeof sections[number]) => Number(!section.unavailable && !!section.preparedIndex &&
     props.preparedTable?.counts[section.preparedIndex] !== undefined);
   const ordered = props.preparedTable ? [...sections].sort((a,b) => hasTotal(b) - hasTotal(a)) : sections;
