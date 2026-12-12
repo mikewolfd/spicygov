@@ -91,10 +91,12 @@ match them to local Parquet inputs as described above. Keep the selection and
 receipt private. Serve only the generated objects under the indicated path.
 
 ```sh
-node scripts/profile_tables/select.mjs > "$WORK/tables.json"
+node scripts/profile_tables/select.mjs > "$WORK/tables.json" &&
 python3 -B scripts/profile_tables/generate.py --snapshot "$WORK/tables.json" \
   --input "$INPUT" --output "$WORK/table-objects" > "$WORK/tables-receipt.json" &&
 manifest=$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1])).manifest' "$WORK/tables-receipt.json") &&
+python3 -B scripts/profile_batches/reconcile.py --snapshot "$WORK/tables.json" \
+  --input "$INPUT" --objects "$WORK/table-objects" --manifest "$manifest" &&
 VITE_PREPARED_TABLES_SHA256="$manifest" npm run build &&
 cp -R "$WORK/table-objects" dist/prepared-tables &&
 npm run preview
@@ -127,14 +129,9 @@ period and data vintage. Keep `file_type` visible to distinguish fiscal and
 calendar years or rates and levels. The publication date describes the dataset
 release and can differ from the vintage of the estimate.
 
-Run this independent check before serving the candidate. It compares the
-selected observations with the prepared records, including the text of each
-value and the fields allowed by the policy.
-
-```sh
-python3 -B scripts/profile_batches/reconcile.py --snapshot "$WORK/tables.json" \
-  --input "$INPUT" --objects "$WORK/table-objects" --manifest "$manifest"
-```
+The independent check before the build compares the selected observations
+with the prepared records, including the text of each value and the fields
+allowed by the policy.
 
 Check a conflicting revenue ID through ordinary lookup as well. Different
 source files can assign the same ID to different observations. Leave every
