@@ -52,7 +52,7 @@ import {
 import { requiresCatalogReload } from '@/lib/reader';
 import type { RecordSort } from '@/lib/record-sort';
 import {completeIdentity,type LookupResult} from '@/lib/record-lookup';
-import {subjectBinding} from '@/lib/reader-binding';
+import {physicalPublicationIdentity, subjectBinding} from '@/lib/reader-binding';
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -159,7 +159,7 @@ export default function Explorer() {
   const mainRef = useRef<HTMLElement>(null);
   const dataScrollRef = useRef<HTMLDivElement>(null);
   const selectedPosition = useRef<number | undefined>(undefined);
-  const restoring = useRef<{location: LocationState; state: ExplorerReturnState} | null>(null);
+  const restoring = useRef<{location: LocationState; publicationId: string; state: ExplorerReturnState} | null>(null);
   const recordScrollRef = useRef<HTMLDivElement>(null);
   const previewDismissRef = useRef<(() => boolean) | null>(null);
   const collection = useCollection(retry);
@@ -362,6 +362,7 @@ export default function Explorer() {
     navigate({ ...location, detail: undefined, mark: undefined, markText: undefined, markField: undefined });
   }
   function closeRecordDrawer() {
+    restoring.current = null;
     stopRecordRead();
     stopLookup();
     setRecord(null);
@@ -413,7 +414,9 @@ export default function Explorer() {
       setScanIntent({ id: nextId, table: nextLoc.id, filters: nextLoc.filters, isTool: false });
       const savedUI: ExplorerReturnState | undefined = currentTable && currentTable.recordsAvailable !== false
         ? window.history.state?.returnState : undefined;
-      restoring.current = savedUI ? { location: nextLoc, state: savedUI } : null;
+      restoring.current = savedUI && currentTable
+        ? {location: nextLoc, publicationId: physicalPublicationIdentity(currentTable), state: savedUI}
+        : null;
       setLocation(nextLoc);
       setColumns(savedUI?.columns ?? []);
       if (savedUI) setSearch(savedUI.search);
@@ -698,7 +701,11 @@ export default function Explorer() {
   // saved physical position is never reused as a record identity.
   useLayoutEffect(() => {
     const pending = restoring.current;
-    if (!pending || pending.location !== location) return;
+    if (!pending) return;
+    if (pending.location !== location || !table || pending.publicationId !== physicalPublicationIdentity(table)) {
+      restoring.current = null;
+      return;
+    }
     const state = pending.state;
     if (listRef.current) listRef.current.scrollTop = state.sidebarTop;
     if (!location.detail) {
@@ -710,6 +717,8 @@ export default function Explorer() {
       if (state.position !== undefined && !record) {
         const index = positions.indexOf(state.position);
         if (index >= 0) {
+          // Only scroll restoration may remain pending while the drawer loads.
+          pending.state = {...state, position: undefined};
           openRecord(rows[index], index, state.field);
           return;
         }
@@ -718,7 +727,7 @@ export default function Explorer() {
     if (state.drawerTop !== undefined && !recordError && (recordBusy || location.detail && !record)) return;
     if (recordScrollRef.current) recordScrollRef.current.scrollTop = state.drawerTop ?? 0;
     restoring.current = null;
-  }, [location, activeList, busy, scanIntent.id, settledScanId, activeRecordState]);
+  }, [location, table, activeList, busy, scanIntent.id, settledScanId, activeRecordState]);
   function follow(join: Join, row: Row) {
     const t = joinTarget(join, location.id);
     if (

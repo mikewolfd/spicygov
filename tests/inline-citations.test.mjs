@@ -591,6 +591,7 @@ test('F1, F3, F4 & F7: producer shapes enforce verified digest/slice bounds, Eng
       setColumns: noop,
       setSearch: noop,
       listRef: { current: null },
+      restoring: { current: null },
       setRecord: noop,
       stopRecordRead: noop,
       stopLookup: noop,
