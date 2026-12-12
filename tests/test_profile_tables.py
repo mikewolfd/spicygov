@@ -29,6 +29,26 @@ CBO_DIMENSIONS = {
 CBO_ROW = dict(source_record_id="0007", variable="Rate", date="2026Q3", vintage="2026-02", file_type="rates",
                value_raw="-1.2500", unit="Percent", category="Economic", series_description=None)
 
+# Selected administration examples with a synthetic snapshot covering just these rows.
+VETO_SOURCE = dict(snapshot_id="sha256:" + "a" * 64, observed_at="2026-11-13T11:38:03.756571+00:00")
+VETO_ROWS = {
+    "historical_veto_administrations": [
+        dict(VETO_SOURCE, president="Grover Cleveland", administration_label_raw="\n\nGrover Cleveland (1893-1897)\n",
+             years_raw="1893-1897", coinciding_congresses_raw="54-53",
+             regular_vetoes=42, pocket_vetoes=128, total_vetoes=170, overridden_vetoes=5),
+        dict(VETO_SOURCE, president="Grover Cleveland", administration_label_raw="\n\nGrover Cleveland (1885-1889)\n",
+             years_raw="1885-1889", coinciding_congresses_raw="50-49",
+             regular_vetoes=304, pocket_vetoes=110, total_vetoes=414, overridden_vetoes=2),
+        dict(VETO_SOURCE, president="John Adams", administration_label_raw="\n\nJohn Adams (1797-1801)\n",
+             years_raw="1797-1801", coinciding_congresses_raw="6-5",
+             regular_vetoes=0, pocket_vetoes=0, total_vetoes=0, overridden_vetoes=0),
+    ],
+    "historical_veto_snapshots": [
+        dict(VETO_SOURCE, title="Vetoes", scope="Selected administrations", administration_rows=3,
+             regular_vetoes=346, pocket_vetoes=238, total_vetoes=584, overridden_vetoes=7),
+    ],
+}
+
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
@@ -58,6 +78,7 @@ def publication(folder):
             for i in range(11)
         ],
         "bill_summaries": [],
+        **{name: [row.copy() for row in examples] for name, examples in VETO_ROWS.items()},
         **{name: [dict(CBO_ROW, **dimensions)] for name, dimensions in CBO_DIMENSIONS.items()},
     }
     economics = rows["cbo_long_term_economic"]
@@ -76,6 +97,13 @@ def publication(folder):
                 for row in rows[name]:
                     row.update(value=float(row["value_raw"]), metadata_json='{"note":"NEVER-EXPOSE"}',
                                source_file="NEVER-EXPOSE")
+            if name in VETO_ROWS:
+                fields = {k: "BIGINT" if isinstance(v, int) else "VARCHAR" for k, v in rows[name][0].items()}
+                excluded = ["source_url", "footnotes_json", "source_locator_json", "metadata_json"]
+                excluded += ["raw_row_json"] if name.endswith("administrations") else ["headers_json", "raw_total_json"]
+                fields.update(dict.fromkeys(excluded, "VARCHAR"))
+                for row in rows[name]:
+                    row.update(dict.fromkeys(excluded, "NEVER-EXPOSE"))
             fields["private_field"] = "VARCHAR"
             definitions = ", ".join(f"{k} {v}" for k, v in fields.items())
             db.execute(f"CREATE TABLE {name} ({definitions})")
@@ -155,6 +183,20 @@ class TableProfiles(unittest.TestCase):
                 self.assertEqual(entries(name), expected)
                 duplicates = 2 if name == "cbo_revenue_detail" else 0
                 self.assertEqual(receipt["stats"][name], dict(prepared=len(expected), incomplete=0, duplicateRows=duplicates))
+
+        for name, examples in VETO_ROWS.items():
+            with self.subTest(table=name):
+                key = ["snapshot_id", "president", "years_raw"] if name.endswith("administrations") else ["snapshot_id"]
+                self.assertEqual(policy["tables"][name]["family"], "historical-vetoes")
+                self.assertEqual(policy["tables"][name]["key"], key)
+                expected = {json.dumps(["string:" + row[k] for k in key], separators=(",", ":")):
+                            {"row": row, "counts": {}} for row in examples}
+                actual = entries(name)
+                self.assertEqual(actual, expected)
+                for record in actual.values():
+                    for field, value in record["row"].items():
+                        self.assertIs(type(value), type(examples[0][field]))
+                self.assertEqual(receipt["stats"][name], dict(prepared=len(examples), incomplete=0, duplicateRows=0))
 
         committees = entries("committees")
         self.assertEqual(set(committees), {'["string:A"]', '["string:B"]'})
