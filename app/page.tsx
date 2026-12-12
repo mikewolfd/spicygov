@@ -1,4 +1,8 @@
 "use client";
+import { ProfilePage } from '../components/profile-page';
+import { IdSearch } from '../components/profiles/id-search';
+import { parseProfileHref, profileForJoin, profileForRow, type ProfileRoute } from '../lib/profile-keys';
+import type { NavigateProfile } from '../lib/profile-types';
 import { SourceConnections } from '../components/source-connections';
 import { BillPrintingSource } from '../components/bill-printing-source';
 import { FinancialProfile } from '../components/financial-profile';
@@ -41,6 +45,7 @@ import {
   readLocation,
   reconcileLocation,
   type ExplorerHistoryState,
+  type ExplorerReturnState,
   type LocationState,
   type View,
 } from '@/lib/explorer-location';
@@ -100,6 +105,17 @@ function shortSummary(table: Dataset) {
       : table.summary || "Explore the published records and their fields.")
   );
 }
+function ProfileLink({href, onNavigate, children}: {
+  href: string; onNavigate: NavigateProfile; children: React.ReactNode;
+}) {
+  return <a href={href} className="cell-link" title="View full profile" onClick={event => {
+    event.stopPropagation();
+    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    onNavigate(href);
+  }}>{children}</a>;
+}
+
 export default function Explorer() {
   const [location, setLocation] = useState(() => readLocation()),
     [search, setSearch] = useState("");
@@ -140,14 +156,26 @@ export default function Explorer() {
   locationRef.current = location;
   const lookupWorker=useRef<Worker|null>(null),lookupRunning=useRef(false);
   const listRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const dataScrollRef = useRef<HTMLDivElement>(null);
+  const selectedPosition = useRef<number | undefined>(undefined);
+  const restoring = useRef<{location: LocationState; state: ExplorerReturnState} | null>(null);
   const recordScrollRef = useRef<HTMLDivElement>(null);
   const previewDismissRef = useRef<(() => boolean) | null>(null);
-  const { tables: catalog, joins, navigation = [], metadata, error: catalogError, warnings: publicationWarnings = [], publicationsPending } = useCollection(retry);
+  const collection = useCollection(retry);
+  const { tables: catalog, joins, navigation = [], metadata, error: catalogError, warnings: publicationWarnings = [], publicationsPending } = collection;
+  const profilePending = !catalogError && (publicationsPending || metadata?.state === 'loading');
+  const profile: ProfileRoute | undefined = !location.profileHref ? undefined
+    : profilePending ? {kind: 'unavailable', reason: 'Checking the publication…'}
+    : parseProfileHref(catalog, location.profileHref);
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
-  const table = catalog.find((t) => t.id === location.id),
+  const table = profile && !('id' in profile) ? undefined : catalog.find(t => t.id === location.id),
     connections = table ? related(table.id, joins) : [];
-  const activeBinding = table ? subjectBinding(table) : undefined;
+  // A delayed lookup reply must never cross from one key to another in the same file.
+  const activeBinding = table && profile && 'href' in profile
+    ? JSON.stringify([subjectBinding(table), table.recordIdentity, profile.href])
+    : table ? subjectBinding(table) : undefined;
   const activeBindingRef = useRef(activeBinding);
   const locationBeforeReconciliation = useRef<LocationState | null>(null);
   // Worker callbacks need the committed binding before passive cleanup runs.
@@ -163,14 +191,19 @@ export default function Explorer() {
       setLocation(nextLoc);
     }
   }, [location, table]);
-  const activeList = list?.binding === activeBinding ? list : null;
+  useLayoutEffect(() => {
+    if (!location.profileHref || !mainRef.current) return;
+    mainRef.current.scrollTop = 0;
+    mainRef.current.focus({preventScroll: true});
+  }, [location.profileHref]);
+  const activeList = !profile && list?.binding === activeBinding ? list : null;
   const rows = activeList?.rows ?? [];
   const positions = activeList?.positions ?? [];
-  const listPending = !activeList && !location.detail && (table ? table.recordsAvailable !== false : !!publicationsPending);
+  const listPending = !profile && !activeList && !location.detail && (table ? table.recordsAvailable !== false : !!publicationsPending);
   const displayError = (listPending ? "" : error) || catalogError;
   const displayBusy = (busy || listPending) && !catalogError;
   const activeRecordState = recordState?.binding === activeBinding ? recordState : null;
-  const record = activeRecordState?.row ?? null;
+  const record = profile ? null : activeRecordState?.row ?? null;
   const recordBusy = activeRecordState?.busy ?? false;
   const recordError = activeRecordState?.error ?? "";
   const lookup = activeRecordState?.lookup;
@@ -198,6 +231,8 @@ export default function Explorer() {
     const scanDepsChanged =
       scopeChanged ||
       state.cursor !== prev.cursor ||
+      state.profileHref !== prev.profileHref ||
+      state.bounded !== prev.bounded ||
       Boolean(state.detail) !== Boolean(prev.detail);
     if (scopeChanged) state = { ...state, trail: [] };
     if (
@@ -229,6 +264,27 @@ export default function Explorer() {
     stopLookup();
     setMobile(false);
     setError("");
+  }
+  function openProfile(href: string) {
+    if (!href.startsWith('/?')) return;
+    const next = readLocation(href.slice(1));
+    if (next.profileHref && next.profileHref === location.profileHref) return;
+    if (!profile && table) {
+      const returnState: ExplorerReturnState = {
+        search, columns, sidebarTop: listRef.current?.scrollTop ?? 0,
+        top: dataScrollRef.current?.scrollTop ?? 0, left: dataScrollRef.current?.scrollLeft ?? 0,
+        drawerTop: recordScrollRef.current?.scrollTop,
+        position: record && !location.detail ? selectedPosition.current : undefined,
+        field: connectionField ?? undefined,
+      };
+      window.history.replaceState({...window.history.state, returnState}, '');
+    }
+    if (next.detail && table) next.from = table.label;
+    navigate(next);
+  }
+  function stopProfileLookup() {
+    disposeLookup();
+    if (activeBinding) setRecord({ binding: activeBinding, row: null, busy: false, error: 'Lookup stopped. Retry to check this identifier.' });
   }
   function choose(id: string) {
     navigate({ id, filters: [], cursor: 0, view: "records" });
@@ -338,6 +394,7 @@ export default function Explorer() {
       table.recordsAvailable === false ||
       table.metadataState === "unavailable" ||
       publicationWarnings.length > 0 ||
+      (location.profileHref && requiresCatalogReload(recordError)) ||
       requiresCatalogReload(error);
     if (needsCatalogReload) {
       setRetry((n) => n + 1);
@@ -354,8 +411,12 @@ export default function Explorer() {
       locationRef.current = nextLoc;
       const nextId = ++activeScanSeq.current;
       setScanIntent({ id: nextId, table: nextLoc.id, filters: nextLoc.filters, isTool: false });
+      const savedUI: ExplorerReturnState | undefined = currentTable && currentTable.recordsAvailable !== false
+        ? window.history.state?.returnState : undefined;
+      restoring.current = savedUI ? { location: nextLoc, state: savedUI } : null;
       setLocation(nextLoc);
-      setColumns([]);
+      setColumns(savedUI?.columns ?? []);
+      if (savedUI) setSearch(savedUI.search);
       stopRecordRead();
       stopLookup();
       setRecord(null);
@@ -364,6 +425,12 @@ export default function Explorer() {
     return () => window.removeEventListener("popstate", pop);
   }, []);
   useEffect(() => {
+    if (location.profileHref) {
+      setBusy(false);
+      setList(null);
+      setDone(false);
+      return;
+    }
     // A layout effect can replace this render's saved position before the scan starts.
     if (locationBeforeReconciliation.current === location) return;
     if (!table && (!catalog.length || publicationsPending)) {
@@ -468,7 +535,7 @@ export default function Explorer() {
       sort: location.sort,
       connection: location.connection,
       navigation: navigation.find(s=>s.id===location.connection?.id),
-      maxScanRows: location.filters.length && LOBBYING_TABLES.includes(table.id) ? 250000 : undefined,
+      maxScanRows: location.bounded || (location.filters.length && LOBBYING_TABLES.includes(table.id)) ? 250000 : undefined,
     });
     return () => {
       active = false;
@@ -485,6 +552,8 @@ export default function Explorer() {
     activeBinding,
     table ? false : publicationsPending,
     location.id,
+    location.profileHref,
+    location.bounded,
     location.detail,
     JSON.stringify(location.filters),
     JSON.stringify(location.connection),
@@ -563,7 +632,8 @@ export default function Explorer() {
       setRecord({ binding, row: null, busy: false, error: 'The record lookup stopped. Retry this lookup.' });
       disposeLookup();
     };
-    w.postMessage({ type: 'lookup', table, filters: location.filters, cursor, positions });
+    const filters = profile?.kind === 'profile' ? profile.filters : location.filters;
+    w.postMessage({ type: 'lookup', table, filters, cursor, positions });
   }
   useEffect(() => {
     stopRecordRead();
@@ -571,10 +641,10 @@ export default function Explorer() {
     setRecord(null);
   }, [activeBinding, table?.id, table?.fecCompatibility?.sha256]);
   useEffect(() => {
-    if (!location.detail) return;
+    if (!location.detail && profile?.kind !== 'profile') return;
     if (table && table.recordsAvailable !== false && table.metadataState !== 'loading') findRecord();
     return () => stopLookup();
-  }, [location.detail, location.id, JSON.stringify(location.filters), activeBinding, JSON.stringify(table?.recordIdentity), table?.metadataState, scanRetry]);
+  }, [location.detail, location.profileHref, location.id, JSON.stringify(location.filters), activeBinding, JSON.stringify(table?.recordIdentity), table?.metadataState, scanRetry]);
   function clearMarkLocation() {
     if (!location.mark && !location.markText && !location.markField) return;
     const nextLoc: LocationState = {
@@ -593,6 +663,7 @@ export default function Explorer() {
       !activeList || activeList.rows[index] !== row || position === undefined) return;
     const binding = activeBinding;
     clearMarkLocation();
+    selectedPosition.current = position;
     setConnectionField(field ?? null);
     setRecord({ binding, row, busy: true });
     stopRecordRead();
@@ -623,6 +694,31 @@ export default function Explorer() {
       limit: 1,
     });
   }
+  // Restore only after the matching publication and list have been read. A
+  // saved physical position is never reused as a record identity.
+  useLayoutEffect(() => {
+    const pending = restoring.current;
+    if (!pending || pending.location !== location) return;
+    const state = pending.state;
+    if (listRef.current) listRef.current.scrollTop = state.sidebarTop;
+    if (!location.detail) {
+      if (!activeList || busy || scanIntent.id !== settledScanId) return;
+      if (dataScrollRef.current) {
+        dataScrollRef.current.scrollTop = state.top;
+        dataScrollRef.current.scrollLeft = state.left;
+      }
+      if (state.position !== undefined && !record) {
+        const index = positions.indexOf(state.position);
+        if (index >= 0) {
+          openRecord(rows[index], index, state.field);
+          return;
+        }
+      }
+    }
+    if (state.drawerTop !== undefined && !recordError && (recordBusy || location.detail && !record)) return;
+    if (recordScrollRef.current) recordScrollRef.current.scrollTop = state.drawerTop ?? 0;
+    restoring.current = null;
+  }, [location, activeList, busy, scanIntent.id, settledScanId, activeRecordState]);
   function follow(join: Join, row: Row) {
     const t = joinTarget(join, location.id);
     if (
@@ -657,8 +753,8 @@ export default function Explorer() {
     {
       id: location.id,
       filters: location.filters,
-      busy: busy || listPending,
-      error: listPending ? "" : error,
+      busy: profile ? false : busy || listPending,
+      error: profile ? 'A profile is open. Open a dataset to read table rows.' : listPending ? "" : error,
       rows,
       columns: activeColumns,
       sort: location.sort,
@@ -682,6 +778,23 @@ export default function Explorer() {
   const matching = datasets.filter((t) =>
     (t.label + " " + t.id).toLowerCase().includes(search.toLowerCase()),
   );
+  function profileHref(row: Row, column?: string) {
+    if (!table) return;
+    if ((table.id === 'members' || table.id === 'congress_bills') &&
+        (!column || table.recordIdentity?.columns.includes(column))) {
+      const result = profileForRow(table, row);
+      if (result.kind === 'profile') return result.href;
+    }
+    if (!column) return;
+    const targets = new Set<string>();
+    for (const join of outgoingRecordConnections) {
+      if (!join.child_columns.includes(column) || !['members', 'congress_bills'].includes(join.parent)) continue;
+      const result = profileForJoin(collection, table.id, join, row);
+      if (result.kind === 'profile') targets.add(result.href);
+    }
+    if (targets.size === 1) return [...targets][0];
+  }
+  const drawerProfile = record && !recordBusy && !recordError && !profile ? profileHref(record) : undefined;
   const sidebar = (
     <>
       <div className="sidebar-heading">
@@ -776,7 +889,7 @@ export default function Explorer() {
             Data docs <ExternalLink size={13} />
           </a>
         </nav>
-        <span className="header-note">PUBLIC DATA. OPEN POSSIBILITIES.</span>
+        <IdSearch tables={profilePending ? [] : catalog} onNavigate={openProfile} />
         <Button
           className="mobile-menu"
           variant="ghost"
@@ -791,8 +904,16 @@ export default function Explorer() {
         <aside className="sidebar" aria-label="Datasets">
           {sidebar}
         </aside>
-        <main className="main-pane" id="explorer">
+        <main ref={mainRef} tabIndex={-1} className={profile ? "main-pane profile-pane" : "main-pane"} id="explorer">
           {publicationWarnings.map(warning => <p className="metadata-status" role="status" key={warning}>{warning} <button onClick={retryRead}>Reload catalog</button></p>)}
+          {profile ? (
+            <ProfilePage key={activeBinding ?? location.profileHref} collection={collection} route={profile}
+              table={table} row={activeRecordState?.row ?? null} lookup={lookup} progress={lookupProgress}
+              busy={Boolean(profilePending || recordBusy || (profile.kind === 'profile' && !activeRecordState))}
+              error={catalogError || recordError}
+              onRetry={retryRead} onStop={stopProfileLookup}
+              onContinue={() => findRecord(lookup?.cursor, lookup?.positions)} onNavigate={openProfile} />
+          ) : <>
           <div className="breadcrumb">
             Collection <ChevronRight size={13} />
             {table?.group ?? "Congress"}
@@ -943,7 +1064,8 @@ export default function Explorer() {
                   ))}
                 </div>
               )}
-              <div className="data-scroll" aria-busy={displayBusy}>
+              {location.bounded && <p className="metadata-note">Each unsorted page checks up to 250,000 candidate rows. Sorting checks all matching files.</p>}
+              <div className="data-scroll" aria-busy={displayBusy} ref={dataScrollRef}>
                 <table className="data-table">
                   <caption className="sr-only">
                     {table?.label} records. Open a record to see every field and
@@ -994,6 +1116,7 @@ export default function Explorer() {
                           </button>
                         </td>
                         {activeColumns.map((c) => {
+                          const href = profileHref(r, c);
                           const links = connections.filter(
                             (j) =>
                               joinTarget(j, location.id).local.includes(c) &&
@@ -1001,7 +1124,11 @@ export default function Explorer() {
                           );
                           return (
                             <td key={c}>
-                              {links.length ? (
+                              {href ? (
+                                <ProfileLink href={href} onNavigate={openProfile}>
+                                  <RecordText column={c} value={r[c]} /><Link2 size={12} />
+                                </ProfileLink>
+                              ) : links.length ? (
                                 <button
                                   className="cell-link"
                                   title="Explore this field’s connections"
@@ -1240,6 +1367,7 @@ export default function Explorer() {
               </p>
             </div>
           )}
+          </>}
         </main>
       </div>
       <Sheet open={mobile} onOpenChange={setMobile}>
@@ -1252,7 +1380,7 @@ export default function Explorer() {
         </SheetContent>
       </Sheet>
       <Sheet
-        open={record !== null||!!location.detail}
+        open={!profile && (record !== null||!!location.detail)}
         onOpenChange={(open) => {
           if (!open) closeRecordDrawer();
         }}
@@ -1271,6 +1399,7 @@ export default function Explorer() {
             </SheetDescription>
           </SheetHeader>
           <div className="record-scroll" ref={recordScrollRef}>
+            {drawerProfile && <ProfileLink href={drawerProfile} onNavigate={openProfile}>View full profile <ChevronRight size={16} /></ProfileLink>}
             {recordBusy && (
               <p className="record-loading" role="status">
                 {location.detail?`Checking exact identity · ${count(lookupProgress)} of ${table?count(table.rows):'…'} records`:'Loading remaining fields…'}
@@ -1374,6 +1503,7 @@ export default function Explorer() {
                   {table?.columns
                     .filter((c) => record && c.name in record)
                     .map((c) => {
+                      const href = !recordBusy && !recordError && profileHref(record!, c.name);
                       const fieldCitations = citationsByField.get(c.name) ?? [];
                       const handleCiteClick = fieldCitations.some((item) => item.targetTable && item.filters)
                         ? onInlineCiteClick
@@ -1385,7 +1515,13 @@ export default function Explorer() {
                             <span>{c.type}</span>
                           </dt>
                           <dd>
-                            {/^https?:\/\//.test(display(record![c.name])) ? (
+                            {href && !fieldCitations.length ? (
+                              <ProfileLink href={href} onNavigate={openProfile}>
+                                <RecordText column={c.name} value={record![c.name]} showOriginal
+                                  mark={markedTarget?.target === 'field' && markedTarget.field === c.name ? location.mark : undefined}
+                                  markText={location.markText} />
+                              </ProfileLink>
+                            ) : /^https?:\/\//.test(display(record![c.name])) ? (
                               <a
                                 target="_blank"
                                 rel="noreferrer"

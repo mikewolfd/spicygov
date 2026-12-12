@@ -36,6 +36,7 @@ export interface ExplorerOpenLocation {
   sort?: RecordSort;
   connection?: unknown;
   detail?: boolean;
+  bounded?: boolean;
 }
 
 /**
@@ -66,7 +67,7 @@ export function createExplorerOpenHandler(deps: {
       current.cursor === 0 &&
       !current.sort &&
       !current.connection &&
-      !current.detail;
+      !current.detail && !current.bounded;
     if (!sameScanDeps || current.view !== "records") {
       deps.navigate({ id, filters, cursor: 0, view: "records" });
     }
@@ -113,6 +114,10 @@ export const WEBMCP_TOOL_NAMES: ReadonlySet<string> = new Set(
 );
 
 export const WEBMCP_UNEXPOSED_ACTIONS: Readonly<Record<string, string>> = {
+  "explorer.open_profile":
+    "Identifier search and profile navigation use the browser UI. Tools continue to request exact dataset filters.",
+  "explorer.stop_profile_lookup":
+    "Stopping a single profile lookup is independent of the dataset scan requested by a tool.",
   "explorer.switch_view":
     "Switching between Records, Connections, and About tabs is a presentation-only UI navigation control.",
   "explorer.apply_filter":

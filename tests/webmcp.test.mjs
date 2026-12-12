@@ -102,6 +102,10 @@ const EPHEMERAL_UI_SETTERS = new Set([
 ]);
 
 const INTERACTIVE_JSX_PROPS = new Set([
+  'onNavigate',
+  'onContinue',
+  'onStop',
+  'onRetry',
   'onClick',
   'onSubmit',
   'onValueChange',
