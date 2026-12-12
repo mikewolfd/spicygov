@@ -4,17 +4,18 @@ import {build} from 'esbuild';
 import {readFileSync} from 'node:fs';
 
 const {outputFiles} = await build({stdin: {resolveDir: process.cwd(), contents:
-  "export * from './lib/profile-sections';export {readPage} from './lib/reader';"},
+  "export * from './lib/profile-sections';export {readPage} from './lib/reader';export {matchesConnection} from './lib/navigation';"},
   platform: 'node', format: 'esm', bundle: true, write: false});
-const {profileSections, sectionRequest, sectionBinding, readPage} =
+const {profileSections, sectionRequest, sectionBinding, readPage, matchesConnection} =
   await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
 
-const members = {id: 'members', columns: [{name:'bioguide_id',type:'VARCHAR'}]};
-const terms = {id:'member_terms', recordIdentity:{columns:['bioguide_id','term_index']},
+const metadata = {metadataState:'current'};
+const members = {...metadata, id: 'members',recordIdentity:{basis:'declared_main_key',columns:['bioguide_id']}, columns: [{name:'bioguide_id',type:'VARCHAR'}]};
+const terms = {...metadata,id:'member_terms', recordIdentity:{basis:'declared_main_key',columns:['bioguide_id','term_index']},
   columns:['bioguide_id','term_index','term_state','unrelated'].map(name=>({name,type:name==='term_index'?'BIGINT':'VARCHAR'})),
   members:[{etag:'v1'}]};
 const join = {child:terms.id, parent:members.id, child_columns:['bioguide_id'],parent_columns:['bioguide_id'],
-  directions:{reverse:{available:true}}};
+  completeKey:{parent:true}, directions:{reverse:{available:true}}};
 const collection = {tables:[members,terms],joins:[join]};
 const row = {bioguide_id:'E000295',current_term_district:'0'};
 const route = {id:'members',href:'/?',kind:'profile',filters:[{column:'bioguide_id',value:'E000295'}]};
@@ -91,4 +92,101 @@ test('Stop interrupts version discovery and renewal before another file is check
     await assert.rejects(sectionRequest(section,0,pinned,controller.signal),{name:'AbortError'});
     assert.equal(requests,1);
   }
+});
+
+function dataset(id, keys, extra=[], types={}) {
+  return {...metadata,id,label:id,members:[{etag:'v1'}],
+    recordIdentity:{basis:'declared_main_key',columns:keys},
+    columns:[...keys,...extra].map(name=>({name,type:types[name]??'VARCHAR'}))};
+}
+const profile = (source,values) => ({kind:'profile',id:source.id,href:'/?',filters:
+  source.recordIdentity.columns.map((column,i)=>({column,value:values[i]}))});
+const incoming = (source,child,columns) => ({...join,parent:source.id,child:child.id,
+  parent_columns:source.recordIdentity.columns,child_columns:columns});
+
+test('match all typed key parts and preserve conditional child filters',async () => {
+  const history = dataset('fec_candidate_history',['candidate_id','cycle'],[],{cycle:'INTEGER'});
+  const financial = dataset('fec_financial_profiles',['entity_kind','entity_id','source_cycle'],[],{source_cycle:'INTEGER'});
+  const relationship = {...incoming(history,financial,['entity_id','source_cycle']),child_filter:{entity_kind:'candidate'}};
+  const route = profile(history,['S4IA00129','2026']);
+  const row = {candidate_id:'S4IA00129', cycle:2026};
+  const sections = (r=row, link=relationship, child=financial) =>
+    profileSections({tables:[history,child],joins:[link]},route,r);
+  const [section] = sections();
+  const request = await sectionRequest(section,0);
+  assert.deepEqual(request.filters,[{column:'entity_id',value:'S4IA00129'},{column:'source_cycle',value:'2026'},
+    {column:'entity_kind',value:'candidate'}]);
+  assert.equal(sections({...row,cycle:2024}).length,0);
+  assert.equal(sections({...row,cycle:'2026'}).length,0);
+  assert.equal(sections({...row,cycle:null}).length,0);
+  assert.equal(sections(row,{...relationship,child_columns:['entity_id'],parent_columns:['candidate_id']}).length,0);
+  assert.equal(sections(row,{...relationship,completeKey:{parent:false}}).length,0);
+  assert.equal(sections(row,relationship,{...financial,category:'processing_evidence'}).length,0);
+  for (const child of [{...financial,metadataState:'incompatible'},{...financial,recordsAvailable:false},
+    {...financial,columns:financial.columns.filter(c=>c.name!=='entity_kind')}]) {
+    const [blocked]=sections(row,relationship,child);
+    assert.ok(blocked.unavailable);
+    await assert.rejects(sectionRequest(blocked,0),/qualified/);
+  }
+});
+
+test('distinguish both sides of a version comparison and the incoming side of a self-reference',()=>{
+  const versions = dataset('bill_versions',['bill_id','version_code','printing_id']);
+  const diffs = dataset('section_diffs',['id'],['bill_id','from_version_code','from_printing_id','to_version_code','to_printing_id']);
+  const roles = ['from','to'].map(p=>incoming(versions,diffs,['bill_id',p+'_version_code',p+'_printing_id']));
+  const sections = profileSections({tables:[versions,diffs],joins:roles},profile(versions,['119-s-4952','is','01']),
+    {bill_id:'119-s-4952',version_code:'is',printing_id:'01'});
+  assert.equal(new Set(sections.map(s=>s.id)).size,2);
+  assert.equal(new Set(sections.map(s=>s.label)).size,2);
+  for (const [i,section] of sections.entries()) assert.deepEqual(section.filters.map(f=>f.column),roles[i].child_columns);
+  const committees=dataset('committees',['system_code'],['parent_system_code']);
+  const [child]=profileSections({tables:[committees],joins:[incoming(committees,committees,['parent_system_code'])]},
+    profile(committees,['hsag00']),{system_code:'hsag00',parent_system_code:null});
+  assert.deepEqual(child.filters,[{column:'parent_system_code',value:'hsag00'}]);
+  assert.match(child.label,/under this committee/);
+});
+
+test('reverse member vote navigation keeps both term keys, including zero, and the published match guard', async () => {
+  const votes=dataset('member_vote_terms',['vote_id'],['bioguide_id','term_index','term_match'],{term_index:'BIGINT'});
+  const target={table:terms.id,columns:['bioguide_id','term_index'],completeKey:true,available:true,directions:join.directions,
+    keys:['bioguide_id','term_index'].map(name=>({parts:[{from:'row',path:[name]}],separator:'',pattern:'.+'})),
+    guards:[{from:'row',path:['term_match'],values:['half_open','inclusive_end']}]};
+  const spec={id:'member_vote_terms.bioguide_id+term_index -> member_terms.bioguide_id+term_index',
+    source:votes.id,mode:'row',available:true,targets:[target]};
+  const sections = t=>profileSections({tables:[terms,votes],joins:[],navigation:[{...spec,targets:[t]}]},
+    profile(terms,['E000295','00']),{bioguide_id:'E000295',term_index:0n});
+  const [section]=sections(target);
+  const {navigation,connection}=await sectionRequest(section,0);
+  assert.deepEqual(connection.values,['E000295','0']);
+  const row = {bioguide_id:'E000295',term_index:0n,term_match:'half_open'};
+  assert.equal(matchesConnection(row,navigation,connection),true);
+  assert.equal(matchesConnection({...row,term_index:1n},navigation,connection),false);
+  assert.equal(matchesConnection({...row,term_match:'unknown'},navigation,connection),false);
+  assert.equal(sections({...target,columns:['bioguide_id']}).length,0);
+  assert.ok(sections({...target,available:false})[0].unavailable);
+});
+
+test('do not mistake a stored-value filter for a normalized comparison',async ()=>{
+  const committees = dataset('fec_committees',['committee_id']);
+  const authorities = dataset('irs527_eains',['id'],['election_authority_id_number']);
+  const relationship = incoming(committees,authorities,['election_authority_id_number']);
+  relationship.normalization={child_transforms:['upper'],parent_transforms:['upper']};
+  const [section]=profileSections({tables:[committees,authorities],joins:[relationship]},
+    profile(committees,['C00000001']),{committee_id:'C00000001'});
+  assert.ok(section.unavailable);
+  await assert.rejects(sectionRequest(section,0),/qualified/);
+});
+
+test('collapse repeated direct paths without discarding guarded source references',()=>{
+  const bill=dataset('congress_bills',['bill_id']);
+  const links=dataset('administration_policy_bill_links',['link_id'],['bill_id','status']);
+  const target={table:bill.id,columns:['bill_id'],completeKey:true,available:true,directions:join.directions,
+    keys:[{parts:[{from:'row',path:['bill_id']}],separator:'',pattern:'.+'}],guards:[]};
+  const spec={id:'administration_policy_bill',source:links.id,mode:'row',available:true,targets:[target]};
+  const guarded={...spec,id:'qualified',targets:[{...target,guards:[{from:'row',path:['status'],values:['qualified']}]}]};
+  const sections=profileSections({tables:[bill,links],joins:[incoming(bill,links,['bill_id'])],navigation:[spec,guarded]},
+    profile(bill,['119-s-4952']),{bill_id:'119-s-4952'});
+  assert.deepEqual(sections.map(s=>s.id),[links.id,'qualified-0']);
+  assert.notEqual(sections[0].label,sections[1].label);
+  assert.equal(sections[1].navigation,guarded);
 });

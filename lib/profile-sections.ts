@@ -1,8 +1,10 @@
 import {
-  connectionFilters, defaultColumns, ensureTableMembers, supportingSection,
-  type Collection, type Dataset, type Row,
+  childConditions, connectionFilters, connectionLabel, defaultColumns, ensureTableMembers,
+  isIncomingJoin, pretty, related, supportingSection,
+  type Collection, type Dataset, type Join, type Row,
 } from './catalog';
 import {forwardLinks, validConnection, type Connection, type Navigation} from './navigation';
+import {matchesFilters, validateFilterValue} from './filter-values';
 import {profileRoute, type ProfileRoute} from './profile-keys';
 import type {ProfileSection} from './profile-types';
 import {bindLookupMembers} from './record-lookup';
@@ -23,6 +25,10 @@ const reverseLabels: Record<string,string> = {
   resolved_scorecard_item_links_congress_bills: 'Scorecard references',
   meeting_bills: 'Committee meetings', bill_related_bills: 'Bills referencing this bill',
   vote_documents: 'Vote documents', citation_recorded_targets: 'Recorded citations',
+  meeting_committees: 'Meetings listing this committee',
+  fec_relationship_subject: 'Relationships as subject', fec_relationship_object: 'Relationships as object',
+  register_supporting_documents: 'Federal Register notices listing this supporting document',
+  law_section_parent: 'Sections under this section',
 };
 const previewFields: Record<string,string[]> = {
   member_terms: ['term_start','term_end','term_state','term_party','term_type','term_district'],
@@ -43,6 +49,30 @@ const previewFields: Record<string,string[]> = {
   scorecard_item_links: ['resolution_status','source_snapshot_id'],
 };
 
+const unavailableConnection = 'This connection is unavailable for the selected publication.';
+function readable(table: Dataset) {
+  return table.recordsAvailable !== false &&
+    ['current', 'older-publication', 'undocumented'].includes(table.metadataState);
+}
+
+// The reader compares literal values. A reverse lookup cannot apply trim or case
+// folding to stored child values, even when the parent ID looks normalized.
+function literalJoin(join: Join, parent: Dataset, child: Dataset) {
+  if (!childConditions(join, child)) return false;
+  if (join.normalization !== undefined) {
+    for (const ops of [join.normalization?.child_transforms, join.normalization?.parent_transforms]) {
+      if (!Array.isArray(ops) || ops.length !== join.child_columns.length ||
+          !ops.every(op => op === 'identity' || op === 'cast_varchar')) return false;
+    }
+  }
+  return join.child_columns.every((column,i) => {
+    const from = parent.columns.find(c => c.name === join.parent_columns[i])?.type;
+    const to = child.columns.find(c => c.name === column)?.type;
+    return from === to || (from === 'VARCHAR' && to === 'DATE') ||
+      (to === 'VARCHAR' && !!from && /^U?(?:TINYINT|SMALLINT|INTEGER|BIGINT)$/.test(from));
+  });
+}
+
 export function profileSections(collection: Collection, route: ProfileRoute, row: Row | null): Section[] {
   if (!('href' in route)) return [];
   const byId = new Map(collection.tables.map(t => [t.id, t]));
@@ -53,27 +83,39 @@ export function profileSections(collection: Collection, route: ProfileRoute, row
     return group.kind === 'collection'
       ? [{id: source.id, table: source, filters: group.filters, label: source.label}] : [];
   }
-  if (!row || !['members','congress_bills'].includes(source.id)) return [];
+  if (!row || profileRoute(source, route.filters).kind !== 'profile' ||
+      !matchesFilters(row, route.filters, source.columns)) return [];
   const sections: Section[] = [];
-  const key = route.filters[0];
-  // The complete native key must be the link. A district match describes geography.
-  if (route.filters.length !== 1 || row[key.column] !== key.value) return [];
-  for (const join of collection.joins) {
-    if (join.parent !== source.id || join.parent_columns.length !== 1 ||
-        join.parent_columns[0] !== key.column || join.completeKey?.parent === false) continue;
+  // Join order determines field pairing. The entire declared key must participate.
+  const key = new Set(route.filters.map(f => f.column));
+  const complete = (columns: string[]) => columns.length === key.size &&
+    new Set(columns).size === key.size && columns.every(c => key.has(c) && Object.hasOwn(row,c));
+  const direct = new Set<string>();
+  const incoming = related(source.id, collection.joins).filter(join =>
+    isIncomingJoin(join,source.id) && join.completeKey?.parent === true && complete(join.parent_columns) &&
+    join.child_columns.length === key.size && new Set(join.child_columns).size === key.size);
+  for (const join of incoming) {
     const table = byId.get(join.child);
     if (!table || supportingSection(table)) continue;
     const filters = connectionFilters(join, source.id, row);
-    if (!filters) continue;
-    const secondary = join.child_columns[0];
-    const alternate = secondary === 'recital_bill_id' || secondary === 'title_bill_id';
-    let label = labels[table.id] ?? table.label;
+    const valid = filters && literalJoin(join, source, table) && filters.every(f => {
+      const column = table.columns.find(c => c.name === f.column);
+      return column && validateFilterValue(f.value, column.type).ok;
+    });
+    const unavailable = !readable(table) || join.directions?.reverse?.available !== true ? unavailableConnection
+      : !valid ? 'This relationship requires a comparison the record reader cannot verify.' : undefined;
+    let label = connectionLabel(join, labels[table.id] ?? table.label);
     if (table.id === 'bill_cosponsors' && source.id === 'members') label = 'Cosponsored bills';
-    if (alternate) label += secondary === 'recital_bill_id' ? ' · recital' : ' · title';
-    const id = alternate ? table.id + '-' + secondary : table.id;
-    const unavailable = join.directions?.reverse?.available !== true || table.recordsAvailable === false
-      ? 'This connection is unavailable for the selected publication.' : undefined;
-    sections.push({id, label, table, filters, unavailable});
+    const peers = incoming.filter(j => j.child === join.child && j !== join);
+    let id = table.id;
+    if (peers.length) {
+      const role = join.child_columns.filter((c,i) => peers.some(j => j.child_columns[i] !== c));
+      label += ' · ' + role.map(pretty).join(', ');
+      id += ':' + join.child_columns.join(',');
+    }
+    if (!unavailable && !join.child_filter)
+      direct.add(JSON.stringify([table.id, join.child_columns, join.parent_columns]));
+    sections.push({id, label, table, filters:filters ?? [], unavailable});
   }
   for (const spec of collection.navigation ?? []) {
     if (spec.id === 'member_fec_ids' && spec.source === source.id && spec.available) {
@@ -85,15 +127,27 @@ export function profileSections(collection: Collection, route: ProfileRoute, row
       }
     }
     // Reverse array and guarded references must use the reader's declared recipe.
-    if (!Object.hasOwn(reverseLabels, spec.id) || spec.candidates) continue;
+    if (spec.candidates) continue;
     const table = byId.get(spec.source);
     if (!table || supportingSection(table)) continue;
     spec.targets.forEach((target, index) => {
-      if (target.table !== source.id || !target.completeKey || target.columns.length !== 1 ||
-          target.columns[0] !== key.column) return;
-      const connection = {id: spec.id, target: index, values: [key.value]};
-      const available = spec.available && target.available && target.directions?.reverse.available && validConnection(connection);
-      sections.push({id: spec.id + '-' + index, label: reverseLabels[spec.id], table, filters: [],
+      if (target.table !== source.id || target.completeKey !== true || !complete(target.columns)) return;
+      // A direct row recipe can repeat a scalar join. Keep distinct roles, array
+      // references and guarded recipes, even when they share a destination.
+      if (spec.mode === 'row' && !target.guards.length) {
+        const columns = target.keys.map(({parts}) => {
+          const [field] = parts;
+          if (parts.length === 1 && field.from === 'row' && field.path.length === 1 &&
+              !field.transform && !field.literal) return field.path[0];
+        });
+        if (direct.has(JSON.stringify([table.id, columns, target.columns]))) return;
+      }
+      const connection = {id: spec.id, target: index, values: target.columns.map(c => String(row[c]))};
+      const available = readable(table) && spec.available && target.available &&
+        target.directions?.reverse.available && validConnection(connection);
+      let label = reverseLabels[spec.id] ?? table.label;
+      if (sections.some(s => s.label === label)) label += ' · ' + pretty(spec.id);
+      sections.push({id: spec.id + '-' + index, label, table, filters: [],
         connection, navigation: spec, unavailable: available ? undefined :
           target.unavailableReason ?? spec.unavailableReason ?? 'Source connection unavailable.'});
     });
