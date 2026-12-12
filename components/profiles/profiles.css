@@ -1,0 +1,96 @@
+.topbar:has(.id-trigger) { gap: clamp(20px, 4vw, 76px); }
+.id-trigger, .profile-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: white;
+  color: var(--primary);
+  border: 1px solid #b7c7b5;
+  border-radius: 6px;
+  padding: 9px 12px;
+  font: 600 14px/1.3 Arial, sans-serif;
+}
+.id-trigger { margin-left: auto; white-space: nowrap; }
+.id-trigger:hover, .profile-btn:hover { background: var(--secondary); }
+.id-search-panel {
+  width: min(360px, calc(100vw - 24px));
+  max-height: var(--radix-popover-content-available-height);
+  overflow-y: auto;
+}
+.id-search-panel form, .id-search-panel label { display: grid; gap: 8px; min-width: 0; }
+.id-search-panel form { gap: 16px; }
+.id-search-panel h2, .profile-section h2 { font-size: 20px; font-weight: 600; letter-spacing: -.6px; }
+.id-search-panel label { font-size: 14px; font-weight: 600; }
+.id-search-panel input, .id-search-panel select {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #afbead;
+  font: 16px Arial, sans-serif;
+  padding: 10px;
+  border-radius: 4px;
+}
+.id-search-panel p { font-size: 14px; }
+.id-search-panel [role="alert"] { color: var(--destructive); }
+.id-search-panel .profile-btn, .profile-choices button[aria-pressed="true"] { color: white; background: var(--primary); }
+
+.main-pane.profile-pane { overflow: auto; }
+.profile-screen { color: var(--foreground); overflow-wrap: anywhere; padding-bottom: 40px; line-height: 1.5; }
+.profile-screen h1 { margin: 16px 0 4px; font: 600 clamp(30px, 4vw, 48px)/1.12 Georgia, serif; letter-spacing: -.035em; }
+.profile-screen h1.profile-bill-title { font-size: clamp(25px, 2.7vw, 36px); }
+.profile-screen a { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #aec4ae; }
+.profile-screen a:hover { text-decoration-color: currentColor; }
+.profile-toolbar, .profile-toolbar > span, .profile-toolbar a, .profile-pages {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.profile-toolbar { gap: 16px; font-size: 14px; }
+.profile-toolbar > span { margin-right: auto; color: var(--primary); font: 12px ui-monospace, monospace; text-transform: uppercase; letter-spacing: 1.2px; }
+.profile-toolbar a { gap: 4px; }
+.profile-byline { color: #476049; font-size: 17px; }
+.profile-facts {
+  margin: 20px 0 10px;
+  display: flex;
+  gap: 18px 36px;
+  background: var(--secondary);
+  padding: 18px 22px;
+  flex-wrap: wrap;
+  border-left: 3px solid #64845d;
+}
+.profile-facts div { flex: 1 1 auto; min-width: 0; }
+.profile-facts dt, .profile-muted, .profile-related li p { color: #536452; font-size: 13px; }
+.profile-facts dd { margin-top: 3px; font-weight: 600; }
+.profile-muted { margin: 4px 0 12px; }
+.profile-related { margin: 26px 0; }
+.profile-choices { display: flex; gap: 6px; flex-wrap: wrap; }
+.profile-choices button { border-radius: 5px; padding: 9px 13px; font-size: 14px; font-weight: 600; }
+.profile-choices button[aria-pressed="false"] { color: #334b36; background: #edf2e9; }
+.profile-choices button[aria-pressed="false"]:hover { background: #dee9d8; }
+.profile-choices button:disabled, .profile-choices p { color: #667065; font-size: 13px; }
+.profile-section { margin-top: 22px; }
+.profile-section li { padding: 14px 0; border-top: 1px solid var(--border); font-weight: 600; }
+.profile-section li p { font-weight: 400; margin-top: 4px; }
+.profile-pages { margin-top: 10px; }
+.profile-evidence { padding: 16px 0; border-top: 1px solid var(--border); font-size: 14px; }
+.profile-evidence summary { cursor: pointer; font-weight: 600; }
+.profile-evidence p, .profile-screen [role="status"] { margin: 10px 0; }
+.profile-evidence code { display: block; font-size: 12px; }
+@media (max-width: 820px) {
+  .topbar:has(.id-trigger) { gap: 14px; }
+  .topbar:has(.id-trigger) nav { gap: 13px; }
+  .id-trigger { padding: 10px; }
+  .id-trigger span { display: none; }
+  .topbar:has(.id-trigger) .mobile-menu { margin-left: 0; }
+  .profile-toolbar { gap: 12px; }
+  .profile-toolbar > span { width: 100%; }
+  .profile-facts { padding: 14px; gap: 14px 22px; }
+}
+@media (max-width: 490px) {
+  .topbar:has(.id-trigger) { flex-wrap: wrap; height: 94px; column-gap: 12px; row-gap: 0; }
+  .topbar:has(.id-trigger) nav { order: 4; width: 100%; height: 36px; gap: 24px; }
+  .topbar:has(.id-trigger) + .workspace { height: calc(100dvh - 94px); }
+  .id-trigger span { display: inline; }
+  .profile-choices button { padding: 10px; }
+}
