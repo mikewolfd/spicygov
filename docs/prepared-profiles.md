@@ -34,3 +34,33 @@ The browser rejects invalid hashes, changed files, missing keys and unqualified 
 The pilot accepts explicit ASCII member and bill keys. Other keys keep the ordinary reader, including historical IDs containing fractions. Each decoded object is capped at 256 KiB. A larger rollout needs a measured directory size, hosting limits and a decision on release ownership. No production workflow selects or ships this pilot.
 
 Run `python3 -B tests/test_prepared_profiles.py` for the producer and `npm test` for browser reader and component checks.
+
+## Version 2 block format under test
+
+The offline Python producer in `scripts/profile_blocks.py` and the reader in
+`lib/profile-blocks.ts` implement one table index. The application still reads
+the version 1 pilot described above. A version 2 root alone cannot establish
+which publication is current, whether a table is complete or whether its
+fields are public.
+
+- Use the declared key order and literal strings. Each component uses the same
+  typed equality as `filterKey`. Encode the resulting array as compact UTF-8
+  JSON. Preserve text exactly, including the fraction in `30-hr-260½`.
+- The root digest identifies one block. A directory routes by the next byte
+  of the key's SHA-256 digest. Follow at most three directories, then check
+  the complete key in the leaf. A block is limited to 256 KiB decoded.
+- For reproducible hashes the producer emits compact JSON with recursively
+  sorted payload fields. Readers verify the digest of the original bytes,
+  the directory format, the block header, the prefix and strict key order.
+  Whitespace inside a leaf payload and the order of its object fields have
+  no meaning to the reader. It validates JSON safety and leaves application
+  field checks to the caller.
+- Callers must bound the response while reading, pin the trusted root to the
+  selected table and all its dependencies, and verify public fields before
+  displaying a result. An undefined result provides no evidence of absence.
+  Respect cancellation and use exact lookup for unresolved requests.
+
+Run `python3 -B tests/test_profile_blocks.py` and
+`node --test tests/profile-blocks*.test.mjs` from the project root.
+The integration test passes Python-generated blocks through the browser
+bundle under Node.

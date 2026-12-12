@@ -35,8 +35,12 @@ print(json.dumps([root, blocks]))
   assert.equal(result.status, 0, result.stderr);
   const [root, blocks] = JSON.parse(result.stdout);
   assert.ok(Object.keys(blocks).length > 1);
+  const unknown = [];
   const load = async hash => {
-    assert.ok(Object.hasOwn(blocks, hash));
+    if (!Object.hasOwn(blocks, hash)) {
+      unknown.push(hash);
+      return undefined;
+    }
     return new TextEncoder().encode(blocks[hash]);
   };
   for (const [index, [types, values]] of samples.entries()) {
@@ -47,5 +51,8 @@ print(json.dumps([root, blocks]))
   const alias = canonicalKey(['VARCHAR', 'TIMESTAMP WITH TIME ZONE'], ['R001', '2026-12-12T12:34:56.123456789Z']);
   assert.deepEqual(await readProfileBlock('examples', root, alias, load), { index: 5 });
   const missing = canonicalKey(['VARCHAR', 'BIGINT'], ['E000295', '9007199254740992']);
+  assert.ok(missing);
   assert.equal(await readProfileBlock('examples', root, missing, load), undefined);
+  // A loader exception would be caught as a miss by the reader.
+  assert.deepEqual(unknown, []);
 });
