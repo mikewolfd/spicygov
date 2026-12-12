@@ -299,6 +299,43 @@
         "category": "VARCHAR",
         "series_description": "VARCHAR"
       }
+    },
+    "historical_veto_administrations": {
+      "family": "historical-vetoes",
+      "key": [
+        "snapshot_id",
+        "president",
+        "years_raw"
+      ],
+      "fields": {
+        "snapshot_id": "VARCHAR",
+        "observed_at": "VARCHAR",
+        "president": "VARCHAR",
+        "administration_label_raw": "VARCHAR",
+        "years_raw": "VARCHAR",
+        "coinciding_congresses_raw": "VARCHAR",
+        "regular_vetoes": "BIGINT",
+        "pocket_vetoes": "BIGINT",
+        "total_vetoes": "BIGINT",
+        "overridden_vetoes": "BIGINT"
+      }
+    },
+    "historical_veto_snapshots": {
+      "family": "historical-vetoes",
+      "key": [
+        "snapshot_id"
+      ],
+      "fields": {
+        "snapshot_id": "VARCHAR",
+        "observed_at": "VARCHAR",
+        "title": "VARCHAR",
+        "scope": "VARCHAR",
+        "administration_rows": "BIGINT",
+        "regular_vetoes": "BIGINT",
+        "pocket_vetoes": "BIGINT",
+        "total_vetoes": "BIGINT",
+        "overridden_vetoes": "BIGINT"
+      }
     }
   },
   "groups": {
