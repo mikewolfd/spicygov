@@ -98,10 +98,11 @@ export function profileForJoin(collection: Collection, sourceTableId: string, li
   // related() copies self-references, retaining both column arrays. Trust only the catalog's capabilities.
   const join = collection.joins.find(j => j.child === sourceTableId && j.parent === link.parent &&
     j.child_columns === link.child_columns && j.parent_columns === link.parent_columns);
+  const group = !!target && join?.parent_columns.length === 1 && profileScopes(target).includes(join.parent_columns[0]);
   if (!source || !target || !readable(source) || !join || link.child !== sourceTableId ||
       link.direction === 'incoming' || join.direction === 'incoming' ||
       (join.directions && join.directions.forward?.available !== true) ||
-      (join.completeKey && join.completeKey.parent !== true) || !hasValues(source, row, join.child_columns)) {
+      (!group && join.completeKey && join.completeKey.parent !== true) || !hasValues(source, row, join.child_columns)) {
     return unavailable('No complete forward reference is available.');
   }
   // Preserve declared date-to-text and canonical integer links. profileRoute checks the target range.
@@ -115,7 +116,7 @@ export function profileForJoin(collection: Collection, sourceTableId: string, li
     return unavailable('This reference requires an unverified type conversion.');
   }
   const filters = connectionFilters(join, source.id, row);
-  return filters ? profileRoute(target, filters) : unavailable('This reference is incomplete.');
+  return filters ? profileRoute(target, filters, group ? 'collection' : 'profile') : unavailable('This reference is incomplete.');
 }
 
 const origin = 'https://spicygov.ai';

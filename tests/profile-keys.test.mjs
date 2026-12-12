@@ -3,10 +3,10 @@ import test from 'node:test';
 import { build } from 'esbuild';
 
 const {outputFiles} = await build({
-  entryPoints: ['lib/profile-keys.ts'], bundle: true, platform: 'node', format: 'esm', write: false,
+  stdin:{resolveDir:process.cwd(),contents:"export * from './lib/profile-keys';export {connectionFilters} from './lib/catalog';"}, bundle: true, platform: 'node', format: 'esm', write: false,
 });
 const {
-  profileDisposition, profileScopes, profileRoute, profileForRow, profileForJoin, parseProfileHref, resolveProfileInput,
+  connectionFilters, profileDisposition, profileScopes, profileRoute, profileForRow, profileForJoin, parseProfileHref, resolveProfileInput,
 } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`);
 
 function table(id, fields) {
@@ -164,4 +164,32 @@ test('malformed links cannot select a default dataset or silently change the key
     JSON.stringify([{...member, extra:'unknown'}]), JSON.stringify([{...member, value:42}])]) {
     blocked(parseProfileHref(tables, '/?' + new URLSearchParams({table:'members', where, view:'profile'})));
   }
+});
+
+test('a conditional join applies its child type in both directions', () => {
+  const source = table('financial',{entity_id:'VARCHAR',entity_kind:'VARCHAR',year:'INTEGER'});
+  const join = {child:source.id,parent:candidates.id,child_columns:['entity_id','year'],
+    parent_columns:['candidate_id','cycle'],child_filter:{entity_kind:'candidate'}};
+  const collection={tables:[source,candidates],joins:[join]};
+  const row={entity_id:'S4IA00129',year:2026};
+  for (const entity_kind of [undefined,'committee','Candidate']) {
+    blocked(profileForJoin(collection,source.id,join,{...row,entity_kind}));
+  }
+  assert.equal(profileForJoin(collection,source.id,join,{...row,entity_kind:'candidate'}).kind,'profile');
+  assert.deepEqual(connectionFilters(join,candidates.id,{candidate_id:row.entity_id,cycle:2026}),[
+    {column:'entity_id',value:row.entity_id},{column:'year',value:'2026'},{column:'entity_kind',value:'candidate'},
+  ]);
+  for(const child_filter of [{},null,[],{entity_kind:''},{year:'2026'}])
+    assert.equal(connectionFilters({...join,child_filter},candidates.id,{candidate_id:row.entity_id,cycle:2026}),null);
+});
+
+test('only an explicitly declared group key opens a collection from another source',()=>{
+  const source=table('recipient',{recipient_uei:'VARCHAR'});
+  const join={child:source.id,parent:sam.id,child_columns:['recipient_uei'],parent_columns:['uei'],
+    completeKey:{parent:false},directions:{forward:{available:true}}};
+  const row={recipient_uei:'C12NSYAH27N4'};
+  const link=j=>profileForJoin({tables:[source,sam],joins:[j]},source.id,j,row);
+  assert.deepEqual(link(join),profileRoute(sam,[{column:'uei',value:row.recipient_uei}],'collection'));
+  blocked(link({...join,parent_columns:['entity_eft_indicator']}));
+  blocked(link({...join,directions:{forward:{available:false}}}));
 });

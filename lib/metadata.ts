@@ -6,6 +6,7 @@ export type Join = SemanticRoleMetadata & {
   direction?: 'incoming'; // Local navigation direction for self-referencing tables.
   child: string;
   child_columns: string[];
+  child_filter?: Record<string,string>;
   parent: string;
   parent_columns: string[];
   kind: string;

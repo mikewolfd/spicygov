@@ -521,6 +521,7 @@ export function applyMetadata(tables: Dataset[], bundle: MetadataBundle, compati
       if (!child || !parent) reason = `Connection to ${pretty(!child ? join.child : join.parent)} is unavailable: that table is not published.`;
       else if ([child, parent].some(t => ["missing", "incompatible"].includes(t.metadataState))) reason = `Connection between ${child.label} and ${parent.label} is paused until metadata matches both tables.`;
       else if (!join.child_columns.every(key => child.columns.some(c => c.name === key)) || !join.parent_columns.every(key => parent.columns.some(c => c.name === key))) reason = `Connection between ${child.label} and ${parent.label} refers to fields that are no longer published.`;
+      else if (!childConditions(join, child)) reason = 'The published row conditions for this connection are invalid.';
       else return true;
     }
     status.rejectedJoins++;
@@ -586,11 +587,26 @@ export function connectionLabel(join: Join, targetLabel: string): string {
   if (join.child === 'committees') return join.direction === 'incoming' ? 'Committees under this committee' : 'Parent committee';
   return join.direction === 'incoming' ? 'Records referencing this record' : 'Referenced record';
 }
+// A conditional relationship describes only the specified subset of child rows.
+function childConditions(join: Join, child?: Dataset): Filter[] | null {
+  const conditions = join.child_filter;
+  if (conditions === undefined) return [];
+  if (!conditions || typeof conditions !== 'object' || Array.isArray(conditions)) return null;
+  const entries = Object.entries(conditions);
+  if (!entries.length || entries.some(([column,value]) => !column.trim() || join.child_columns.includes(column) ||
+      typeof value !== 'string' || !value.trim() ||
+      (child && !child.columns.some(c => c.name === column && c.type === 'VARCHAR')))) return null;
+  return entries.map(([column,value]) => ({column,value}));
+}
 export function connectionFilters(join: Join, id: string, row: Row): Filter[] | null {
   if (id !== join.child && id !== join.parent) return null;
   const target = joinTarget(join, id);
   if (target.local.some(key => row[key] == null || row[key] === '' || !['string', 'number', 'bigint', 'boolean'].includes(typeof row[key]))) return null;
-  return target.remote.map((column, i) => ({ column, value: display(row[target.local[i]]) }));
+  const conditions = childConditions(join);
+  if (!conditions) return null;
+  const filters = target.remote.map((column, i) => ({ column, value: display(row[target.local[i]]) }));
+  if (isIncomingJoin(join, id)) return [...filters, ...conditions];
+  return conditions.every(({column,value}) => Object.hasOwn(row,column) && row[column] === value) ? filters : null;
 }
 export function noConnectionsMessage(table?: Dataset): string | undefined {
   if (table && isProcessingEvidence(table)) return 'This is collection evidence. The collected records are listed under its source on the Sources page.';
