@@ -1,9 +1,10 @@
 import type { Collection, Dataset, Filter, Row } from './catalog';
 import { canonicalKey, readProfileBlock } from './profile-blocks';
-import { parseExact } from './exact-json';
+import { current, hash, loadBytes, loadObject, pinned, shape } from './prepared-objects';
+export { readPreparedTable, type PreparedTableRecord } from './prepared-tables';
 import fields from './prepared-fields.json' with { type: 'json' };
-import { profileDisposition, profileRoute } from './profile-keys';
-import { DATA_BASE, digest, object, size } from './publication-evidence';
+import { profileRoute } from './profile-keys';
+import { object, size } from './publication-evidence';
 
 type Preview = {count: number; rows: Row[]};
 export type PreparedProfile = {row: Row; sections: Record<string, Preview & {etag: string}>};
@@ -12,45 +13,10 @@ const children = {
   members: ['member_terms', 'congress_bills'],
   congress_bills: ['bill_actions'],
 } as const;
-const maxBytes = 256 * 1024;
-const hash = (s: unknown): s is string => digest(s) && s.length === 64;
 const rangeKey = (s: unknown): s is string => typeof s === 'string' && /^[!-~]+$/.test(s);
 const index = (name: string) => name === 'term_index' || name === 'action_index';
-const shape = (value: unknown, names: string[]): value is Row =>
-  object(value) && Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name));
-
 function tableRoots(value: unknown): value is Record<keyof typeof children, string> {
   return shape(value, Object.keys(children)) && Object.values(value).every(hash);
-}
-
-/** Fetch by digest only, bounding decoded bytes even for compressed responses. */
-async function loadBytes(id: string, signal?: AbortSignal) {
-  if (!hash(id)) return;
-  signal?.throwIfAborted();
-  const response = await fetch('/prepared-profiles/' + id + '.json', {signal, redirect:'error'});
-  if (response.status !== 200 || !response.body) return;
-  const stream = response.body.getReader();
-  const bytes = new Uint8Array(maxBytes);
-  let length = 0;
-  for (;;) {
-    const {done, value} = await stream.read();
-    if (done) break;
-    if (length + value.length > maxBytes) {
-      await stream.cancel();
-      return;
-    }
-    bytes.set(value, length);
-    length += value.length;
-  }
-  return bytes.subarray(0, length);
-}
-
-async function loadObject(id: string, signal?: AbortSignal) {
-  const body = await loadBytes(id, signal);
-  if (!body) return;
-  const sha = new Uint8Array(await crypto.subtle.digest('SHA-256', body));
-  if (Array.from(sha, x => x.toString(16).padStart(2,'0')).join('') !== id) return;
-  return parseExact(new TextDecoder('utf-8', {fatal:true}).decode(body), true, {maxDepth:12});
 }
 
 function shardFor(ranges: unknown, requested: string) {
@@ -79,32 +45,10 @@ function validRow(id: Source, row: unknown): row is Row {
   });
 }
 
-function pinned(id: Source, table: Dataset, source: unknown) {
-  if (!shape(source, ['artifactDigest','url','sha256','etag','byteSize','rows'])) return false;
-  const [file] = table.members;
-  const disposition = profileDisposition(table);
+function pinnedProfile(id: Source, table: Dataset, source: unknown) {
   const expected = fields[id].slice(0, index(fields[id][1]) ? 2 : 1);
-  return disposition.kind === 'record' && disposition.columns.length === expected.length &&
-    expected.every((name,i) => disposition.columns[i] === name) &&
-    fields[id].every(name => {
-      const columns = table.columns.filter(c => c.name === name);
-      return columns.length === 1 && columns[0].type === (index(name) ? 'BIGINT' : name === 'fec_ids' ? 'VARCHAR[]' : 'VARCHAR');
-    }) &&
-    table.members.length === 1 && digest(source.artifactDigest) && table.artifactDigest === source.artifactDigest &&
-    digest(source.sha256) && file.sha256 === source.sha256 && file.url === source.url &&
-    file.url.startsWith(DATA_BASE + '/generations/') &&
-    size(source.byteSize) && file.byteSize === source.byteSize && table.bytes === file.byteSize &&
-    size(source.rows) && file.rows === source.rows && table.rows === file.rows &&
-    typeof source.etag === 'string' && /^"[^"\s]+"$/.test(source.etag) &&
-    (file.etag === undefined || file.etag === source.etag);
-}
-
-async function current(table: Dataset, etag: string, signal?: AbortSignal) {
-  const [file] = table.members;
-  signal?.throwIfAborted();
-  const response = await fetch(file.url, {method:'HEAD', cache:'no-store', redirect:'error', signal});
-  return response.status === 200 && response.headers.get('etag') === etag &&
-    response.headers.get('content-length') === String(file.byteSize);
+  return pinned(table, source, expected, Object.fromEntries(fields[id].map(name =>
+    [name, index(name) ? 'BIGINT' : name === 'fec_ids' ? 'VARCHAR[]' : 'VARCHAR'])));
 }
 
 function validSection(id: Source, section: unknown, parentKey: string, foreignKey: string,
@@ -137,7 +81,7 @@ export async function readPreparedProfile(collection: Pick<Collection,'tables'|'
       const matches = collection.tables.filter(t => t.id === name);
       const source = root.sources[name];
       if (matches.length !== 1 || (name === id && matches[0] !== table) ||
-          !object(source) || !pinned(name, matches[0], source)) return;
+          !object(source) || !pinnedProfile(name, matches[0], source)) return;
       tables.push({table:matches[0], etag:source.etag});
     }
     let record: unknown;

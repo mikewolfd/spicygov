@@ -1,5 +1,5 @@
 import type { Collection, Dataset, Filter, Row } from './catalog';
-import type { PreparedProfile } from './prepared-profiles';
+import type { PreparedProfile, PreparedTableRecord } from './prepared-profiles';
 import type { LookupResult } from './record-lookup';
 import type { ProfileRoute } from './profile-keys';
 
@@ -12,6 +12,8 @@ export type ProfilePageProps = {
   busy: boolean;
   error: string;
   lookup?: LookupResult;
+  preparedTable?: PreparedTableRecord;
+  tableManifest?: string;
   previews?: PreparedProfile['sections'];
   progress: number;
   onRetry: () => void;
@@ -24,6 +26,7 @@ export type ProfileSection = {
   label: string;
   table: Dataset;
   filters: Filter[];
+  preparedIndex?: string;
   unavailable?: string;
 };
 export type SectionPage = {
@@ -31,6 +34,10 @@ export type SectionPage = {
   status: 'loading' | 'error' | 'stopped' | 'ready';
   rows: Row[];
   done: boolean;
+  count?: number;
+  offset?: number;
+  linkable?: boolean[];
+  restarted?: boolean;
   error?: string;
   progress: number;
   hasPrevious: boolean;

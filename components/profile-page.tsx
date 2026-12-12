@@ -4,13 +4,18 @@ import { profileSections, sectionBinding, sectionRequest } from '../lib/profile-
 import type { ProfilePageProps, SectionPage } from '../lib/profile-types';
 import type { Dataset } from '../lib/catalog';
 
-type Position = {cursor: number; previous: number[]; pinned?: Dataset};
+// A prepared cursor is a page number. A worker cursor is a physical row offset.
+type Position = {cursor: number; previous: number[]; pinned?: Dataset; prepared?: {count:number; etag:string}};
 const start: Position = {cursor: 0, previous: []};
+
+function withVersion(table: Dataset, etag: string): Dataset {
+  return {...table, members:[{...table.members[0], etag}]};
+}
 
 // Explorer keys this component by the requested identity and source publication.
 export function ProfilePage(props: ProfilePageProps) {
   const {route, collection, row, table, lookup, busy, error} = props;
-  const ready = !busy && !error && (route.kind === 'collection' || !!props.previews || lookup?.status === 'found');
+  const ready = !busy && !error && (route.kind === 'collection' || !!props.preparedTable || !!props.previews || lookup?.status === 'found');
   const sections = ready ? profileSections(collection, route, row) : [];
   const [selected, select] = useState<string>(() => {
     if (typeof window === 'undefined' || !('href' in route)) return;
@@ -21,7 +26,12 @@ export function ProfilePage(props: ProfilePageProps) {
   const active = route.kind === 'collection' ? sections[0] : sections.find(s => s.id === selected);
   const target = active?.unavailable ? undefined : active;
   const previewVersion = target && props.previews?.[target.id]?.etag;
-  const identity = JSON.stringify([previewVersion, 'href' in route && route.href, table?.artifactDigest, target && sectionBinding(target)]);
+  const expected = target?.preparedIndex ? props.preparedTable?.counts[target.preparedIndex] : undefined;
+  const manifest = target?.preparedIndex && (route.kind === 'collection' || expected !== undefined)
+    ? props.tableManifest : undefined;
+  const relatedVersion = target && expected !== undefined ? props.preparedTable?.etags?.[target.table.id] : undefined;
+  const parentVersion = table && relatedVersion ? props.preparedTable?.etags?.[table.id] : undefined;
+  const identity = JSON.stringify([manifest, expected, parentVersion, relatedVersion, previewVersion, 'href' in route && route.href, table?.artifactDigest, target && sectionBinding(target)]);
   // Invalidate only the result and cursor. Keep the section controls mounted for keyboard users.
   const [requestPosition, setPosition] = useState({identity, position: start});
   const position = requestPosition.identity === identity ? requestPosition.position : start;
@@ -36,8 +46,8 @@ export function ProfilePage(props: ProfilePageProps) {
     const controller = new AbortController();
     const {signal} = controller;
     let worker: Worker | undefined;
-    const empty: SectionPage = {id: target.id, status: 'loading', rows: [], done: false,
-      progress: position.cursor, hasPrevious: position.previous.length > 0};
+    let empty: SectionPage = {id: target.id, status: 'loading', rows: [], done: false,
+      progress: position.pinned ? position.cursor : 0, hasPrevious: position.previous.length > 0};
     const dispose = () => {
       controller.abort();
       worker?.terminate();
@@ -50,10 +60,33 @@ export function ProfilePage(props: ProfilePageProps) {
     cancel.current = () => finish({...empty, status: 'stopped'});
     next.current = undefined;
     show(empty);
-    // Reuse the overview's verified version in If-Match, even on the first page.
-    const pinned = position.pinned ?? (previewVersion ? {...target.table,
-      members:[{...target.table.members[0], etag:previewVersion}]} : undefined);
-    sectionRequest(target, position.cursor, pinned, signal).then(request => {
+    const read = async () => {
+      let scan = position;
+      if (manifest && !position.pinned) {
+        if (expected === 0) return finish({...empty, status:'ready', count:0, done:true});
+        const timeout = AbortSignal.any([signal, AbortSignal.timeout(1500)]);
+        // A stalled module download must respect the same deadline as the data read.
+        const expired = new Promise<undefined>(resolve =>
+          timeout.addEventListener('abort', () => resolve(undefined), {once:true}));
+        const reader = await Promise.race([import('../lib/prepared-tables').catch(() => undefined), expired]);
+        const result = await Promise.race([expired, reader?.readPreparedPage(collection,target,manifest,
+          position.cursor,position.prepared?.count ?? expected,timeout)]);
+        if (signal.aborted) return;
+        if (result) {
+          if (!result.done) next.current = {cursor:position.cursor + 1,
+            previous:[...position.previous,position.cursor], prepared:{count:result.count,etag:result.etag}};
+          return finish({...empty,...result,status:'ready'});
+        }
+        // A row offset cannot continue a page index. Discard the old count and
+        // history, then start at the beginning of the same publication.
+        scan = start;
+        empty = {...empty, hasPrevious:false, restarted:position.prepared !== undefined};
+        show(empty);
+      }
+      const etag = position.prepared?.etag ?? relatedVersion ?? previewVersion;
+      const pinned = scan.pinned ?? (etag ? withVersion(target.table,etag) : undefined);
+      const parent = table && parentVersion ? withVersion(table,parentVersion) : undefined;
+      const request = await sectionRequest(target, scan.cursor, pinned, signal, parent);
       if (signal.aborted) return;
       worker = new Worker(new URL('../lib/parquet.worker.ts', import.meta.url), {type: 'module'});
       worker.onerror = () => finish({...empty, status: 'error', error: 'The record reader stopped.'});
@@ -63,12 +96,13 @@ export function ProfilePage(props: ProfilePageProps) {
         if (data.type === 'error') finish({...empty, status: 'error', error: data.message});
         if (data.type === 'result') {
           if (!data.done) next.current = {cursor: data.cursor, pinned: request.table,
-            previous: [...position.previous, position.cursor]};
+            previous: [...scan.previous, scan.cursor]};
           finish({...empty, status: 'ready', rows: data.rows, done: data.done, progress: data.cursor});
         }
       };
       worker.postMessage(request);
-    }).catch(e => finish({...empty, status: 'error', error: e.message}));
+    };
+    read().catch(e => finish({...empty, status: 'error', error: e.message}));
     return dispose;
   }, [identity, position]);
 
@@ -89,6 +123,6 @@ export function ProfilePage(props: ProfilePageProps) {
     onPrevious={() => {
       const previous = position.previous.at(-1);
       if (previous !== undefined) move({cursor: previous, previous: position.previous.slice(0,-1),
-        pinned: position.pinned});
+        pinned: position.pinned, prepared: position.prepared});
     }}/>;
 }

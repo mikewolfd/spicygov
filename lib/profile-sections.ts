@@ -82,7 +82,8 @@ export function profileSections(collection: Collection, route: ProfileRoute, row
   if (route.kind === 'collection') {
     const group = profileRoute(source, route.filters, 'collection');
     return group.kind === 'collection'
-      ? [{id: source.id, table: source, filters: group.filters, label: source.label}] : [];
+      ? [{id: source.id, table: source, filters: group.filters, label: source.label,
+        preparedIndex: source.id + '.' + group.filters[0].column}] : [];
   }
   if (!row || profileRoute(source, route.filters).kind !== 'profile' ||
       !matchesFilters(row, route.filters, source.columns)) return [];
@@ -121,7 +122,9 @@ export function profileSections(collection: Collection, route: ProfileRoute, row
     }
     if (!unavailable && !join.child_filter)
       direct.add(JSON.stringify([table.id, join.child_columns, join.parent_columns]));
-    sections.push({id, label, table, filters:filters ?? [], unavailable});
+    const preparedIndex = !unavailable && !join.child_filter && !join.normalization &&
+      join.directions?.forward?.available && filters?.length === 1 ? table.id + '.' + filters[0].column : undefined;
+    sections.push({id, label, table, filters:filters ?? [], unavailable, preparedIndex});
   }
   for (const spec of collection.navigation ?? []) {
     if (spec.id === 'member_fec_ids' && spec.source === source.id && spec.available) {
@@ -170,15 +173,18 @@ export function profileSections(collection: Collection, route: ProfileRoute, row
 
 export function sectionBinding(section: Section): string {
   return JSON.stringify([subjectBinding(section.table), section.table.recordIdentity, section.id,
-    section.filters, section.connection, section.navigation, section.unavailable]);
+    section.filters, section.preparedIndex, section.connection, section.navigation, section.unavailable]);
 }
 
 /** Bind on the first read. All continuations use those same versions, even after Stop. */
-export async function sectionRequest(section: Section, cursor: number, pinned?: Dataset, signal?: AbortSignal): Promise<ReadRequest> {
+export async function sectionRequest(section: Section, cursor: number, pinned?: Dataset, signal?: AbortSignal,
+  parent?: Dataset): Promise<ReadRequest> {
   if (section.unavailable || (!section.filters.length && !section.connection)) throw Error('No qualified connection.');
   const table = pinned ?? await bindLookupMembers(await ensureTableMembers(section.table, signal), signal);
   signal?.throwIfAborted();
   if (!versionBound(table) || table.id !== section.table.id) throw Error('Reload the catalog to verify this publication.');
+  // The worker checks only the child. Renew the prepared parent before a fallback scan.
+  if (parent && parent.id !== table.id) await renewTableVersion(parent, signal);
   // A continuation can skip an entire earlier file. Validate those files as well.
   if (pinned && table.members.length > 1) await renewTableVersion(table, signal);
   signal?.throwIfAborted();

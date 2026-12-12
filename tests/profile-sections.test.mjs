@@ -48,7 +48,7 @@ test('reverse scorecard links retain the recorded resolution guard',async () => 
   assert.equal(profileSections({...collection,joins:[],navigation:[{...navigation,candidates:true}]},route,row).length,0);
 });
 
-test('a later section page refuses a target-only replacement instead of rebinding silently',async t => {
+test('section scans refuse replacement of the target or the prepared parent',async t => {
   const bytes = readFileSync(new URL('fixtures/part0.parquet',import.meta.url));
   const table = {id:'sample',columns:[{name:'id',type:'VARCHAR'}],rows:70,
     members:[{url:'https://example.invalid/target',byteSize:bytes.length,rows:70}]};
@@ -72,6 +72,11 @@ test('a later section page refuses a target-only replacement instead of rebindin
   assert.equal((await readPage(later)).rows[0].id,'1');
   version='"changed"';
   await assert.rejects(readPage(later),/file changed/);
+  const parent={...request.table,id:'parent',members:[{...request.table.members[0],url:'https://example.invalid/parent'}]};
+  const child={...request.table,members:[{...request.table.members[0],etag:version}]};
+  await assert.rejects(sectionRequest(section,0,child,undefined,parent),/Reload the catalog/);
+  version='"first"';
+  assert.equal((await sectionRequest(section,0,request.table,undefined,parent)).table,request.table);
   assert.equal(heads,1);
 });
 
