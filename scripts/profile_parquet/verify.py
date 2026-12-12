@@ -129,7 +129,8 @@ def file_rows(store, table, first, node, stats):
             require(group.num_columns == 2 and 1 <= group.num_rows <= 1024, f"invalid group {digest}/{i}")
             for j in range(2):
                 col = group.column(j)
-                require(not col.file_path and col.data_page_offset == offset and col.num_values == group.num_rows
+                require(not col.file_path and col.path_in_schema == SCHEMA.names[j]
+                        and col.data_page_offset == offset and col.num_values == group.num_rows
                         and col.compression == "ZSTD" and not col.is_stats_set and not col.has_dictionary_page
                         and col.total_compressed_size > 0 and col.total_uncompressed_size > 0,
                         f"invalid column {digest}/{i}/{j}")

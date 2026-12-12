@@ -125,6 +125,21 @@ class Verify(unittest.TestCase):
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, "descriptor mismatch"):
                 self.check(route)
 
+    def test_rehashed_column_path_disagrees_with_schema(self):
+        route = descriptor(self.new, ROWS)
+        path = self.new / (route["file"] + ".parquet")
+        raw = path.read_bytes()
+        path.unlink()
+        # Change only the final group's key path, leaving the file schema intact.
+        offset = raw.rindex(b"key", route["footer"])
+        raw = raw[:offset] + b"xyz" + raw[offset+3:]
+        metadata = pq.read_metadata(pa.BufferReader(raw))
+        self.assertEqual(metadata.schema.names, ["key", "payload"])
+        self.assertEqual(metadata.row_group(len(ROWS)-1).column(0).path_in_schema, "xyz")
+        route.update(file=save(self.new, raw), footerSha=sha(raw[route["footer"]:]))
+        with self.assertRaisesRegex(ValueError, "invalid column"):
+            self.check(route)
+
     def test_bad_physical_encoding(self):
         for options in (dict(write_statistics=True), dict(use_dictionary=True), dict(compression="gzip")):
             with self.subTest(options=options), self.assertRaisesRegex(ValueError, "invalid column"):
