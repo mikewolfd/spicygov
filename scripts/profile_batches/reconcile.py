@@ -95,8 +95,14 @@ def records(objects, digest, name, stats, prefix=""):
         yield key, body
 
 
+# ECMAScript trim excludes U+0085 and includes U+FEFF. Reject ASCII controls
+# anywhere in the ID, and preserve the original text when forming the key.
+TRIM = (" \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007"
+        "\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff")
+
+
 def usable(name, value):
-    if value is None or not value.strip() or re.search(r"[\x00-\x1f\x7f]", value):
+    if value is None or not value.strip(TRIM) or re.search(r"[\x00-\x1f\x7f]", value):
         return False
     if len(value) <= 1000:
         return True

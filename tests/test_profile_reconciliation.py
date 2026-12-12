@@ -85,6 +85,13 @@ class Reconciliation(unittest.TestCase):
         self.assertEqual(row["firstDuplicate"]["positions"], [1, 4])
         self.assertEqual(result["cbo_tax_parameters"]["prepared"], 0)
 
+    def test_javascript_key_boundaries(self):
+        for value, valid in [("\u0085", True), ("\ufeff", False), ("\u2000\ufeff\u3000", False),
+                             ("\ufeffx\ufeff", True), ("x\x1f", False), ("x\x7f", False),
+                             ("😀" * 1024, True), ("😀" * 1024 + "x", False)]:
+            with self.subTest(value=value[:8], length=len(value)):
+                self.assertEqual(check["usable"](NAME, value), valid)
+
     def test_reject_wrong_coverage(self):
         a, b = self.entries
         for broken, reason in [([a], "Missing"), ([b, a], "unordered"), ([a, a], "Duplicate"),
