@@ -360,3 +360,40 @@ test('the Senate snapshot distinguishes administration totals from overrides', (
   assert.match(html,/Overridden<\/dt><dd>112<\/dd>/);
   assert.match(html,/Source scope and exclusions/);
 });
+
+test('county profiles preserve five-digit IDs, unit, survey window and the published margin of error', () => {
+  const table = dataset('census_acs_county_observations','vintage','county_geoid','measure');
+  table.columns[0].type = 'INTEGER';
+  const county = {vintage:2024,county_geoid:'01001',measure:'median_household_income',name:'Autauga County, Alabama',
+    unit:'USD; inflation-adjusted to vintage',estimate_raw:'72481',margin_raw:'5640',estimate_status:'numeric',
+    margin_status:'numeric',estimate_annotation:null,margin_annotation:null};
+  const profile = changes => {
+    const row = {...county,...changes};
+    const route = mod.exports.profileForRow(table,row);
+    assert.equal(route.kind,'profile');
+    const props = {row,table,route,sections:[],collection:{tables:[table],joins:[]}};
+    const ordinary = render({...props,row:{estimate:1,margin_of_error:1,variable_metadata_json:'hidden raw data',...row}});
+    const prepared = render({...props,lookup:undefined,preparedTable:{row,counts:{}}});
+    assert.equal(ordinary.split('Published ')[0],prepared.split('Published ')[0]);
+    return prepared;
+  };
+  const income = profile({});
+  assert.match(income,/<h1>Autauga County, Alabama<\/h1>/);
+  assert.match(income,/2020–2024/);
+  assert.match(income,/01001/);
+  assert.match(income,/Median household income/);
+  assert.match(income,/\$72,481/);
+  assert.match(income,/90% margin of error<\/dt><dd>±\$5,640/);
+  assert.match(income,/2024 dollars/);
+  const population = {measure:'population',unit:'persons',estimate_raw:'0',margin_raw:'0'};
+  assert.match(profile(population),/Population<\/dt><dd>0<\/dd>.*±0/);
+  assert.match(profile({unit:'other'}),/check the measure, period and units/);
+  assert.doesNotMatch(profile({estimate_raw:'-666666666',estimate_status:'unknown'}),/666666666/);
+  const controlled = profile({...population,margin_status:'controlled_estimate',margin_raw:'-555555555',margin_annotation:'*****'});
+  assert.match(controlled,/Controlled estimate/);
+  assert.doesNotMatch(controlled,/555555555|±0/);
+  const unavailable = profile({estimate_raw:'-666666666',estimate_status:'unavailable',estimate_annotation:'-',
+    margin_raw:'-222222222',margin_status:'insufficient_observations',margin_annotation:'**'});
+  assert.match(unavailable,/Unavailable.*Insufficient observations/);
+  assert.doesNotMatch(unavailable,/666666666|222222222|±|\$0/);
+});

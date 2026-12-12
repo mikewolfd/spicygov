@@ -5,6 +5,7 @@ import { validDate } from '../../lib/metadata';
 import { isPreparedList } from '../../lib/prepared-tables';
 import { requiresCatalogReload } from '../../lib/reader';
 import { makeHref } from '../../lib/explorer-location';
+import { CountySummary } from './county-summary';
 import { ProfileReferences } from './profile-references';
 import { profileForRow, profileRoute } from '../../lib/profile-keys';
 import type { ProfileViewProps } from '../../lib/profile-types';
@@ -263,6 +264,7 @@ export function ProfileView(props: ProfileViewProps) {
     </div>
     {row && !grouped && table.id === 'members' ? <MemberSummary {...props} row={row}/> :
       row && !grouped && table.id === 'congress_bills' ? <BillSummary {...props} table={table} row={row}/> :
+      row && !grouped && table.id === 'census_acs_county_observations' ? <CountySummary row={row}/> :
       row && !grouped && (table.id === 'historical_veto_administrations' || table.id === 'historical_veto_snapshots') ?
         <VetoSummary table={table} row={row}/> :
       row && !grouped && table.family === 'cbo-data' && 'variable' in row && 'value_raw' in row ?

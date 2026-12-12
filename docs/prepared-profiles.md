@@ -156,6 +156,20 @@ vetoes to get the total. Overrides are already included in regular vetoes.
 Check disputed cases in the snapshot footnotes. A change to the Senate title
 or scope requires review before accepting a new snapshot.
 
+### Check county survey estimates
+
+In **Find by ID**, select the Census American Community Survey county table.
+Use the five-year period’s final year, the five-digit county ID, and either
+`population` or `median_household_income`. For example, enter `2024`, `01001`
+and `population` for Autauga County, Alabama. Check that changing the measure
+preserves the leading zero and opens a different URL.
+
+Keep the estimate and its 90% margin of error together. Check their separate
+statuses before reading either number. A controlled estimate can have no
+reported margin. An unavailable estimate can have too few observations for a
+margin. Neither case establishes a zero. **View record** retains the source
+codes and annotations. Income uses dollars adjusted to the survey vintage.
+
 ## Size a candidate before expanding coverage
 
 The version 3 builder and the estimator share a 64 MiB limit for DuckDB
