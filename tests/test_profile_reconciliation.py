@@ -12,6 +12,23 @@ import duckdb
 check = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/profile_batches/reconcile.py"))
 NAME = "cbo_revenue_detail"
 ADMIN, SNAPSHOT = check["ADMIN"], check["SNAPSHOT"]
+COUNTY = "census_acs_county_observations"
+
+
+def county_pair(geoid, name):
+    def metadata(group):
+        return json.dumps({group + "_001" + suffix: {"group": group} for suffix in ("E", "EA", "M", "MA")})
+
+    common = dict(dataset="acs/acs5", geography="county", vintage=2024, name=name, county_geoid=geoid,
+                  state_code=geoid[:2], county_code=geoid[2:], source_geo_id="0500000US" + geoid,
+                  estimate_status="numeric", margin_status="numeric", estimate_annotation=None, margin_annotation=None)
+    return [
+        dict(common, measure="population", unit="persons", variable_metadata_json=metadata("B01003"),
+             estimate_raw="918", estimate=918, margin_raw="88", margin_of_error=88),
+        dict(common, measure="median_household_income", unit="USD; inflation-adjusted to vintage",
+             variable_metadata_json=metadata("B19013"), estimate_raw="72481", estimate=72481,
+             margin_raw="5640", margin_of_error=5640),
+    ]
 
 
 def encode(data):
@@ -63,12 +80,20 @@ class Reconciliation(unittest.TestCase):
                            regular_vetoes=1, pocket_vetoes=2, total_vetoes=3, overridden_vetoes=1)
         self.write_table(ADMIN, self.spans)
         self.write_table(SNAPSHOT, [self.footer])
+        self.counties = county_pair("01001", "Test County") + county_pair("35011", "Other County")
+        self.counties[0].update(margin_status="controlled_estimate", margin_raw="-555555555",
+                                margin_annotation="*****", margin_of_error=None)
+        self.counties[3].update(estimate_status="unavailable", estimate_raw="-666666666", estimate_annotation="-",
+                                margin_status="insufficient_observations", margin_raw="-222222222",
+                                margin_annotation="**", estimate=None, margin_of_error=None)
+        self.write_table(COUNTY, self.counties)
         self.policy.write_bytes(encode(dict(tables=check["BATCH"], groups={}, relations=[])))
         self.root["policy"] = digest(self.policy.read_bytes())
 
     def write_table(self, name, rows, **types):
         spec = check["BATCH"][name]
-        fields = spec["fields"] | types
+        declared = spec["fields"] | (check["COUNTY_EVIDENCE"] if name == COUNTY else {})
+        fields = declared | types
         self.db.execute("CREATE OR REPLACE TABLE records (" + ", ".join(f"{k} {t}" for k, t in fields.items()) + ")")
         for row in rows:
             self.db.execute("INSERT INTO records VALUES (" + ",".join("?" for k in fields) + ")",
@@ -80,16 +105,17 @@ class Reconciliation(unittest.TestCase):
         member = dict(url=f"https://data.spicygov.ai/{prefix}/{name}.parquet", rows=len(rows),
                       byteSize=path.stat().st_size, etag='"test"', sha256="sha256:" + digest(path.read_bytes()))
         self.tables[name] = dict(id=name, family=spec["family"], prefix=prefix, artifactDigest=artifact,
-                                 members=[member], columns=[dict(name=k, type=t) for k, t in spec["fields"].items()],
+                                 members=[member], columns=[dict(name=k, type=t) for k, t in declared.items()],
                                  recordIdentity=dict(basis="declared_main_key", columns=spec["key"]),
                                  rows=len(rows), bytes=member["byteSize"])
         self.snapshot.write_bytes(encode(dict(tables=list(self.tables.values()), joins=[])))
         self.root["sources"][name] = dict(artifactDigest=artifact, **member)
         entries = []
-        if name in (ADMIN, SNAPSHOT):
+        if name in (ADMIN, SNAPSHOT, COUNTY):
             for row in rows:
-                key = encode(["string:" + str(row[k]) for k in spec["key"]]).decode()
-                entries.append([key, dict(row=row, counts={})])
+                key = encode([("number:" if k == "vintage" else "string:") + str(row[k]) for k in spec["key"]])
+                entries.append([key.decode(), dict(row={k: row[k] for k in spec["fields"]}, counts={})])
+            entries.sort(key=lambda entry: entry[0])
         self.root["roots"][name] = self.put(dict(version=2, table=name, prefix="", records=entries))
 
     def verify(self, entries=None):
@@ -112,6 +138,74 @@ class Reconciliation(unittest.TestCase):
             with self.subTest(value=value[:8], length=len(value)):
                 self.assertEqual(check["usable"](NAME, (value,)), valid)
         self.assertFalse(check["usable"](ADMIN, ("s", "甲" * 1000, "甲" * 1000)))
+
+    def test_county_pairs_and_statuses(self):
+        result = self.verify()[COUNTY]
+        self.assertEqual(result["prepared"], 4)
+        self.assertEqual(result["counties"], 2)
+        self.assertEqual(result["statuses"], {
+            "population numeric controlled_estimate": 1, "population numeric numeric": 1,
+            "median_household_income numeric numeric": 1,
+            "median_household_income unavailable insufficient_observations": 1,
+        })
+
+    def test_county_rehashed_keys_and_profiles(self):
+        original = self.root["roots"][COUNTY]
+        for index, change in [
+                (0, dict(vintage=2024.0)), (0, dict(vintage="2024")), (0, dict(county_geoid="1001")),
+                (0, dict(estimate_raw=72481)), (0, dict(margin_annotation="")), (0, dict(estimate=72481)),
+                (1, dict(margin_raw="0")), (1, dict(margin_annotation=None)), (1, dict(margin_status="numeric")),
+                (2, dict(estimate_raw=None)), (2, dict(estimate_annotation="**")), (2, dict(margin_raw="-666666666")),
+                (2, dict(estimate_status="numeric")), (3, dict(variable_metadata_json="{}"))]:
+            node, _ = check["load"](self.folder, original)
+            node["records"][index][1]["row"].update(change)
+            self.root["roots"][COUNTY] = self.put(node)
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, "row mismatch"):
+                self.verify()
+        node, _ = check["load"](self.folder, original)
+        key, body = node["records"][0]
+        for wrong in [key.replace("number:", "string:"), key.replace("01001", "1001"),
+                      key.replace("string:01001", "number:1001")]:
+            self.root["roots"][COUNTY] = self.put(dict(node, records=[[wrong, body]]))
+            with self.subTest(key=wrong), self.assertRaisesRegex(ValueError, "Unexpected"):
+                self.verify()
+
+    def test_county_invalid_parquet_even_if_profiles_match(self):
+        population, income = self.counties[:2]
+        for changes in [dict(vintage=2023), dict(county_geoid="1001"), dict(dataset="acs/acs1"),
+                        dict(geography="state"), dict(state_code="11"), dict(source_geo_id="01001"),
+                        dict(unit="households"), dict(measure="households"), dict(margin_raw="0"),
+                        dict(margin_of_error=0), dict(margin_annotation=None), dict(estimate_annotation="-"),
+                        dict(estimate_raw="-666666666"), dict(estimate=919), dict(estimate_status="unknown"),
+                        dict(margin_status="unavailable"), dict(variable_metadata_json=income["variable_metadata_json"])]:
+            self.write_table(COUNTY, [dict(population, **changes), income])
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "ACS"):
+                self.verify()
+        for rows, reason in [
+                ([], "matching"), ([population], "matching"), ([population, dict(income, name="Wrong")], "matching"),
+                ([population, income, income], "Duplicate county"), ([dict(population, vintage=None)], "Incomplete"),
+                ([population, dict(income, estimate_status="unavailable")], "status"),
+                ([population, dict(income, margin_raw="0")], "margin")]:
+            self.write_table(COUNTY, rows)
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                self.verify()
+        self.write_table(COUNTY, self.counties, vintage="VARCHAR")
+        with self.assertRaisesRegex(ValueError, "Parquet field types"):
+            self.verify()
+
+    def test_county_requires_approved_fields_and_no_joins(self):
+        original = json.loads(self.snapshot.read_bytes())
+        for parent, child in [(COUNTY, NAME), (NAME, COUNTY)]:
+            self.snapshot.write_bytes(encode(dict(original, joins=[dict(parent=parent, child=child)])))
+            with self.assertRaisesRegex(ValueError, "batch mismatch"):
+                self.verify()
+        self.snapshot.write_bytes(encode(original))
+        policy = json.loads(self.policy.read_bytes())
+        del policy["tables"][COUNTY]["fields"]["margin_annotation"]
+        self.policy.write_bytes(encode(policy))
+        self.root["policy"] = digest(self.policy.read_bytes())
+        with self.assertRaisesRegex(ValueError, "public fields"):
+            self.verify()
 
     def test_veto_exact_spans_and_snapshot(self):
         result = self.verify()
