@@ -1,0 +1,44 @@
+{
+  "members": [
+    "bioguide_id",
+    "name_official_full",
+    "name_first",
+    "name_middle",
+    "name_last",
+    "name_suffix",
+    "roster",
+    "current_term_type",
+    "current_term_state",
+    "current_term_party",
+    "first_term_start",
+    "last_term_end",
+    "fec_ids"
+  ],
+  "congress_bills": [
+    "bill_id",
+    "title",
+    "origin_chamber",
+    "policy_area",
+    "sponsor_full_name",
+    "sponsor_bioguide_id",
+    "introduced_date",
+    "latest_action_date",
+    "latest_action_text"
+  ],
+  "member_terms": [
+    "bioguide_id",
+    "term_index",
+    "term_start",
+    "term_end",
+    "term_type",
+    "term_state",
+    "term_party",
+    "term_district"
+  ],
+  "bill_actions": [
+    "bill_id",
+    "action_index",
+    "action_date",
+    "action_text"
+  ]
+}
