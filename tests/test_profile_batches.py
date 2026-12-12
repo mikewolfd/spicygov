@@ -2,7 +2,9 @@
 import hashlib
 from pathlib import Path
 import runpy
+import tempfile
 import unittest
+from unittest.mock import patch
 
 module = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/profile_batches/estimate.py"))
 blocks = module["blocks"]
@@ -32,8 +34,30 @@ class ProfileSizing(unittest.TestCase):
         width = len(blocks["_encode_entries"]([(key, payload)])[key]) + 17 + 1
         forecast = item["forecast"]
         self.assertEqual(forecast["recordPayloadBytes"], 4 * width)
-        base = 2 * forecast["outputBytes"] + 400 + report["limits"]["spillBytes"]
+        spill = 64 * 1024**2
+        self.assertEqual(report["limits"]["spillBytes"], spill)
+        base = 2 * forecast["outputBytes"] + 400 + spill
         self.assertEqual(forecast["rebuildReserveBytes"], (base * 5 + 3) // 4)
+
+    def test_generator_refuses_excess_spill_without_publishing(self):
+        writer = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/profile_tables/generate.py"))
+        build = writer["build"]
+
+        def force_spill(db, table, path):
+            # Keep the fixture small while forcing a real spill on the builder's connection.
+            db.execute("SET memory_limit = '8MiB'")
+            db.execute("CREATE TEMP TABLE probe AS SELECT hash(i) FROM range(2000000) t(i)")
+            self.fail("DuckDB ignored the spill cap")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            source = folder / "events.parquet"
+            source.touch()
+            with patch.dict(build.__globals__, TABLES={"events": {}}, selection=lambda _: {"events": {}},
+                            load=force_spill), patch.dict(writer["blocks"], MAX_SPILL_BYTES=1024**2):
+                with self.assertRaisesRegex(writer["duckdb"].OutOfMemoryException, "max_temp_directory_size"):
+                    build(None, folder, folder / "objects")
+            self.assertEqual(list(folder.iterdir()), [source])
 
     def test_estimate_bounds_real_directory_split(self):
         entries = []

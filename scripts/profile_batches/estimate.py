@@ -18,7 +18,7 @@ import runpy
 blocks = runpy.run_path(str(Path(__file__).resolve().parents[1] / "profile_blocks.py"))
 MAX_BYTES = blocks["MAX_BYTES"]
 MIB = 1024**2
-SPILL = 600 * MIB  # profile_tables/generate.py DuckDB cap, not measured scratch.
+SPILL = blocks["MAX_SPILL_BYTES"]
 WORKSPACE = 2048 * MIB
 FREE_FLOOR = 8192 * MIB
 
