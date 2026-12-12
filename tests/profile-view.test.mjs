@@ -7,6 +7,7 @@ import {build} from 'esbuild';
 
 const {outputFiles} = await build({
   stdin:{resolveDir:process.cwd(), contents:`export * from './components/profiles/profile-view';
+    export {profileForRow} from './lib/profile-keys';
     export {TopicProfileLink} from './components/profiles/topic-profile-link';
     export {resolveSearch} from './components/profiles/id-search';`},
   bundle:true, format:'cjs', platform:'node',
@@ -312,15 +313,30 @@ test('CBO observations retain the source value, period and dimensions in either 
   assert.doesNotMatch(missing,/0\.000/);
 });
 
+function vetoProfile(table,row) {
+  const route = mod.exports.profileForRow(table,row);
+  assert.equal(route.kind,'profile');
+  const props = {table,row,route,collection:{tables:[table],joins:[]},sections:[]};
+  const html = render({...props,lookup:undefined,preparedTable:{row,counts:{}}});
+  const full = render({...props,row:{...row,source_locator_json:'internal',footnotes_json:'raw note'}});
+  assert.equal(html.split('Published ')[0],full.split('Published ')[0]);
+  assert.match(html,/This overview shows selected fields/);
+  const link = new URL(html.match(/href="([^"]+)">View record/)[1].replaceAll('&amp;', '&'),'https://example.org');
+  assert.equal(link.searchParams.get('table'),table.id);
+  assert.equal(link.searchParams.get('detail'),'1');
+  assert.deepEqual(JSON.parse(link.searchParams.get('where')),route.filters);
+  return html;
+}
+
 test('veto profiles distinguish administration spans, zero counts and the Senate observation date', () => {
   const table = dataset('historical_veto_administrations','snapshot_id','president','years_raw');
   const details = {snapshot_id:'snapshot-a',president:'Example',observed_at:'2026-11-13T11:38:03.756571+00:00',
     coinciding_congresses_raw:'119-120',regular_vetoes:2n,pocket_vetoes:0n,total_vetoes:2n,overridden_vetoes:0n};
-  const overview = row => render({table,row,sections:[]}).split('Published ')[0];
+  const overview = row => vetoProfile(table,row);
   for (const years_raw of ['2017-2021','2025-2029','1945-53']) {
     const row = {...details,years_raw};
     const html = overview(row);
-    assert.equal(html,overview({source_locator_json:'internal',footnotes_json:'raw note',...row}));
+    assert.doesNotMatch(html,/disputed exclusions/);
     assert.ok(html.includes(years_raw));
     assert.match(html,/Example.*Nov 13, 2026/);
     assert.match(html,/Pocket vetoes<\/dt><dd>0<\/dd>/);
@@ -335,9 +351,9 @@ test('veto profiles distinguish administration spans, zero counts and the Senate
 
 test('the Senate snapshot distinguishes administration totals from overrides', () => {
   const table = dataset('historical_veto_snapshots','snapshot_id');
-  const html = render({table,sections:[],row:{title:'Senate summary',observed_at:'2026-11-13',
+  const html = vetoProfile(table,{snapshot_id:'snapshot-a',title:'Senate summary',observed_at:'2026-11-13',
     administration_rows:47n,regular_vetoes:1533n,pocket_vetoes:1066n,total_vetoes:2599n,overridden_vetoes:112n,
-    scope:'Source scope and exclusions.'}});
+    scope:'Source scope and exclusions.'});
   assert.match(html,/<h1>Senate summary<\/h1>/);
   assert.match(html,/Total vetoes<\/dt><dd>2,599<\/dd>/);
   assert.match(html,/Administrations<\/dt><dd>47<\/dd>/);

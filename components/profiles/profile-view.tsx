@@ -100,7 +100,7 @@ function VetoSummary({table, row}: {table: Dataset; row: Row}) {
     </dl>
     <p>{snapshot ? text(row.scope) :
       'An administration can span several terms. Counts for an administration still in office on the observation date are provisional.'}</p>
-    <p className="profile-muted">Overrides are included in regular vetoes. The Senate’s footnotes in View record explain disputed exclusions.</p>
+    <p className="profile-muted">Overrides are included in regular vetoes. View record includes any Senate footnotes explaining which vetoes were counted.</p>
   </>;
 }
 
