@@ -63,20 +63,24 @@ function Connections(props: ProfileViewProps) {
   const {sections, page, onSelect, onStopSection, onPrevious, onNext, onRetrySection, collection, onNavigate} = props;
   const active = sections.find(s => s.id === page?.id);
   if (!sections.length) return <p>No linked sections are available in this release.</p>;
+  const choices = sections.map(section => <div key={section.id}>
+    <button type="button" disabled={!!section.unavailable} aria-pressed={section.id === page?.id}
+      onClick={() => onSelect(section.id)}>{section.label}</button>
+    {section.unavailable && <p>{section.unavailable}</p>}
+  </div>);
+  const visible = 6;
   return <section className="profile-related" aria-label="Related records">
-    <div className="profile-choices">
-      {sections.map(section => <div key={section.id}>
-        <button type="button" disabled={!!section.unavailable} aria-pressed={section.id === page?.id}
-          onClick={() => onSelect(section.id)}>{section.label}</button>
-        {section.unavailable && <p>{section.unavailable}</p>}
-      </div>)}
-    </div>
+    <div className="profile-choices">{choices.slice(0, visible)}</div>
+    {choices.length > visible && <details className="profile-more">
+      <summary>More connections ({choices.length - visible})</summary>
+      <div className="profile-choices">{choices.slice(visible)}</div>
+    </details>}
     {active && page ? <div className="profile-section">
       <h2>{active.label}</h2>
       <p className="profile-muted">{active.table.label} · {publicationDate(active.table.published)}</p>
       {tableMetadataMessage(active.table.metadataState) && <p className="profile-muted">{tableMetadataMessage(active.table.metadataState)}</p>}
       {page.status === 'loading' ? <div role="status">Checking records · {count(page.progress)} rows scanned <button className="profile-btn" onClick={onStopSection}>Stop</button></div>
-        : page.status !== 'ready' ? <div role="status">{page.error || (page.status === 'stopped' ? 'Read stopped.' : 'Records could not be loaded.')}
+        : page.status !== 'ready' ? <div role="status">{page.error || (page.status === 'stopped' ? 'Read stopped.' : 'Records could not be loaded.')}{' '}
           {requiresCatalogReload(page.error)
             ? <button className="profile-btn" onClick={() => window.location.reload()}>Reload catalog</button>
             : <button className="profile-btn" onClick={onRetrySection}>Retry</button>}</div>

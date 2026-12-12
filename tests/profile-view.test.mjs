@@ -122,3 +122,9 @@ test('renew the catalog on a stale section and retry ordinary read errors', () =
   assert.match(failed('Reload the catalog to verify this publication.'),/>Reload catalog<\/button>/);
   assert.match(failed('Network unavailable'),/>Retry<\/button>/);
 });
+
+test('keep secondary connections discoverable and show the selected records outside the disclosure', () => {
+  const sections = Array.from({length:8}, (_,i)=>({...service,id:'s'+i,label:'Choice '+i}));
+  const html = render({sections,page:{...page,id:'s7'}});
+  assert.match(html,/Choice 5.*<summary>More connections \(2\)<\/summary>.*Choice 6.*Choice 7.*<\/details>.*<h2>Choice 7<\/h2>/);
+});

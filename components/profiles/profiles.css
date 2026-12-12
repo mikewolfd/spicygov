@@ -35,6 +35,9 @@
 .id-search-panel .profile-btn, .profile-choices button[aria-pressed="true"] { color: white; background: var(--primary); }
 
 .main-pane.profile-pane { overflow: auto; }
+.main-pane.profile-pane:focus-visible { outline: 2px solid #64845d; outline-offset: -2px; }
+.profile-more { margin: 8px 0; font-size: 14px; color: var(--primary); }
+.profile-more summary { width: fit-content; font-weight: 600; padding: 8px 0; }
 .profile-screen { color: var(--foreground); overflow-wrap: anywhere; padding-bottom: 40px; line-height: 1.5; }
 .profile-screen h1 { margin: 16px 0 4px; font: 600 clamp(30px, 4vw, 48px)/1.12 Georgia, serif; letter-spacing: -.035em; }
 .profile-screen h1.profile-bill-title { font-size: clamp(25px, 2.7vw, 36px); }
