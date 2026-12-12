@@ -6,6 +6,7 @@ import math
 import re
 from collections import defaultdict
 from datetime import date
+from itertools import groupby
 
 MAX_BYTES = 256 * 1024
 # ECMAScript String.trim whitespace, excluding controls which are always invalid.
@@ -115,11 +116,7 @@ def _check_payload(value, depth=3):
         raise ValueError("Unsupported payload value")
 
 
-def build_blocks(table, entries, put, *, target_bytes=65536):
-    """Emit content-addressed blocks to put(digest, bytes). Only a returned root is usable."""
-    _literal(table)
-    if type(target_bytes) is not int or not 0 < target_bytes <= MAX_BYTES:
-        raise ValueError("Invalid leaf target")
+def _encode_entries(entries):
     records = {}
     for key, payload in entries:
         _check_key(key)
@@ -133,25 +130,81 @@ def build_blocks(table, entries, put, *, target_bytes=65536):
             raise ValueError("Oversized profile")
         records[key] = pair
 
+    return records
+
+
+def _store(data, put):
+    if len(data) > MAX_BYTES:
+        raise ValueError("Oversized leaf at split limit")
+    digest = hashlib.sha256(data).hexdigest()
+    put(digest, data)
+    return digest
+
+
+def _directory(table, prefix, children, put):
+    return _store(_compact(dict(version=2, table=table, prefix=prefix, children=children)).encode(), put)
+
+
+def _header(table, prefix):
+    return _compact(dict(version=2, table=table, prefix=prefix, records=[])).encode()
+
+
+def _size(header, records, keys):
+    return len(header) + sum(len(records[k]) for k in keys) + max(0, len(keys) - 1)
+
+
+def _leaf(header, records, keys, put):
+    # Fill the empty array without serializing payloads again.
+    return _store(header[:-2] + b",".join(records[k] for k in keys) + b"]}", put)
+
+
+def _groups(keys, offset, width):
+    groups = defaultdict(list)
+    for key in keys:
+        digest = hashlib.sha256(key.encode()).hexdigest()
+        groups[digest[offset:offset + width]].append(key)
+    return sorted(groups.items())
+
+
+def build_blocks(table, entries, put, *, target_bytes=65536):
+    """Emit content-addressed blocks to put(digest, bytes). Only a returned root is usable."""
+    _literal(table)
+    if type(target_bytes) is not int or not 0 < target_bytes <= MAX_BYTES:
+        raise ValueError("Invalid leaf target")
+    records = _encode_entries(entries)
+
     def emit(prefix, keys):
-        header = {"version": 2, "table": table, "prefix": prefix}
-        empty = _compact(dict(header, records=[])).encode()
-        size = len(empty) + sum(len(records[k]) for k in keys) + max(0, len(keys) - 1)
-        if size <= target_bytes or len(keys) <= 1 or len(prefix) == 6:
-            if size > MAX_BYTES:
-                raise ValueError("Oversized leaf at split limit")
-            # Replace the empty array contents without serializing payloads again.
-            data = empty[:-2] + b",".join(records[k] for k in keys) + b"]}"
-        else:
-            groups = defaultdict(list)
-            for key in keys:
-                digest = hashlib.sha256(key.encode()).hexdigest()
-                groups[digest[len(prefix):len(prefix) + 2]].append(key)
-            children = {p: emit(prefix + p, groups[p]) for p in sorted(groups)}
-            data = _compact(dict(header, children=children)).encode()
-        digest = hashlib.sha256(data).hexdigest()
-        put(digest, data)
-        return digest
+        header = _header(table, prefix)
+        if len(keys) <= 1 or len(prefix) == 6 or _size(header, records, keys) <= target_bytes:
+            return _leaf(header, records, keys, put)
+        children = {p: emit(prefix + p, group) for p, group in _groups(keys, len(prefix), 2)}
+        return _directory(table, prefix, children, put)
 
     # Unicode scalar order equals UTF-8 byte order, preserved during partitioning.
     return emit("", sorted(records))
+
+
+def _partition(table, prefix, records, put):
+    keys = sorted(records)
+    header = _header(table, prefix)
+    if _size(header, records, keys) <= 128 * 1024:
+        return _leaf(header, records, keys, put)
+    # Keep all siblings the same width. Choose before writing any child.
+    groups = _groups(keys, 2, 1)
+    if any(_size(_header(table, prefix + p), records, group) > MAX_BYTES for p, group in groups):
+        groups = _groups(keys, 2, 2)
+    children = {p: _leaf(_header(table, prefix + p), records, group, put) for p, group in groups}
+    return _directory(table, prefix, children, put)
+
+
+def build_partitioned(table, entries, put):
+    """Consume entries sorted by the first SHA-256 byte, retaining one partition."""
+    _literal(table)
+    children = {}
+    for prefix, group in groupby(entries, lambda pair: hashlib.sha256(pair[0].encode()).hexdigest()[:2]):
+        if children and prefix <= next(reversed(children)):
+            raise ValueError("Profile partitions are out of order")
+        children[prefix] = _partition(table, prefix, _encode_entries(group), put)
+    if not children:
+        return _leaf(_header(table, ""), {}, [], put)
+    return _directory(table, "", children, put)

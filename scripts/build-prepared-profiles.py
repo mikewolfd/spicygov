@@ -2,19 +2,22 @@
 # requires-python = ">=3.11"
 # dependencies = ["duckdb==1.5.5"]
 # ///
-"""Build an offline pilot from selected public Parquet files and a pinned catalog snapshot.
+"""Build selected (v1) or all (v2) offline profiles from selected public Parquet files and a pinned catalog snapshot.
 
 Example: uv run --script scripts/build-prepared-profiles.py --snapshot snapshot.json
-    --input files --output new-pilot --member E000295 --bill 119-s-4952
+    --input files --output new-profiles --all
 """
 import argparse
 import hashlib
 import json
 import re
+import runpy
+import tempfile
 from pathlib import Path
 
 import duckdb
 
+blocks = runpy.run_path(str(Path(__file__).with_name("profile_blocks.py")))
 FIELDS = json.loads((Path(__file__).resolve().parents[1] / "lib/prepared-fields.json").read_text())
 KEYS = {name: fields[:2 if name in ("bill_actions", "member_terms") else 1]
         for name, fields in FIELDS.items()}
@@ -134,6 +137,53 @@ def profiles(db, name, ids):
     return records
 
 
+def ordered_rows(db, name, fk, date=None):
+    """Stream in parent partition order, with previews in display order within each key."""
+    fields = FIELDS[name]
+    order = f", {date} DESC NULLS LAST, {KEYS[name][-1]}" if date else ""
+    with db.cursor() as cursor:
+        cursor.execute(f"""
+            SELECT left(sha256(to_json(['string:' || {fk}])::VARCHAR), 2), {fk}, {','.join(fields)}
+            FROM {name} WHERE {fk} IS NOT NULL
+            ORDER BY 1, 2 {order}
+        """)
+        while rows := cursor.fetchmany(512):
+            for prefix, parent, *values in rows:
+                yield (prefix, parent), values
+
+
+def all_profiles(db, name, expected):
+    # Merge sorted child streams with the parents. Only the first three matching
+    # rows per section are retained, but every matching row contributes to the count.
+    streams = {child: ordered_rows(db, child, fk, date) for child, fk, date in SECTIONS[name]}
+    heads = {child: next(rows, None) for child, rows in streams.items()}
+    total = 0
+    for identity, values in ordered_rows(db, name, KEYS[name][0]):
+        prefix, raw = identity
+        key = blocks["canonical_key"](["VARCHAR"], [raw])
+        if raw != raw.strip(blocks["BLANK"]) or not hashlib.sha256(key.encode()).hexdigest().startswith(prefix):
+            raise ValueError("Invalid or inconsistently routed profile key")
+        row = dict(zip(FIELDS[name], values, strict=True))
+        if any(not isinstance(v, str) for v in row.get("fec_ids") or []):
+            raise ValueError("Invalid FEC candidate ID array")
+        sections = {}
+        for child, rows in streams.items():
+            count, preview = 0, []
+            head = heads[child]
+            while head is not None and head[0] <= identity:
+                if head[0] == identity:
+                    count += 1
+                    if count <= 3:
+                        preview.append(dict(zip(FIELDS[child], head[1], strict=True)))
+                head = next(rows, None)
+            heads[child] = head
+            sections[child] = {"count": count, "rows": preview}
+        total += 1
+        yield key, {"row": row, "sections": sections}
+    if total != expected:
+        raise ValueError(f"Profile count mismatch for {name}")
+
+
 def encode(obj):
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
 
@@ -173,8 +223,44 @@ def stamp(path):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
-def build(snapshot, folder, output, members, bills):
-    if not members and not bills:
+def build_all(tables, paths, before, output):
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(output)
+    with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
+        stage = Path(tmp) / "objects"
+        stage.mkdir()
+        count = size = 0
+
+        def put(key, data):
+            nonlocal count, size
+            with (stage / f"{key}.json").open("xb") as f:
+                f.write(data)
+            count += 1
+            size += len(data)
+
+        config = {"threads": 2, "memory_limit": "1GiB", "temp_directory": str(Path(tmp) / "spill")}
+        with duckdb.connect(config=config) as db:
+            sources = {name: load_source(db, tables[name], path) for name, path in paths.items()}
+            roots = {name: blocks["build_partitioned"](
+                name, all_profiles(db, name, sources[name]["rows"]), put
+            ) for name in SECTIONS}
+        if any(stamp(path) != before[name] for name, path in paths.items()):
+            raise ValueError("Source changed during profile build")
+        # Only the complete set, including its pinned descriptor, is exposed.
+        manifest = {"version": 2, "policy": "member-bill-1", "sources": sources, "roots": roots}
+        descriptor = {}
+        digest = pack(descriptor, manifest)
+        put(digest, descriptor[digest])
+        if output.exists() or output.is_symlink():
+            raise FileExistsError(output)
+        stage.rename(output)
+        return {"manifest": digest, "objects": count, "bytes": size}
+
+
+def build(snapshot, folder, output, members, bills, *, all_keys=False):
+    if all_keys and (members or bills):
+        raise ValueError("--all cannot be combined with --member or --bill")
+    if not all_keys and not members and not bills:
         raise ValueError("Specify at least one member or bill ID")
     catalog = json.loads(snapshot.read_bytes(), object_pairs_hook=unique_object)
     tables = {t["id"]: t for t in catalog["tables"]}
@@ -186,6 +272,8 @@ def build(snapshot, folder, output, members, bills):
             raise ValueError(f"{parent} and {child} belong to different generations")
     paths = {name: folder / f"{name}.parquet" for name in FIELDS}
     before = {name: stamp(path) for name, path in paths.items()}
+    if all_keys:
+        return build_all(tables, paths, before, output)
     objects = {}
     with duckdb.connect() as db:
         sources = {name: load_source(db, tables[name], path) for name, path in paths.items()}
@@ -205,10 +293,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ("snapshot", "input", "output"):
         parser.add_argument("--" + option, type=Path, required=True)
+    parser.add_argument("--all", action="store_true", help="Build all member and bill profiles (v2)")
     parser.add_argument("--member", action="append", default=[])
     parser.add_argument("--bill", action="append", default=[])
     args = parser.parse_args()
     try:
-        print(json.dumps(build(args.snapshot, args.input, args.output, args.member, args.bill)))
+        print(json.dumps(build(args.snapshot, args.input, args.output, args.member, args.bill, all_keys=args.all)))
     except (ValueError, KeyError, TypeError, OSError, duckdb.Error) as exc:
         parser.error(str(exc))
