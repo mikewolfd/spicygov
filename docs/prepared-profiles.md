@@ -119,6 +119,28 @@ the ordinary reader from the beginning. A detected version change after a hit
 requires a catalog reload. An empty index alone cannot establish a missing record.
 Test the build with `python3 -B tests/test_profile_tables.py` and `npm test`.
 
+### Check Congressional Budget Office observations
+
+The selected budget and economic series use the published `source_record_id`.
+The overview shows the source text in `value_raw`, with its unit, observation
+period and data vintage. Keep `file_type` visible to distinguish fiscal and
+calendar years or rates and levels. The publication date describes the dataset
+release and can differ from the vintage of the estimate.
+
+Run this independent check before serving the candidate. It compares the
+selected observations with the prepared records, including the text of each
+value and the fields allowed by the policy.
+
+```sh
+python3 -B scripts/profile_batches/reconcile.py --snapshot "$WORK/tables.json" \
+  --input "$INPUT" --objects "$WORK/table-objects" --manifest "$manifest"
+```
+
+Check a conflicting revenue ID through ordinary lookup as well. Different
+source files can assign the same ID to different observations. Leave every
+row with that ID out of the prepared index. The profile must report the
+ambiguity even when one of the observations appears first in the source.
+
 ## Size a candidate before expanding coverage
 
 Run the following from the SpicyGov root with Node dependencies, Python 3.11+

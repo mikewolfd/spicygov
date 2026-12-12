@@ -291,3 +291,23 @@ test('after a prepared parent miss, a filtered worker scan can hide duplicates u
   assert.doesNotMatch(html,/view=profile/);
   assert.match(html,/href="[^"]*committee_assignments[^"]*parent_system_code[^"]*">View matching source records/);
 });
+
+test('CBO observations retain the source value, period and dimensions in either field order', () => {
+  const table = {...dataset('cbo_revenue_detail','source_record_id'),family:'cbo-data'};
+  const id = 'revenue_detail:2024-06:annual_fy:1234';
+  const route = {...base.route,id:table.id,filters:[{column:'source_record_id',value:id}]};
+  const selected = {source_record_id:id,variable:'tax',date:'FY2027',vintage:'2024-06',
+    value_raw:'0.000',unit:'Billions of $',file_type:'annual_fy',category:'income',
+    series_description:'Income tax receipts',estimate_type:'projected',section:'Tax returns',variable_note:'Adjusted'};
+  const overview = row => render({table,row,route,sections:[]}).split('Published ')[0];
+  const html = overview({commit_sha:'internal',value:1.23,metadata_json:'private metadata',...selected});
+  assert.equal(html,overview(Object.fromEntries(Object.entries(selected).sort())));
+  assert.match(html,/<h1>Income tax receipts<\/h1>/);
+  for (const value of Object.values(selected)) assert.ok(html.includes(value),value);
+  assert.doesNotMatch(html,/internal|1\.23|private metadata/);
+  const missing = overview({...selected,series_description:null,value_raw:null,unit:null});
+  assert.match(missing,/<h1>tax<\/h1>/);
+  assert.match(missing,/Reported value<\/dt><dd>Not reported/);
+  assert.match(missing,/Unit<\/dt><dd>Not reported/);
+  assert.doesNotMatch(missing,/0\.000/);
+});

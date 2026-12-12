@@ -61,6 +61,26 @@ function BillSummary({row, table, collection, onNavigate}: ProfileViewProps & {r
   </>;
 }
 
+function CboObservation({table, row}: {table: Dataset; row: Row}) {
+  const dimensions = [
+    ['Estimate type', row.estimate_type], ['Sex', row.sex], ['Age group', row.age_group],
+    ['Category', row.category], ['Section', row.section], ['Variable', row.variable],
+    ['Series type', row.file_type], ['Note', row.variable_note],
+  ] as const;
+  return <>
+    <h1>{text(row.series_description) || text(row.variable) || table.label}</h1>
+    <p className="profile-byline">Source record ID {text(row.source_record_id)}</p>
+    <dl className="profile-facts">
+      <div><dt>Reported value</dt><dd>{text(row.value_raw) || 'Not reported'}</dd></div>
+      <div><dt>Unit</dt><dd>{text(row.unit) || 'Not reported'}</dd></div>
+      <div><dt>Period</dt><dd>{text(row.date) || 'Not reported'}</dd></div>
+      <div><dt>Data vintage</dt><dd>{text(row.vintage) || 'Not reported'}</dd></div>
+      {dimensions.map(([label,value]) => text(value) &&
+        <div key={label}><dt>{label}</dt><dd>{text(value)}</dd></div>)}
+    </dl>
+  </>;
+}
+
 function Overview({sections, previews, collection, table, onNavigate, onSelect}: ProfileViewProps) {
   return <div className="profile-overview">
     {sections.map(section => {
@@ -220,6 +240,8 @@ export function ProfileView(props: ProfileViewProps) {
     </div>
     {row && !grouped && table.id === 'members' ? <MemberSummary {...props} row={row}/> :
       row && !grouped && table.id === 'congress_bills' ? <BillSummary {...props} table={table} row={row}/> :
+      row && !grouped && table.family === 'cbo-data' && 'variable' in row && 'value_raw' in row ?
+        <CboObservation table={table} row={row}/> :
       <><h1>{heading}</h1>
         <p className="profile-byline">{route.filters.map(f => pretty(f.column) + ' ' + f.value).join(' · ')}</p>
         {row && !grouped && <dl className="profile-facts">{Object.entries(facts(table, row))
