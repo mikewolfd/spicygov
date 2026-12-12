@@ -27,7 +27,7 @@ const reverseLabels: Record<string,string> = {
 const previewFields: Record<string,string[]> = {
   member_terms: ['term_start','term_end','term_state','term_party','term_type','term_district'],
   congress_bills: ['title','introduced_date','sponsor_bioguide_id'],
-  committee_assignments: ['committee_name','position','chamber','congress'],
+  committee_assignments: ['committee_name','position','position_basis','chamber','congress'],
   member_votes: ['vote_date','position','chamber','roll_number'],
   house_activity_reports: ['title','date_issued'],
   bill_actions: ['action_text','action_date'],
@@ -38,7 +38,7 @@ const previewFields: Record<string,string[]> = {
   bill_summaries: ['version_code','audience'], bill_subjects: ['policy_area','subject_count'],
   roll_call_votes: ['vote_date','question','result'],
   fec_candidate_history: ['name','cycle','party','office','office_state'],
-  sam_entities: ['legal_business_name','state','registration_status'],
+  sam_entities: ['legal_business_name','state','registration_status','registration_date','registration_expiration_date'],
   scorecard_member_links: ['resolution_status','source_snapshot_id'],
   scorecard_item_links: ['resolution_status','source_snapshot_id'],
 };
@@ -111,11 +111,11 @@ export function sectionBinding(section: Section): string {
 /** Bind on the first read. All continuations use those same versions, even after Stop. */
 export async function sectionRequest(section: Section, cursor: number, pinned?: Dataset, signal?: AbortSignal): Promise<ReadRequest> {
   if (section.unavailable || (!section.filters.length && !section.connection)) throw Error('No qualified connection.');
-  const table = pinned ?? await bindLookupMembers(await ensureTableMembers(section.table, signal));
+  const table = pinned ?? await bindLookupMembers(await ensureTableMembers(section.table, signal), signal);
   signal?.throwIfAborted();
   if (!versionBound(table) || table.id !== section.table.id) throw Error('Reload the catalog to verify this publication.');
   // A continuation can skip an entire earlier file. Validate those files as well.
-  if (pinned && table.members.length > 1) await renewTableVersion(table);
+  if (pinned && table.members.length > 1) await renewTableVersion(table, signal);
   signal?.throwIfAborted();
   const fields = previewFields[table.id] ?? defaultColumns(table);
   const columns = [...new Set([...(table.recordIdentity?.columns ?? []), ...fields])]

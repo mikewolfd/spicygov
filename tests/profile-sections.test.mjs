@@ -73,3 +73,22 @@ test('a later section page refuses a target-only replacement instead of rebindin
   await assert.rejects(readPage(later),/file changed/);
   assert.equal(heads,1);
 });
+
+test('Stop interrupts version discovery and renewal before another file is checked',async t => {
+  const table = {id:'sample',columns:[{name:'id',type:'VARCHAR'}],rows:4,
+    members:[0,1,2,3].map(n=>({url:'https://example.invalid/'+n,byteSize:16,rows:1}))};
+  const section = {id:'sample',table,filters:[{column:'id',value:'1'}]};
+  let controller, requests;
+  t.mock.method(globalThis,'fetch',async (_url,init) => {
+    requests++;
+    controller.abort();
+    if(init.signal?.aborted) init.signal.throwIfAborted();
+    return new Response(null,{headers:{etag:'"sample"', 'content-length':'16'}});
+  });
+  for (const pinned of [undefined,{...table,members:table.members.map(m=>({...m,etag:'"sample"'}))}]) {
+    controller = new AbortController();
+    requests=0;
+    await assert.rejects(sectionRequest(section,0,pinned,controller.signal),{name:'AbortError'});
+    assert.equal(requests,1);
+  }
+});

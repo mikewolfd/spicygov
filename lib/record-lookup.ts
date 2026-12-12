@@ -14,12 +14,13 @@ export function completeIdentity(table:Dataset,filters:Filter[]):boolean {
     filters.every(validFilter) && new Set(filters.map(f=>f.column)).size===filters.length &&
     identity.every(c=>!!c&&table.columns.some(column=>column.name===c)&&filters.some(f=>f.column===c&&!f.values));
 }
-export async function bindLookupMembers(table:Dataset):Promise<Dataset> {
+export async function bindLookupMembers(table:Dataset, signal?: AbortSignal):Promise<Dataset> {
   const members=[];
   for(const member of table.members) {
     if(member.etag&&!member.etag.startsWith('W/')){members.push(member);continue;}
     // Pin the served version once, then use If-Match for every key and detail range.
-    const response=await fetch(member.url,{method:'HEAD',cache:'no-store'});
+    signal?.throwIfAborted();
+    const response=await fetch(member.url,{method:'HEAD',cache:'no-store',signal});
     const etag=response.headers.get('etag');
     if(!response.ok||!etag||etag.startsWith('W/')||Number(response.headers.get('content-length'))!==member.byteSize)throw new Error('This publication has no checked file version for an exact record lookup. Reload the catalog or show related records.');
     members.push({...member,etag});

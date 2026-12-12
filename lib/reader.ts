@@ -61,11 +61,11 @@ export function requiresCatalogReload(errorMessage: string | null | undefined): 
   );
 }
 
-async function remoteFile(member: Dataset['members'][number]) {
+async function remoteFile(member: Dataset['members'][number], signal?: AbortSignal) {
   const expectedEtag = member.etag?.replace(/^"|"$/g, '');
   const remote = await asyncBufferFromUrl({ url: member.url, byteLength: member.byteSize,
     ...(expectedEtag ? {requestInit: {cache: 'no-store' as RequestCache, headers: {'If-Match': `"${expectedEtag}"`}}, fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
-      const response = await fetch(input, init);
+      const response = await fetch(input, signal ? {...init, signal} : init);
       const received = response.headers.get('etag')?.replace(/^"|"$/g, '');
       const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get('content-range') ?? '');
       const requested = /^bytes=(\d+)-(\d*)$/.exec(new Headers(init?.headers).get('range') ?? '');
@@ -101,11 +101,12 @@ async function remoteFile(member: Dataset['members'][number]) {
 }
 
 /** Renew the complete population, including members absent from a cached page. */
-export async function renewTableVersion(table: Dataset): Promise<void> {
-  if (!table.members.length && table.memberManifest) table = await ensureTableMembers(table);
+export async function renewTableVersion(table: Dataset, signal?: AbortSignal): Promise<void> {
+  if (!table.members.length && table.memberManifest) table = await ensureTableMembers(table, signal);
   if (!versionBound(table)) throw new Error('This publication has no checked file version for cached records.');
   for (const member of table.members) {
-    const file = await remoteFile(member);
+    signal?.throwIfAborted();
+    const file = await remoteFile(member, signal);
     await file.slice(0, 1);
     if (!member.rows) {
       const metadata = await parquetMetadataAsync(file, {parsers:exactParsers});
