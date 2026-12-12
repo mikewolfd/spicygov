@@ -2,10 +2,11 @@
 # requires-python = ">=3.11"
 # dependencies = ["duckdb==1.5.5"]
 # ///
-"""Compare CBO and Senate veto profiles with local Parquet. Also run
+"""Compare CBO, Senate veto and Census county profiles with local Parquet. Also run
 tests/profile-release/verify.mjs for whole-release inventory and reader compatibility.
 """
 import argparse
+from collections import Counter
 from datetime import datetime
 import hashlib
 from itertools import groupby
@@ -49,9 +50,22 @@ SCOPE = ("Senate Summary of Bills Vetoed, 1789 to Present, as captured; rows are
          "time. Total = regular + pocket; overridden is a subset of regular. Disputed exclusions follow "
          "retained footnotes. No per-bill population, per-term subdivision, line-item cancellations or "
          "detail-document coverage is inferred.")
+COUNTY = "census_acs_county_observations"
+POPULATION = "population"
+INCOME = "median_household_income"
+SERIES = {POPULATION: ("persons", "B01003"), INCOME: ("USD; inflation-adjusted to vintage", "B19013")}
+# These fields corroborate the displayed cells. Keep them out of profile objects.
+COUNTY_EVIDENCE = dict.fromkeys(("dataset", "geography", "state_code", "county_code", "source_geo_id",
+                                 "variable_metadata_json"), "VARCHAR") | {
+    "estimate": "DECIMAL(38,6)", "margin_of_error": "DECIMAL(38,6)",
+}
 BATCH = {
     **{name: dict(family="cbo-data", key=["source_record_id"], fields=dict.fromkeys(BASE + extra, "VARCHAR"))
        for name, extra in DIMENSIONS.items()},
+    COUNTY: dict(family="census-acs", key=["vintage", "county_geoid", "measure"],
+                 fields={"vintage": "INTEGER"} | dict.fromkeys((
+                     "county_geoid", "measure", "name", "unit", "estimate_status", "margin_status",
+                     "estimate_raw", "margin_raw", "estimate_annotation", "margin_annotation"), "VARCHAR")),
     ADMIN: dict(family="historical-vetoes", key=["snapshot_id", "president", "years_raw"],
                 fields=dict.fromkeys(("snapshot_id", "president", "years_raw", "observed_at",
                                       "coinciding_congresses_raw", "administration_label_raw"), "VARCHAR")
@@ -128,6 +142,8 @@ TRIM = (" \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007"
 
 
 def usable(name, values):
+    if name == COUNTY:
+        values = tuple(str(v) if type(v) is int else v for v in values)
     if any(v is None or not v.strip(TRIM) or re.search(r"[\x00-\x1f\x7f]", v) for v in values):
         return False
     if sum(map(len, values)) <= 1000:
@@ -136,6 +152,39 @@ def usable(name, values):
     query = quote_plus(filters, safe="*").replace("~", "%7E")
     return (all(len(v.encode("utf-16-le")) <= 4096 for v in values)
             and len(f"/?table={name}&where={query}&view=profile") <= 16384)
+
+
+def county_observation(row):
+    geoid, measure = row["county_geoid"], row["measure"]
+    if (row["dataset"] != "acs/acs5" or row["vintage"] != 2024 or row["geography"] != "county"
+            or not re.fullmatch("[0-9]{5}", geoid) or row["state_code"] != geoid[:2]
+            or row["county_code"] != geoid[2:] or row["source_geo_id"] != "0500000US" + geoid
+            or not (row["name"] or "").strip() or measure not in SERIES):
+        raise ValueError(f"Unexpected ACS county or series for {geoid} {measure}")
+    unit, group = SERIES[measure]
+    metadata = decode((row["variable_metadata_json"] or "").encode())
+    if (row["unit"] != unit or not isinstance(metadata, dict)
+            or metadata.keys() != {group + "_001" + suffix for suffix in ("E", "EA", "M", "MA")}
+            or any(v["group"] != group for v in metadata.values())):
+        raise ValueError(f"Unexpected ACS unit or variables for {geoid} {measure}")
+
+    # No other combinations are approved for this five-year vintage.
+    status = (measure, row["estimate_status"], row["margin_status"])
+    if status not in {(POPULATION, "numeric", "numeric"), (POPULATION, "numeric", "controlled_estimate"),
+                      (INCOME, "numeric", "numeric"), (INCOME, "unavailable", "insufficient_observations")}:
+        raise ValueError(f"Unexpected ACS status for {geoid} {status}")
+    sentinels = {"controlled_estimate": ("-555555555", "*****"), "unavailable": ("-666666666", "-"),
+                 "insufficient_observations": ("-222222222", "**")}
+    for field, value in (("estimate", row["estimate"]), ("margin", row["margin_of_error"])):
+        kind = row[field + "_status"]
+        raw, annotation = row[field + "_raw"], row[field + "_annotation"]
+        if kind == "numeric":
+            valid = annotation is None and re.fullmatch("[0-9]+", raw or "") and int(raw) == value
+        else:
+            valid = value is None and (raw, annotation) == sentinels[kind]
+        if not valid:
+            raise ValueError(f"Invalid ACS {field} for {geoid} {measure}")
+    return " ".join(status)
 
 
 def veto_totals(name, fields, counts, expected):
@@ -177,13 +226,16 @@ def compare(db, table, spec, root, path, objects):
     schema = BATCH[name]["fields"]
     keys = BATCH[name]["key"]
     fields = [*keys, *(k for k in schema if k not in keys)]
-    counts = [k for k, kind in schema.items() if kind == "BIGINT"]
+    integers = [k for k, kind in schema.items() if kind in ("INTEGER", "BIGINT")]
+    evidence = COUNTY_EVIDENCE if name == COUNTY else {}
+    required = schema | evidence
     veto = name in (ADMIN, SNAPSHOT)
+    strict = "veto" if veto else "county" if name == COUNTY else None
     declared = {c["name"]: c["type"] for c in table["columns"]}
     if (spec != BATCH[name]
             or table["family"] != spec["family"] or table["recordIdentity"]["columns"] != spec["key"]
             or table["recordIdentity"]["basis"] != "declared_main_key"
-            or len(declared) != len(table["columns"]) or not schema.items() <= declared.items()):
+            or len(declared) != len(table["columns"]) or not required.items() <= declared.items()):
         raise ValueError(f"Wrong key or public fields for {name}")
 
     member, = table["members"]
@@ -205,15 +257,17 @@ def compare(db, table, spec, root, path, objects):
         if member["sha256"] != "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest():
             raise ValueError(f"Parquet checksum mismatch for {name}")
     data = db.read_parquet(str(path), hive_partitioning=False, file_row_number=True)
-    if not schema.items() <= dict(zip(data.columns, map(str, data.types))).items():
+    if not required.items() <= dict(zip(data.columns, map(str, data.types))).items():
         raise ValueError(f"Wrong Parquet field types for {name}")
 
     # Compare unique rows one table at a time. Sorting actual file rows by
     # native ID makes every duplicate visible before inspecting any output.
-    rows = data.select(", ".join((*fields, "file_row_number"))).order(", ".join((*keys, "file_row_number")))
+    rows = data.select(", ".join((*fields, *evidence, "file_row_number"))).order(", ".join((*keys, "file_row_number")))
     stats = dict(rows=0, distinct=0, prepared=0, duplicateRows=0, duplicateGroups=0, incomplete=0,
                  objects=0, bytes=0, sha256=member["sha256"], fields=fields)
     expected = {}
+    counties = {}
+    statuses = Counter()
     stream = (row for batch in iter(lambda: rows.fetchmany(1024), []) for row in batch)
     for values, group in groupby(stream, lambda row: row[:len(keys)]):
         first = next(group)
@@ -221,29 +275,39 @@ def compare(db, table, spec, root, path, objects):
         count = 1 if second is None else 2 + sum(1 for _ in group)
         stats["rows"] += count
         if not usable(name, values):
-            if veto:
-                raise ValueError(f"Incomplete veto key in {name}")
+            if strict:
+                raise ValueError(f"Incomplete {strict} key in {name}")
             stats["incomplete"] += count
             continue
         stats["distinct"] += 1
         if second is not None:
-            if veto:
-                raise ValueError(f"Duplicate veto key in {name} at rows {first[-1]}, {second[-1]}")
+            if strict:
+                raise ValueError(f"Duplicate {strict} key in {name} at rows {first[-1]}, {second[-1]}")
             stats["duplicateRows"] += count
             stats["duplicateGroups"] += 1
             stats.setdefault("firstDuplicate", dict(value=values[0], positions=[first[-1], second[-1]], rows=count))
         else:
-            expected[compact(["string:" + v for v in values])] = first[:-1]
+            if name == COUNTY:
+                row = dict(zip((*fields, *evidence), first[:-1], strict=True))
+                statuses[county_observation(row)] += 1
+                counties.setdefault(row["county_geoid"], {})[row["measure"]] = row["name"]
+            key = compact([f"number:{v}" if type(v) is int else "string:" + v for v in values])
+            expected[key] = first[:len(fields)]
     if stats["rows"] != table["rows"]:
         raise ValueError(f"Parquet row count mismatch for {name}")
     if veto:
-        stats["vetoTotals"] = veto_totals(name, fields, counts, expected)
+        stats["vetoTotals"] = veto_totals(name, fields, integers, expected)
+    if name == COUNTY:
+        if not counties or any(pair.keys() != SERIES.keys() or pair[POPULATION] != pair[INCOME]
+                               for pair in counties.values()):
+            raise ValueError("Expected matching ACS population and household income observations for each county")
+        stats.update(counties=len(counties), statuses=dict(statuses))
     for key, body in records(objects, root["roots"][name], name, stats):
         if key not in expected:
             raise ValueError(f"Unexpected or ambiguous key {name} {key}")
         row = dict(zip(fields, expected.pop(key), strict=True))
         # Python equality alone accepts e.g. true or 1.0 for a published integer 1.
-        if body != {"row": row, "counts": {}} or any(type(body["row"][k]) is not int for k in counts):
+        if body != {"row": row, "counts": {}} or any(type(body["row"][k]) is not int for k in integers):
             raise ValueError(f"Public row mismatch {name} {key}")
         stats["prepared"] += 1
     if expected:
@@ -263,6 +327,7 @@ def reconcile(snapshot, folder, objects, manifest, policy_path=POLICY):
             or root["sources"].keys() != tables.keys() or not tables.keys() <= root["roots"].keys()
             or {n for n, t in tables.items() if t["family"] == "cbo-data"} != DIMENSIONS.keys()
             or {n for n, t in tables.items() if t["family"] == "historical-vetoes"} != {ADMIN, SNAPSHOT}
+            or COUNTY not in tables
             or tables[ADMIN]["artifactDigest"] != tables[SNAPSHOT]["artifactDigest"]
             or BATCH.keys() & policy["groups"].keys()
             or any(n.partition(".")[0] in BATCH for n in root["roots"].keys() - tables.keys())
