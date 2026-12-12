@@ -63,6 +63,19 @@ test('entering a native ID, pasting a link and selecting a record agree without 
   assert.equal(fetch.mock.callCount(), 0);
 });
 
+test('fractional bill IDs and their whole-number counterparts route independently', () => {
+  for (const bill of ['30-hr-260','30-s-260','38-hr-14','40-hr-1382','41-hr-1025','41-hr-742','42-hr-189','42-hr-590']) {
+    const exact = resolveProfileInput(tables, bill + '½');
+    assert.equal(exact.kind, 'profile');
+    assert.deepEqual(exact, profileForRow(bills, {bill_id:bill + '½'}));
+    assert.deepEqual(parseProfileHref(tables, exact.href), exact);
+    assert.notEqual(exact.href, resolveProfileInput(tables, bill).href);
+  }
+  for (const invalid of ['30-s-260½½', '30-s-½', '30-s-2601/2', '30-s-260 ½', 'E000295½']) {
+    assert.equal(resolveProfileInput(tables, invalid).kind, 'choose');
+  }
+});
+
 test('compound keys have one canonical order and require all and only declared fields', () => {
   const route = profileRoute(terms, [term, member]);
   assert.deepEqual(route.filters, [member, term]);

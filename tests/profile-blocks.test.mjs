@@ -118,3 +118,22 @@ test('refuse corrupt bytes, invalid inputs and cancelled requests', async () => 
   assert.equal(await readProfileBlock('members',hash('changed'),id,load),undefined);
   assert.equal(await readProfileBlock('members',digest,id,async () => {throw Error('lost')}),undefined);
 });
+
+test('narrow labels are uniform second-level splits with terminal leaves', async () => {
+  const route = hash(id), files = new Map();
+  const store = text => {files.set(hash(text),Buffer.from(text)); return hash(text)};
+  const prefix = route.slice(0,2);
+  const directory = (p, children) =>
+    store(`{"version":2,"table":"members","prefix":"${p}","children":{${children}}}`);
+  const lookup = root => readProfileBlock('members',root,id,async digest=>files.get(digest));
+  const first = branch => directory('',`"${prefix}":"${branch}"`);
+  const narrow = terminal => `"${route[2]}":"${terminal}"`;
+  const end = store(leaf(undefined,route.slice(0,3)));
+  assert.deepEqual(await lookup(first(directory(prefix,narrow(end)))),row);
+  assert.equal(await lookup(first(directory(prefix,`"00":"${end}",${narrow(end)}`))),undefined);
+  const one = store(leaf(undefined,route[0]));
+  assert.equal(await lookup(directory('',`"${route[0]}":"${one}"`)),undefined);
+  const deep = store(leaf(undefined,route.slice(0,5)));
+  const branch = directory(route.slice(0,3),`"${route.slice(3,5)}":"${deep}"`);
+  assert.equal(await lookup(first(directory(prefix,narrow(branch)))),undefined);
+});

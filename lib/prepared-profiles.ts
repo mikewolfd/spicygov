@@ -1,4 +1,5 @@
 import type { Collection, Dataset, Filter, Row } from './catalog';
+import { canonicalKey, readProfileBlock } from './profile-blocks';
 import { parseExact } from './exact-json';
 import fields from './prepared-fields.json' with { type: 'json' };
 import { profileDisposition, profileRoute } from './profile-keys';
@@ -18,8 +19,13 @@ const index = (name: string) => name === 'term_index' || name === 'action_index'
 const shape = (value: unknown, names: string[]): value is Row =>
   object(value) && Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name));
 
-/** Both references are content hashes. Never follow a URL supplied by a prepared object. */
-async function loadObject(id: string, signal?: AbortSignal) {
+function tableRoots(value: unknown): value is Record<keyof typeof children, string> {
+  return shape(value, Object.keys(children)) && Object.values(value).every(hash);
+}
+
+/** Fetch by digest only, bounding decoded bytes even for compressed responses. */
+async function loadBytes(id: string, signal?: AbortSignal) {
+  if (!hash(id)) return;
   signal?.throwIfAborted();
   const response = await fetch('/prepared-profiles/' + id + '.json', {signal, redirect:'error'});
   if (response.status !== 200 || !response.body) return;
@@ -36,7 +42,12 @@ async function loadObject(id: string, signal?: AbortSignal) {
     bytes.set(value, length);
     length += value.length;
   }
-  const body = bytes.subarray(0, length);
+  return bytes.subarray(0, length);
+}
+
+async function loadObject(id: string, signal?: AbortSignal) {
+  const body = await loadBytes(id, signal);
+  if (!body) return;
   const sha = new Uint8Array(await crypto.subtle.digest('SHA-256', body));
   if (Array.from(sha, x => x.toString(16).padStart(2,'0')).join('') !== id) return;
   return parseExact(new TextDecoder('utf-8', {fatal:true}).decode(body), true, {maxDepth:12});
@@ -118,12 +129,8 @@ export async function readPreparedProfile(collection: Pick<Collection,'tables'|'
     if (signal?.aborted || !hash(manifest) || (id !== 'members' && id !== 'congress_bills') ||
         profileRoute(table, filters).kind !== 'profile' || filters.length !== 1) return;
     const requested = filters[0].value;
-    if (!rangeKey(requested)) return;
     const root = await loadObject(manifest, signal);
-    if (!shape(root, ['version','sources','ranges']) || root.version !== 1 ||
-        !shape(root.sources, Object.keys(fields)) || !shape(root.ranges, Object.keys(children))) return;
-    const range = shardFor(root.ranges[id], requested);
-    if (!range) return;
+    if (!object(root) || !shape(root.sources, Object.keys(fields))) return;
     const targets = children[id];
     const tables: {table: Dataset; etag: string}[] = [];
     for (const name of [id, ...targets] as const) {
@@ -133,11 +140,26 @@ export async function readPreparedProfile(collection: Pick<Collection,'tables'|'
           !object(source) || !pinned(name, matches[0], source)) return;
       tables.push({table:matches[0], etag:source.etag});
     }
-    const shard = await loadObject(range.id, signal);
-    if (!shape(shard, ['version','table','records']) || shard.version !== 1 || shard.table !== id ||
-        !object(shard.records) || !Object.hasOwn(shard.records, requested) || !Object.hasOwn(shard.records, range.start) ||
-        Object.keys(shard.records).some(k => !rangeKey(k) || k < range.start || (range.end && k >= range.end))) return;
-    const record = shard.records[requested];
+    let record: unknown;
+    if (root.version === 2) {
+      if (!shape(root, ['version','policy','sources','roots']) || root.policy !== 'member-bill-1' ||
+          !tableRoots(root.roots)) return;
+      const key = canonicalKey(['VARCHAR'], [requested]);
+      if (!key) return;
+      // Counts and ordinals must be integer tokens. Reserve one of four reads for the manifest.
+      record = await readProfileBlock(id, root.roots[id], key, loadBytes, signal,
+        {integerReferences:true, maxBlocks:3});
+    } else {
+      if (root.version !== 1 || !shape(root, ['version','sources','ranges']) ||
+          !shape(root.ranges, Object.keys(children)) || !rangeKey(requested)) return;
+      const range = shardFor(root.ranges[id], requested);
+      if (!range) return;
+      const shard = await loadObject(range.id, signal);
+      if (!shape(shard, ['version','table','records']) || shard.version !== 1 || shard.table !== id ||
+          !object(shard.records) || !Object.hasOwn(shard.records, requested) || !Object.hasOwn(shard.records, range.start) ||
+          Object.keys(shard.records).some(k => !rangeKey(k) || k < range.start || (range.end && k >= range.end))) return;
+      record = shard.records[requested];
+    }
     if (!shape(record, ['row','sections']) || !validRow(id, record.row) ||
         record.row[fields[id][0]] !== requested || !shape(record.sections, [...targets])) return;
     const sections: PreparedProfile['sections'] = {};

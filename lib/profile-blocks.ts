@@ -98,19 +98,21 @@ async function readLeaf(records: unknown[], prefix: string, key: string, signal?
 
 /** Read one path from a trusted table root. A miss or invalid block needs exact lookup. */
 export async function readProfileBlock(table: string, root: string, key: string, load: Loader,
-                                       signal?: AbortSignal): Promise<Payload | undefined> {
+                                       signal?: AbortSignal,
+                                       options: {integerReferences?: boolean; maxBlocks?: 3 | 4} = {}): Promise<Payload | undefined> {
   try {
     if (signal?.aborted || !literal(table) || !digest(root) || !validKey(key)) return;
     const route = await sha(encoder.encode(key));
     let id = root;
-    for (let depth = 0; depth <= 6; depth += 2) {
+    const maxDepth = options.maxBlocks === 3 ? 4 : 6;
+    for (let depth = 0; depth <= maxDepth;) {
       signal?.throwIfAborted();
       const raw = await load(id, signal);
       if (signal?.aborted || !(raw instanceof Uint8Array) || raw.length > maxBytes) return;
       const bytes = new Uint8Array(raw);
       if (await sha(bytes) !== id || signal?.aborted) return;
       const text = new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(bytes);
-      const block = parseExact(text, false, {maxDepth:12});
+      const block = parseExact(text, options.integerReferences, {maxDepth:12});
       const prefix = route.slice(0, depth);
       const header = `{"version":2,"table":${JSON.stringify(table)},"prefix":"${prefix}",`;
       if (!object(block) || Object.keys(block).length !== 4 || !text.startsWith(header)) return;
@@ -118,16 +120,19 @@ export async function readProfileBlock(table: string, root: string, key: string,
         return await readLeaf(block.records, prefix, key, signal);
       }
       const children = block.children;
-      if (depth === 6 || !object(children)) return;
+      if (depth === 3 || depth === maxDepth || !object(children)) return;
       // JSON.parse reorders integer-like properties ("10" can precede "0a").
       // Check the actual directory bytes against hexadecimal order.
       const labels = Object.keys(children).sort();
-      if (!labels.length || !labels.every(k => /^[0-9a-f]{2}$/.test(k) && digest(children[k]))) return;
+      // Dense second-level partitions can split on one hex digit rather than two.
+      const width = depth === 2 && labels[0]?.length === 1 ? 1 : 2;
+      if (!labels.length || !labels.every(k => k.length === width && /^[0-9a-f]+$/.test(k) && digest(children[k]))) return;
       const pairs = labels.map(k => `"${k}":"${children[k]}"`).join(',');
       if (text !== header + '"children":{' + pairs + '}}') return;
-      const label = route.slice(depth, depth + 2);
+      const label = route.slice(depth, depth + width);
       const child = children[label];
       if (!Object.hasOwn(children, label) || !digest(child)) return;
+      depth += width;
       id = child;
     }
   } catch {
