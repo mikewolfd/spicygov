@@ -55,6 +55,30 @@ function fixture(t, id='members') {
       ['/prepared-profiles/'+sha(manifest)+'.json', mock.manifestBody ?? manifest]]);
     return readPreparedProfile({tables,joins},table,[{column:fields[id][0],value}],mock.pin ?? sha(manifest),signal);
   };
+  // Build a pinned v2 path independently of the production key and routing helpers.
+  mock.readV2 = (value=key, signal, widths=[2,1]) => {
+    files = new Map();
+    const put = text => {
+      const digest = sha(text);
+      files.set('/prepared-profiles/'+digest+'.json', text);
+      return digest;
+    };
+    const encoded = JSON.stringify(['string:'+value]);
+    const route = sha(encoded);
+    let depth = widths.reduce((a,b)=>a+b,0);
+    const leaf = {version:2, table:id, prefix:route.slice(0,depth), records:[[encoded,record]]};
+    const text = mock.leafText?.(JSON.stringify(leaf)) ?? JSON.stringify(leaf);
+    let next = put(text);
+    if (mock.payload) files.set('/prepared-profiles/'+next+'.json',mock.payload);
+    for (const width of [...widths].reverse()) {
+      const label = route.slice(depth-width,depth);
+      depth -= width;
+      next = put(JSON.stringify({version:2,table:id,prefix:route.slice(0,depth),children:{[label]:next}}));
+    }
+    const roots = {members:sha('other'),congress_bills:sha('other'),[id]:next};
+    const manifest = put(JSON.stringify({version:2,policy:'member-bill-1',sources,roots,...mock.override}));
+    return readPreparedProfile({tables,joins},table,[{column:fields[id][0],value}],manifest,signal);
+  };
   return mock;
 }
 
@@ -149,4 +173,75 @@ test('disabled pilot and pre-cancelled lookup never start a request', async t=>{
   f.pin='../other';
   assert.equal(await f.read(),undefined);
   assert.deepEqual(f.requests,[]);
+});
+
+
+test('v2 verifies split paths and restores lossless ordinals before showing a member', async t=>{
+  const f=fixture(t);
+  for (const widths of [[2],[2,1],[2,2]]) {
+    f.requests.length=0;
+    assert.deepEqual(await f.readV2(memberId,undefined,widths),expected(f.record));
+    assert.equal(f.requests.filter(u=>u.endsWith('.json')).length,widths.length+2);
+    assert.deepEqual(f.requests.slice(-3),['members','member_terms','congress_bills'].map(name=>f.root.sources[name].url));
+  }
+  f.requests.length=0;
+  assert.equal(await f.readV2(memberId,undefined,[2,2,2]),undefined);
+  assert.ok(f.requests.length<=4);
+});
+
+test('v2 retains the exact fractional bill key and its action reference',async t=>{
+  const f=fixture(t,'congress_bills');
+  const key='30-hr-260½';
+  f.record.row.bill_id=f.record.sections.bill_actions.rows[0].bill_id=key;
+  const result=await f.readV2(key);
+  assert.deepEqual(result,expected(f.record));
+  assert.equal(profileForRow(f.tables.find(t=>t.id==='bill_actions'),result.sections.bill_actions.rows[0]).kind,'profile');
+  assert.equal(await f.readV2('30-hr-260'),undefined);
+  assert.equal(await f.read(key),undefined);
+});
+
+test('v2 requires an exact pinned policy, valid block roots and an uncancelled request', async t=>{
+  const f=fixture(t);
+  assert.equal(await f.readV2(memberId,AbortSignal.abort()),undefined);
+  assert.deepEqual(f.requests,[]);
+  for (const override of [{version:3},{policy:'member-bill-2'}, {extra:true},
+    {roots:{members:'https://example.org/',congress_bills:'a'.repeat(64)}}]) {
+    f.override=override;
+    f.requests.length=0;
+    assert.equal(await f.readV2(),undefined);
+    assert.equal(f.requests.length,1);
+  }
+});
+
+for (const name of ['new child condition','new key normalization','other member','other sponsor',
+  'impossible count','unapproved field','inactive join','drifted file','drifted generation','truncated HEAD']) {
+  test('v2 defers on '+name,async t=>{
+    const f=fixture(t);
+    invalid[name](f);
+    assert.equal(await f.readV2(),undefined);
+  });
+}
+
+test('v2 rejects fractional ordinals, oversized decoded blocks, corrupt bytes and stale child versions', async t=>{
+  const f=fixture(t);
+  f.leafText=s=>s.replace('"term_index":0','"term_index":1.0000000000000001');
+  assert.equal(await f.readV2(),undefined);
+  f.leafText=s=>s+' '.repeat(256*1024);
+  assert.equal(await f.readV2(),undefined);
+  f.leafText=undefined;
+  f.payload='{}';
+  assert.equal(await f.readV2(),undefined);
+  assert.ok(!f.requests.some(u=>u.endsWith('.parquet')));
+  f.payload=undefined;
+  f.head=url=>url.endsWith('member_terms.parquet') ?
+    new Response(null,{headers:{etag:'"v2"','content-length':'123'}}) : undefined;
+  assert.equal(await f.readV2(),undefined);
+});
+
+test('v2 drops a late success after cancellation during source checks', async t=>{
+  const f=fixture(t);
+  const controller=new AbortController();
+  f.head=()=>{ controller.abort(); };
+  assert.equal(await f.readV2(memberId,controller.signal),undefined);
+  assert.ok(controller.signal.aborted);
 });

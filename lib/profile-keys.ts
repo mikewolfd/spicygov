@@ -159,7 +159,8 @@ export function parseProfileHref(tables: Dataset[], input: string): ProfileRoute
 
 const formats = [
   {id: 'members', column: 'bioguide_id', pattern: /^[A-Z]\d{6}$/},
-  {id: 'congress_bills', column: 'bill_id', pattern: new RegExp(`^(?:${grammar.billIdentity})$`)},
+  // Historical fractions belong to the profile ID. Keep publisher link syntax separate.
+  {id: 'congress_bills', column: 'bill_id', pattern: new RegExp(`^(?:${grammar.billIdentity})½?$`)},
 ];
 
 /** Unknown or overlapping formats require explicit dataset selection, never a search across tables. */
