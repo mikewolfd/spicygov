@@ -31,5 +31,6 @@ test('preserve order, disposition, warnings and independent byte and row limits 
 test('refuse repeated IDs and unreconciled member totals', () => {
   const first = table('a',2,3);
   assert.throws(() => inventory(JSON.stringify({tables:[first,first]})), /duplicate/);
+  assert.throws(() => inventory(JSON.stringify({tables:[{...first, memberCount:2}]})), /member/);
   assert.throws(() => inventory(JSON.stringify({tables:[{...first, rows:3}]})), /member/);
 });

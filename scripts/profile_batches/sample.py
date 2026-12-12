@@ -10,6 +10,7 @@ import re
 import sys
 from urllib.parse import urlsplit
 
+import pyarrow as pa
 import pyarrow.parquet as pq
 
 HOST = "data.spicygov.ai"
@@ -104,21 +105,32 @@ def sample(table, local, remote, budget, extra_bytes, limit=MAX_FILE_BYTES):
         raise ValueError("No member has five rows")
     member = next((m for m in files if m["sha256"] in local), files[0])
     path = local.get(member["sha256"])
-    if path:
-        with Path(path).open("rb") as f:
-            if ("sha256:" + hashlib.file_digest(f, "sha256").hexdigest() != member["sha256"]
-                    or f.seek(0, 2) != member["byteSize"]):
-                raise ValueError("Retained file mismatch")
-    elif not remote:
+    digest, family, name = table["artifactDigest"], table["family"], table["id"]
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest or "") or not re.fullmatch(
+            r"sha256:[0-9a-f]{64}", member["sha256"] or ""):
+        raise ValueError("Missing generation or file digest")
+    prefix = f"https://{HOST}/generations/{family}/{digest[7:]}/{name}"
+    if member["url"] != prefix + ".parquet" and not member["url"].startswith(prefix + "/"):
+        raise ValueError("Member outside the selected table generation")
+    if not path and not remote:
         raise ValueError("No retained match and remote reads disabled")
     receipt = dict(id=table["id"], artifactDigest=table["artifactDigest"], member=member["sha256"],
                    basis="full-file-hash" if path else "conditional-ranges")
     keys = [field["name"] for field in table["key"]]
     with closing(open(path, "rb") if path else Ranges(member, budget, limit)) as source:
+        if path:
+            if ("sha256:" + hashlib.file_digest(source, "sha256").hexdigest() != member["sha256"]
+                    or source.seek(0, 2) != member["byteSize"]):
+                raise ValueError("Retained file mismatch")
+            source.seek(0)
         with pq.ParquetFile(source, pre_buffer=False) as pf:
             meta = pf.metadata
             if meta.num_rows != member["rows"] or not set(keys).issubset(pf.schema_arrow.names):
                 raise ValueError("Published row count or key does not match footer")
+            kinds = {"BIGINT": pa.int64(), "INTEGER": pa.int32(), "VARCHAR": pa.string(), "DATE": pa.date32()}
+            for field in table["key"]:
+                if pf.schema_arrow.field(field["name"]).type != kinds.get(field["type"]):
+                    raise ValueError("Key type mismatch or unsupported type")
             choices = []
             for i in range(meta.num_row_groups):
                 group = meta.row_group(i)
@@ -138,6 +150,8 @@ def sample(table, local, remote, budget, extra_bytes, limit=MAX_FILE_BYTES):
             receipt.update(rowGroup=index, groupRows=group.num_rows, groups=meta.num_row_groups,
                            widest=widest.path_in_schema, columnBytes=widest.total_uncompressed_size)
             batch = next(pf.iter_batches(batch_size=5, row_groups=[index], columns=keys, use_threads=False))
+            if batch.nbytes > MIB:
+                raise ValueError("Decoded sample exceeds one MiB")
             if batch.num_rows != 5:
                 raise ValueError("Short key sample")
             receipt["rows"] = [dict(key=[None if row[k] is None else str(row[k]) for k in keys],

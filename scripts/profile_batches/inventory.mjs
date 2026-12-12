@@ -24,6 +24,7 @@ export function inventory(data) {
     if (!id || ids.has(id) || !family) throw Error('Missing or duplicate table identity ' + id);
     ids.add(id);
     if (!count(rows) || !count(bytes) || !members.length ||
+        (table.memberCount !== undefined && table.memberCount !== members.length) ||
         members.some(m => !m.url || !count(m.rows) || !count(m.byteSize)) ||
         new Set(members.map(m => m.url)).size !== members.length ||
         members.reduce((n, m) => n + m.rows, 0) !== rows ||

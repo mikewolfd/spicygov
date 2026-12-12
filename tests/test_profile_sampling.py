@@ -74,17 +74,34 @@ class Sampling(unittest.TestCase):
         with Ranges(self.file,[10],limit=1) as f, self.assertRaises(ValueError):
             f.read(2)
 
+    def test_dictionary_expansion_is_bounded_before_python_conversion(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)/'huge.parquet'
+            pq.write_table(pa.table({'id':['x'*300000]*5}),path)
+            digest = 'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()
+            member = dict(url=f'https://data.spicygov.ai/generations/family/{digest[7:]}/huge.parquet',
+                          byteSize=path.stat().st_size,rows=5,sha256=digest)
+            table = dict(id='huge',family='family',artifactDigest=digest,members=[member],
+                         key=[{'name':'id','type':'VARCHAR'}])
+            with self.assertRaises(ValueError):
+                sample(table,{digest:path},True,[0],0)
+
     def test_reuse_checks_hash_and_preserves_nulls_and_large_integers(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d)/'fixture.parquet'
             pq.write_table(pa.table({'seq':[None,2**55,2,3,4], 'private':['hidden']*5}),path)
             digest = 'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()
-            member = dict(url=url,byteSize=path.stat().st_size,rows=5,sha256=digest)
-            table = dict(id='fixture',artifactDigest=digest,members=[member],key=[{'name':'seq','type':'BIGINT'}])
+            member = dict(url=f'https://data.spicygov.ai/generations/family/{digest[7:]}/fixture.parquet',
+                          byteSize=path.stat().st_size,rows=5,sha256=digest)
+            table = dict(id='fixture',family='family',artifactDigest=digest,members=[member],key=[{'name':'seq','type':'BIGINT'}])
             r = sample(table,{digest:path},True,[0],128)
             self.assertEqual(r['rows'][0]['key'],[None])
             self.assertEqual(r['rows'][1]['key'],[str(2**55)])
             self.assertNotIn('hidden', str(r))
+            with self.assertRaises(ValueError):
+                sample(dict(table,id='other'),{digest:path},True,[0],0)
+            with self.assertRaises(ValueError):
+                sample(dict(table,key=[{'name':'seq','type':'VARCHAR'}]),{digest:path},True,[0],0)
             member['rows'] = 6
             with self.assertRaises(ValueError):
                 sample(table,{digest:path},True,[0],0)
