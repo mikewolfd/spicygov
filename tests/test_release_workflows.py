@@ -37,9 +37,12 @@ class Conditions(unittest.TestCase):
         for operation in ('upload_only','deploy_forward','restore_prior'):self.assertIn(operation,retained)
         self.assertIn('preflight --binding',retained)
         self.assertIn('--artifact-tar',retained)
-        self.assertIn('--artifact-tar-sha256-file',retained)
+        self.assertNotIn('--artifact-tar-sha256',retained)  # Recheck every member of the final GNU tar.
+        self.assertIn('--artifact-tar "$RUNNER_TEMP/pages-standard/artifact.tar"',retained)
+        self.assertIn('path: ${{ runner.temp }}/pages-standard/artifact.tar',retained)
         self.assertNotIn('actions/download-artifact',retained)
-        self.assertNotIn('tar --extract',retained)
+        self.assertIn('tar --format=gnu --dereference --hard-dereference',retained)
+        self.assertIn('--create --file "$RUNNER_TEMP/pages-standard/artifact.tar" .',retained)
 
     def test_active_workflows_read_no_backend_or_secret_env(self):
         for name in ('deploy-pages.yml','ci.yml'):
