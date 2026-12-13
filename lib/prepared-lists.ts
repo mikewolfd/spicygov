@@ -63,7 +63,7 @@ function minutes(date:string, day:string) {
   if (!filterKey(day,'DATE')) return;
   const [year,month,number] = day.split('-');
   const name = months[Number(month)-1];
-  if (date===Number(number)+'-'+name.slice(0,3)+'-'+year) return -1;
+  if (date.toUpperCase()===Number(number)+'-'+name.slice(0,3).toUpperCase()+'-'+year) return -1;
   const match = /^([A-Za-z]+) (\d{1,2}), (\d{4})(?:, +(0?[1-9]|1[0-2]):([0-5]\d) (AM|PM))?$/.exec(date);
   if (!match || match[1]!==name || Number(match[2])!==Number(number) || match[3]!==year) return;
   return match[4] ? Number(match[4])%12*60+Number(match[5])+(match[6]==='PM'?720:0) : -1;
