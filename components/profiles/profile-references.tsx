@@ -4,14 +4,10 @@ import {profileRoute, profileScopes, type ProfileRoute} from '../../lib/profile-
 import {displayFilter} from '../../lib/profile-key-rules';
 import {profileLinks} from '../../lib/profile-links';
 import type {NavigateProfile} from '../../lib/profile-types';
-import {ProfileLink, technicalKey, text} from './record-links';
+import {opaqueIdentifier, ProfileLink, technicalKey, text} from './record-links';
 import {billLabel, isBillId} from '../../lib/measure-label';
 
 type Reference = {href: string; label: string; role: string};
-
-export function opaqueIdentifier(value: string) {
-  return /sha256:|%[0-9a-f]{2}|^[0-9a-f-]{32,}$/i.test(value);
-}
 
 export function measureReference({column,value}: Filter) {
   if (column === 'bill_id' && isBillId(value)) return billLabel(value);

@@ -178,7 +178,11 @@ export function profileSections(collection: Collection, route: ProfileRoute, row
     });
   }
   const priority = Object.keys(labels);
-  const rank = (s: Section) => priority.includes(s.id) ? priority.indexOf(s.id) : priority.length;
+  if (source.id === 'members') priority.splice(priority.indexOf('amendments')+1,0,'scorecard_member_links');
+  const rank = (s: Section) => {
+    const i=priority.indexOf(s.table.id==='scorecard_member_links' ? s.table.id : s.id);
+    return i<0 ? priority.length : i;
+  };
   const ids = new Set<string>(), conflicts = new Set<string>();
   for (const {id} of sections) {
     if (ids.has(id)) conflicts.add(id);

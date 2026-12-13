@@ -6,12 +6,13 @@ import { isPreparedList } from '../../lib/prepared-tables';
 import { requiresCatalogReload } from '../../lib/reader';
 import { makeHref } from '../../lib/explorer-location';
 import { CountySummary } from './county-summary';
-import { measureReference, opaqueIdentifier, ProfileReferences } from './profile-references';
+import { measureReference, ProfileReferences } from './profile-references';
 import { amendmentLabel, billLabel, isBillId } from '../../lib/measure-label';
 import {displayFilter,legacyCboTable} from '../../lib/profile-key-rules';
 import { profileForRow, profileRoute } from '../../lib/profile-keys';
 import type { ProfileViewProps } from '../../lib/profile-types';
-import { chamber, committeeRole, joined, ProfileLink, RecordLink, recordTitle, registrationSummary, relatedHref, technicalKey, text } from './record-links';
+import { ScorecardSummary } from './scorecard-results';
+import { opaqueIdentifier, chamber, committeeRole, joined, ProfileLink, RecordLink, recordTitle, registrationSummary, relatedHref, technicalKey, text } from './record-links';
 
 function publicationLabel(date: unknown) {
   return (validDate(date) ? 'Published ' : '') + publicationDate(date);
@@ -174,7 +175,7 @@ function Connections(props: ProfileViewProps) {
       {section.unavailable && <p>{section.unavailable}</p>}
     </div>;
   });
-  const visible = 6;
+  const visible = props.table?.id==='members' && ordered[6]?.table.id==='scorecard_member_links' ? 7 : 6;
   return <section className="profile-related" aria-label="Related records">
     {showChoices && <div className="profile-choices">
       {props.previews && <button type="button" aria-pressed={!page} onClick={() => onSelect('')}>Overview</button>}
@@ -295,6 +296,8 @@ export function ProfileView(props: ProfileViewProps) {
         : !busy && <button className="profile-btn" onClick={incomplete ? onContinue : onRetry}>{incomplete ? 'Continue checking' : 'Retry'}</button>}
     </div>;
   }
+  const isScore = ['scorecards','scorecard_members','scorecard_items','scorecard_member_ratings',
+    'scorecard_member_item_results'].includes(table.id);
   const session = row && !grouped && table.id === 'congress_sessions' && row.congress != null && row.session != null;
   const datedStatus = !grouped && row && ((table.id === 'members' && row.roster === 'current') ||
     (table.id === 'committees' && row.is_current != null));
@@ -321,7 +324,8 @@ export function ProfileView(props: ProfileViewProps) {
       {!grouped && <ProfileLink href={detail} onNavigate={onNavigate}>View record <ArrowUpRight size={15}/></ProfileLink>}
       <CopyLink href={exact.href}/>
     </div>
-    {row && !grouped && table.id === 'members' ? <MemberSummary {...props} row={row}/> :
+    {row && !grouped && isScore ? <ScorecardSummary table={table} row={row}/> :
+      row && !grouped && table.id === 'members' ? <MemberSummary {...props} row={row}/> :
       row && !grouped && table.id === 'congress_bills' ? <BillSummary {...props} table={table} row={row}/> :
       row && !grouped && table.id === 'census_acs_county_observations' ? <CountySummary row={row}/> :
       row && !grouped && (table.id === 'historical_veto_administrations' || table.id === 'historical_veto_snapshots') ?
@@ -334,9 +338,10 @@ export function ProfileView(props: ProfileViewProps) {
       </>}
     {datedStatus && <p className="profile-muted">{publicationLabel(table.published)}</p>}
     {tableMetadataMessage(table.metadataState) && <p className="profile-muted">{tableMetadataMessage(table.metadataState)}</p>}
+    {isScore && <Connections {...props}/>}
     {row && !grouped && <ProfileReferences collection={props.collection} table={table} row={row}
       current={route.href} onNavigate={onNavigate}/>}
-    <Connections {...props}/>
+    {!isScore && <Connections {...props}/>}
     <Evidence table={table} keys={exact.filters} onNavigate={onNavigate}
       detail={!grouped && (props.previews || props.preparedTable) ? detail : undefined}/>
   </article>;
