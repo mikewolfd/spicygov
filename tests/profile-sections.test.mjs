@@ -45,6 +45,9 @@ test('reverse scorecard links retain the recorded resolution guard',async () => 
   assert.equal(request.navigation,navigation);
   assert.deepEqual(request.connection,{id:navigation.id,target:0,values:['E000295']});
   assert.deepEqual(request.filters,[]);
+  // Only scorecard lists are read whole for grouping. The scan cap is unchanged.
+  assert.deepEqual([request.limit,request.maxScanRows],[500,250000]);
+  assert.equal((await sectionRequest(profileSections(collection,route,row)[0],0)).limit,10);
   assert.equal(profileSections({...collection,joins:[],navigation:[{...navigation,candidates:true}]},route,row).length,0);
 });
 

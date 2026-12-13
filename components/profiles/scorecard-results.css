@@ -3,3 +3,6 @@
 .profile-rating { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 14px; margin:6px 0; font-weight:400; }
 .profile-rating strong { color:var(--foreground); font-size:1.2em; }
 .profile-score-source { font-size: .87em; }
+.profile-group { border-top: 1px solid var(--border); }
+.profile-group > summary { padding: 12px 0; font-weight: 600; color: var(--primary); cursor: pointer; }
+.profile-group[open] > summary { color: var(--foreground); }

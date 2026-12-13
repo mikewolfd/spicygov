@@ -1,7 +1,8 @@
 import {createContext, useContext, useEffect, useState, type ReactNode} from 'react';
 import type {Collection, Dataset, Row} from '../../lib/catalog';
 import type {NavigateProfile} from '../../lib/profile-types';
-import {loadScores, ratingValue, scorecardItemTitle, scoreRequest, scoreVersions, type ScoreData} from '../../lib/scorecard-results';
+import {loadScores, ratingValue, resolvedResult, scorecardItemTitle, scoreRequest, scoreVersions, type ScoreData} from '../../lib/scorecard-results';
+import {loadEditions} from '../../lib/scorecard-editions';
 import {profileLinks} from '../../lib/profile-links';
 import {ProfileLink} from './profile-link';
 
@@ -21,8 +22,10 @@ export function ScoreProvider({collection,table,section,row,children}:{
     if (!pin || !kind || !id) return;
     const controller=new AbortController();
     const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(4000)]);
-    loadScores(pin,versions,{kind,id},signal).catch(()=>undefined).then(data=>{
-      if (!controller.signal.aborted) set({binding,data});
+    // Edition periods only arrange a subject's list. Scores still show when that read fails.
+    const editions=kind==='editions' ? undefined : loadEditions(collection,signal).catch(()=>undefined);
+    Promise.all([loadScores(pin,versions,{kind,id},signal).catch(()=>undefined),editions]).then(([data,editions])=>{
+      if (!controller.signal.aborted) set({binding,data:data && {...data,editions}});
     });
     return ()=>controller.abort();
   },[binding,pin,versions,kind,id]);
@@ -43,6 +46,7 @@ function rating(card:unknown,r:Row) {
     (card==='ila:api-details' && metric.startsWith('leaderboard:lifetime:'));
   const annual=card==='ila:api-details' && /^(?:allScores|scores):202[2-5]:/.test(metric);
   const unavailable=annual && status==='1';
+  const lifetime=/life ?time|career|cumulative/i.test(label(r.name)+' '+label(r.period));
   const note=threshold && status==='false' ? 'Did not meet the publisher’s threshold' :
     threshold && status==='true' ? 'Meets the publisher’s threshold' :
     annual && status==='0' ? 'Publisher marked this value as applicable' :
@@ -52,6 +56,7 @@ function rating(card:unknown,r:Row) {
     <strong>{unavailable ? 'N/A' : value || 'No value published'}</strong>
     {unavailable ? value && <span>Reported value {value}</span> : note && <span>{note}</span>}
     {label(r.rank) && <span>Rank {label(r.rank)}</span>}
+    {lifetime && <span>Not limited to one session</span>}
   </div>;
 }
 
@@ -73,14 +78,6 @@ function Ratings({card,ratings}:{card:unknown; ratings:Row[]}) {
 
 export const resultTables=new Set(['scorecard_member_links','scorecard_item_links','scorecard_member_ratings',
   'scorecard_member_item_results','scorecard_action_comparisons','scorecard_metric_items']);
-function resolvedResult(data:Result,row:Row) {
-  if (!data || data==='loading' || row.resolution_status!=='resolved') return;
-  if (data.kind==='members' && data.id===row.bioguide_id)
-    return data.rows.find(r=>r.scorecard_id===row.scorecard_id && r.publisher_member_key===row.publisher_member_key);
-  if ((data.kind==='bills' && data.id===row.bill_id) || (data.kind==='votes' && data.id===row.vote_id))
-    return data.rows.find(r=>r.scorecard_id===row.scorecard_id && r.item_id===row.item_id && r.reference_id===row.reference_id);
-}
-
 function details(data:Result,row:Row) {
   const ed=data && data!=='loading' && data.kind==='editions' && data.id===row.scorecard_id ? data.rows[0] : undefined;
   const find=(group:string,key:string) => (ed?.[group] as Row[]|undefined)?.find(v=>v[key]===row[key]);
@@ -109,6 +106,7 @@ export function ScorecardRow({table,row,collection,evidence,onNavigate,origin}:{
       return <li>{link(evidence,join(field('Match status',row.resolution_status),target)||'Match evidence')}</li>;
     }
     const r=resolvedResult(data,row);
+    const basis=data && data!=='loading' ? data.editions?.get(label(row.scorecard_id))?.basis : undefined;
     const dest=isMember?'scorecard_members':'scorecard_items';
     const route=evidence && profileLinks(collection,table)?.field(row,isMember?'publisher_member_key':'item_id');
     const href=route && route.kind==='profile' && route.id===dest ? route.href : undefined;
@@ -119,7 +117,7 @@ export function ScorecardRow({table,row,collection,evidence,onNavigate,origin}:{
       {isMember ? <Ratings card={r.scorecard_id} ratings={r.ratings as Row[]}/> :
         <><p><strong>{label(r.title)||label(r.roll)||'Scored action'}</strong></p><p>{join(r.kind,r.date)}</p>
           <p>{field('Publisher position on this item ·',r.position)||'No position stated for this item.'}</p></>}
-      {evidence && <p className="profile-score-source">{link(evidence,'View match evidence')}</p>}
+      {(basis || evidence) && <p className="profile-score-source">{basis}{basis && evidence && ' · '}{evidence && link(evidence,'View match evidence')}</p>}
     </li>;
   }
   const {ed,item,person,metric}=details(data,row);

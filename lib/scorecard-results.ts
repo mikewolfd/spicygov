@@ -2,10 +2,11 @@ import {uniqueTables, type Collection, type Row} from './catalog';
 import {parseExact} from './exact-json';
 import {hash, preparedBase, scorecardBody, sha256, shape} from './prepared-objects';
 import {object} from './publication-evidence';
+import type {Period} from './scorecard-editions';
 
 type Kind = 'members' | 'bills' | 'votes' | 'editions';
 export type ScoreRequest = {kind:Kind; id:string};
-export type ScoreData = ScoreRequest & {rows: Row[]};
+export type ScoreData = ScoreRequest & {rows: Row[]; editions?: Map<string,Period>};
 const sources = ['scorecards','scorecard_members','scorecard_member_links','scorecard_member_ratings',
   'scorecard_metrics','scorecard_items','scorecard_item_links'];
 
@@ -83,6 +84,15 @@ export async function loadScores(pin:string, versions:string, target:ScoreReques
   if (!shape(file,['kind','id','rows']) || file.kind!==target.kind || file.id!==target.id ||
       !validRows(target.kind,file.rows)) return;
   return {...target,rows:file.rows as Row[]};
+}
+
+/** The verified result for one reader row. Only an exact resolved match to the selected subject counts. */
+export function resolvedResult(data:ScoreData|'loading'|undefined, row:Row) {
+  if (!data || data==='loading' || row.resolution_status!=='resolved') return;
+  if (data.kind==='members' && data.id===row.bioguide_id)
+    return data.rows.find(r=>r.scorecard_id===row.scorecard_id && r.publisher_member_key===row.publisher_member_key);
+  if ((data.kind==='bills' && data.id===row.bill_id) || (data.kind==='votes' && data.id===row.vote_id))
+    return data.rows.find(r=>r.scorecard_id===row.scorecard_id && r.item_id===row.item_id && r.reference_id===row.reference_id);
 }
 
 export function ratingValue(value:unknown, unit:unknown) {

@@ -2,18 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {build} from 'esbuild';
 import {createElement as h} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 
 const {outputFiles}=await build({stdin:{resolveDir:process.cwd(),contents:`
   export * from './lib/scorecard-results';
+  export * from './lib/scorecard-editions';
   export * from './components/profiles/scorecard-results';
   export {recordTitle} from './components/profiles/record-links';`},
   bundle:true,platform:'node',format:'cjs',external:['react','react/jsx-runtime'],write:false});
 const mod={exports:{}};
 new Function('require','module','exports',outputFiles[0].text)(createRequire(import.meta.url),mod,mod.exports);
-const {scoreVersions,loadScores,scoreRequest,ratingValue,Scores,ScorecardRow,recordTitle}=mod.exports;
+const {editionPeriod,loadEditions,scoreSections,scoreVersions,loadScores,scoreRequest,ratingValue,Scores,ScorecardRow,recordTitle}=mod.exports;
 const ids=['scorecards','scorecard_members','scorecard_member_links','scorecard_member_ratings',
   'scorecard_metrics','scorecard_items','scorecard_item_links'];
 const sha='sha256:'+'a'.repeat(64);
@@ -143,4 +145,74 @@ test('remote releases read scorecards from the prepared object store and check t
   assert.deepEqual(await load(),data);
   files.set(base+sum(payload)+'.json',payload+' ');
   assert.equal(await load(),undefined);
+});
+
+test('place an edition by its stated Congress, else by an uncontradicted edition year, never by title or ID',()=>{
+  const place=(congress_text,year_text,timespan_text,periods=[])=>editionPeriod({scorecard_id:'x:117',congress_text,year_text,timespan_text,periods}).congress;
+  assert.equal(place('118'),118);
+  assert.equal(place('118TH CONGRESS'),118);
+  assert.equal(place('118','2025','January 3, 2023 to January 3, 2025'),118);
+  assert.equal(place('117',null,null,[{congress_text:'118'},{congress_text:'117'}]),117);
+  assert.deepEqual(editionPeriod({year_text:'2023'}),{congress:118,basis:'Placed by edition year 2023'});
+  assert.equal(place(null,'2026','Notes as of 9/15/26'),119);
+  assert.equal(place(null,'1997','Jan - Aug 1997',[{year_text:'1997'}]),105);
+  assert.equal(place(null,'2026',null,[{congress_text:'118'},{congress_text:'119'}]),undefined);
+  assert.equal(place(null,'2016','over the past eight years'),undefined);
+  assert.equal(place(null,'2009','May 2007 and September 2009'),undefined);
+  assert.equal(place(null,'2010','111th Congress 1st session 2009'),undefined);
+  assert.equal(place('109th and 110th'),undefined);
+  assert.equal(place(null,'2025-2026'),undefined);
+  assert.deepEqual(editionPeriod({timespan_text:'LIFETIME'}),{basis:'Publisher period: LIFETIME'});
+  assert.deepEqual(editionPeriod({}),{basis:'No single Congress stated'});
+});
+
+test('read edition periods only from the selected, digest-checked scorecards file',async t=>{
+  const bytes=readFileSync('tests/fixtures/scorecard-editions.parquet'), signal=new AbortController().signal;
+  const file={url:'https://data.spicygov.ai/scorecards.parquet',rows:5,byteSize:bytes.length,sha256:'sha256:'+sum(bytes)};
+  const tables=(change={},member={})=>({tables:[{id:'scorecards',metadataState:'current',members:[{...file,...member}],...change}],joins:[]});
+  const mock=t.mock.method(globalThis,'fetch',async()=>new Response(bytes));
+  const editions=await loadEditions(tables(),signal);
+  assert.deepEqual([...editions].map(([id,p])=>[id,p.congress]),[['aauw:118-final',118],['nfib:118-final',118],
+    ['afge:2023',118],['ajp_action:2026',undefined],['food_policy_action:lifetime',undefined]]);
+  assert.equal(mock.mock.callCount(),1);
+  for (const stale of [tables({},{sha256:sha}),tables({},{rows:4}),tables({},{byteSize:bytes.length-1})])
+    assert.equal(await loadEditions(stale,signal),undefined);
+  const before=mock.mock.callCount();
+  for (const unread of [tables({metadataState:'older-publication'}),tables({recordsAvailable:false}),
+    tables({members:[file,file]}),tables({},{sha256:undefined}),{tables:[],joins:[]}])
+    assert.equal(await loadEditions(unread,signal),undefined);
+  assert.equal(mock.mock.callCount(),before);
+});
+
+test('group a complete list by Congress newest first, publishers in order, and leave a partial page alone',()=>{
+  const link=(scorecard_id,status='resolved')=>({scorecard_id,publisher_member_key:'k',resolution_status:status,bioguide_id:target.id});
+  const score=(scorecard_id,publisher)=>({scorecard_id,publisher_member_key:'k',publisher,edition:'e',ratings:[]});
+  const rows=[link('z:117'),link('life'),link('stale'),link('b:2026'),link('a:119'),link('open','unresolved'),link('a:117')];
+  const editions=new Map([['z:117',{congress:117}],['life',{}],['stale',{congress:119}],['b:2026',{congress:119}],
+    ['a:119',{congress:119}],['a:117',{congress:117}]]);
+  const scores={...target,editions,rows:[score('z:117','Zeta'),score('life','Life'),score('b:2026','beta'),score('a:119','Alpha'),score('a:117','Alpha')]};
+  const page={id:'s',status:'ready',done:true,hasPrevious:false,progress:0,rows};
+  assert.deepEqual(scoreSections('scorecard_member_links',page,scores),[
+    {key:'119',title:'119th Congress · 2025–2026',items:[4,3]},
+    {key:'117',title:'117th Congress · 2021–2022',items:[6,0]},
+    {key:'0',title:'No single Congress',items:[1]},
+    {key:'-1',title:'Not verified for this publication',items:[2,5]}]);
+  for (const partial of [{...page,done:false},{...page,hasPrevious:true},{...page,status:'loading'},{...page,rows:[]}])
+    assert.equal(scoreSections('scorecard_member_links',partial,scores),undefined);
+  assert.equal(scoreSections('scorecard_member_links',page,{...scores,editions:undefined}),undefined);
+  assert.equal(scoreSections('scorecard_member_links',page,'loading'),undefined);
+  assert.equal(scoreSections('scorecard_member_ratings',page,scores),undefined);
+  const items={kind:'bills',id:'119-hr-1',editions,rows:[{scorecard_id:'a:119',item_id:'i',reference_id:'r',publisher:'Alpha',edition:'e',title:'t'}]};
+  const item={scorecard_id:'a:119',item_id:'i',reference_id:'r',resolution_status:'resolved',bill_id:'119-hr-1'};
+  assert.deepEqual(scoreSections('scorecard_item_links',{...page,rows:[item]},items).map(s=>[s.key,s.items]),[['119',[0]]]);
+});
+
+test('show how an edition was placed and mark a lifetime result inside a session list',()=>{
+  const editions=new Map([[source.scorecard_id,{congress:118,basis:'Congress stated by the publisher'}]]);
+  const life={...metric,metric_id:'life',name:'Freedom Score',period:'lifetime',value:'0'};
+  const html=render({...target,editions,rows:[{...result,ratings:[metric,life]}]},row);
+  assert.match(html,/118th Score.*<strong>0%<\/strong>.*Freedom Score · lifetime.*<strong>0%<\/strong>.*Not limited to one session/);
+  assert.equal(html.match(/Not limited to one session/g).length,1);
+  assert.match(html,/Congress stated by the publisher · <a href="\/source">View match evidence/);
+  assert.doesNotMatch(render(data,row),/stated by the publisher|Not limited/);
 });

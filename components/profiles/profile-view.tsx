@@ -1,6 +1,6 @@
 import {profileDetails} from '../../lib/profile-details';
 import { VoteDetails, voteInfo } from './vote';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, BookOpen, Check, Link2 } from 'lucide-react';
 import { count, pretty, publicationDate, tableMetadataMessage, type Dataset, type Filter, type Row } from '../../lib/catalog';
 import { validDate } from '../../lib/metadata';
@@ -14,7 +14,8 @@ import { amendmentLabel, billLabel, isBillId } from '../../lib/measure-label';
 import {displayFilter,legacyCboTable} from '../../lib/profile-key-rules';
 import { profileForRow, profileRoute } from '../../lib/profile-keys';
 import type { ProfileViewProps } from '../../lib/profile-types';
-import { ScoreProvider, ScorecardSummary } from './scorecard-results';
+import { ScoreProvider, Scores, ScorecardSummary } from './scorecard-results';
+import { scoreSections } from '../../lib/scorecard-editions';
 import { opaqueIdentifier, chamber, committeeRole, joined, ProfileLink, RecordLink, recordTitle, relatedHref, technicalKey, text } from './record-links';
 
 function publicationLabel(date: unknown) {
@@ -175,6 +176,7 @@ function Connections(props: ProfileViewProps) {
     }
     paging.current = undefined;
   }, [page]);
+  const scores = useContext(Scores);
   if (!sections.length) return null;
   const reload = requiresCatalogReload(page?.error);
   const showChoices = props.route.kind !== 'collection' && !(props.preparedTable && reload);
@@ -187,6 +189,9 @@ function Connections(props: ProfileViewProps) {
     (!page.done || page.hasPrevious || active.filters.length !== 1 ||
       !active.table.recordIdentity?.columns.includes(active.filters[0].column));
   const links = active && page && !unverified ? page.linkable ?? visibleLinks(active.table,page.rows) : [];
+  const groups = active && scoreSections(active.table.id, page, scores);
+  const record = (row: Row, i: number) => active && page && <RecordLink key={i} row={row} table={active.table}
+    dashboard={page.dashboard} linkable={links[i] ?? false} origin={props.table?.id} collection={collection} onNavigate={onNavigate}/>;
   const hasTotal = (section: typeof sections[number]) => Number(!section.unavailable && !!section.preparedIndex &&
     props.preparedTable?.counts[section.preparedIndex] !== undefined);
   const ordered = props.preparedTable ? [...sections].sort((a,b) => hasTotal(b) - hasTotal(a)) : sections;
@@ -212,7 +217,8 @@ function Connections(props: ProfileViewProps) {
     </details>}
     {active && page ? <div className="profile-section">
       <h2 ref={heading} tabIndex={-1}>{props.route.kind === 'collection' ? (active.table.id === 'sam_entities' ? 'Registrations' : 'Election cycles') : active.label}</h2>
-      <p className="profile-muted">{page.count === undefined && 'In publication order · '}{publicationLabel(active.table.published)}</p>
+      <p className="profile-muted">{groups ? count(page.rows.length) + (page.rows.length === 1 ? ' match' : ' matches') + ' by Congress, newest first · ' :
+        page.count === undefined && 'In publication order · '}{publicationLabel(active.table.published)}</p>
       {props.route.kind !== 'collection' && tableMetadataMessage(active.table.metadataState) && <p className="profile-muted">{tableMetadataMessage(active.table.metadataState)}</p>}
       {page.fallback && !reload && <p role="status">{scanMessages[page.fallback]}</p>}
       {page.count !== undefined && page.offset !== undefined && page.rows.length > 0 && <p className="profile-muted">
@@ -229,7 +235,10 @@ function Connections(props: ProfileViewProps) {
               href={makeHref({id:active.table.id,view:'records',cursor:0,filters:active.filters})}>
               View matching source records</ProfileLink>
           </p>}
-          <ul>{page.rows.map((row,i) => <RecordLink key={i} row={row} table={active.table} dashboard={page.dashboard} linkable={links[i] ?? false} origin={props.table?.id} collection={collection} onNavigate={onNavigate}/>)}</ul>
+          {groups ? groups.map((group,n) => <details key={group.key} className="profile-group" open={n === 0}>
+            <summary>{group.title} ({count(group.items.length)})</summary>
+            <ul>{group.items.map(i => record(page.rows[i],i))}</ul>
+          </details>) : <ul>{page.rows.map(record)}</ul>}
           {!page.rows.length && <p role="status">{!page.done ? 'No matches in this part of the publication.' :
             page.hasPrevious ? 'No matches on this last page.' : 'No matching records in this publication.'}</p>}
           {(page.hasPrevious || !page.done) && <div className="profile-pages">

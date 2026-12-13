@@ -8,6 +8,8 @@ type Service = {links:{congress:number;label:string;href:string}[]; note?:string
 const plural = new Intl.PluralRules('en',{type:'ordinal'});
 const suffix:Record<string,string> = {one:'st',two:'nd',few:'rd'};
 
+export const congressLabel=(congress:number)=>congress+(suffix[plural.select(congress)]??'th')+' Congress';
+
 function current(table: Dataset | undefined, first: string, second: string): table is Dataset {
   // A refreshed roster can be published ahead of its compatible descriptions.
   // The calendar itself must still be current and match the complete digest.
@@ -62,7 +64,7 @@ export function serviceCongresses(collection:Collection,row:Row):Service {
   }
   const links=Array.from(numbers,congress=>({
     congress,
-    label:congress+(suffix[plural.select(congress)]??'th')+' Congress',
+    label:congressLabel(congress),
     href:makeHref({id:'congress_sessions',view:'records',cursor:0,filters:[{column:'congress',value:String(congress)}]}),
   }));
   const note=missing ? 'Sessions without a stated end date were excluded.' :
