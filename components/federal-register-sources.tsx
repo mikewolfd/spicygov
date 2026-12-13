@@ -22,10 +22,10 @@ function FederalRegisterSource({ locator }: { locator: FederalRegisterLocator })
       <p>{result.title}</p>
       <p className="topic-record-reason">FR Doc. {result.documentNumber}
         {locator.page !== result.startPage && ' · Document starts at ' + locator.volume + ' FR ' + result.startPage}</p>
-      <a className="topic-record-title" href={url}>Open {citation} on GovInfo (PDF)</a>
+      <a className="topic-record-title" href={url} target="_blank" rel="noopener noreferrer">Open {citation} on GovInfo (PDF)</a>
     </>}
     {result?.status === 'missing' && <p role="status">
-      The Federal Register lookup found no exact page for {citation}. Check the citation or <a href={browse}>browse GovInfo issues</a>.
+      The Federal Register lookup found no exact page for {citation}. Check the citation or <a href={browse} target="_blank" rel="noopener noreferrer">browse GovInfo issues</a>.
     </p>}
     {result && result.status !== 'found' && result.status !== 'missing' && <>
       <p className="topic-record-reason" role="status">
@@ -35,8 +35,8 @@ function FederalRegisterSource({ locator }: { locator: FederalRegisterLocator })
             ? 'The Federal Register lists multiple documents on this page.'
             : 'The Federal Register lookup could not verify this page.'}
       </p>
-      <a href={url}>{result.status === 'ambiguous' ? 'Look up the printed page' : 'Try the citation'} on GovInfo (PDF)</a>
-      {' · '}<a href={browse}>Browse GovInfo issues</a>
+      <a href={url} target="_blank" rel="noopener noreferrer">{result.status === 'ambiguous' ? 'Look up the printed page' : 'Try the citation'} on GovInfo (PDF)</a>
+      {' · '}<a href={browse} target="_blank" rel="noopener noreferrer">Browse GovInfo issues</a>
     </>}
   </li>;
 }

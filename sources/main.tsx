@@ -1,3 +1,4 @@
+import { explorerHref } from "../lib/explorer-location";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -22,14 +23,12 @@ import {
   browserSearch,
   readBrowserLocation,
   searchRank,
+  datasetRank,
   matchesCollectionAvailability,
   collectionAttention,
   browserDataState,
   collectionTopic,
-  tableDescription,
-  tableScope,
   tablePublisher,
-  tablePublisherNames,
   recordEntries,
   pageSize,
   type BrowserLocation,
@@ -286,12 +285,7 @@ function SourcesPage() {
         title: entry.table.label,
         publisher: tablePublisher(entry),
         topic: entry.table.group,
-        rank: searchRank(
-          location.query,
-          entry.table.label,
-          tablePublisherNames(entry).join(" "),
-          `${entry.table.id} ${entry.table.family} ${tableScope(entry) || ""} ${tableDescription(entry)}`,
-        ),
+        rank: datasetRank(location.query, entry),
         attention: entry.table.rows === 0 ? "No records published" : undefined,
         entry,
       })),
@@ -388,13 +382,13 @@ function SourcesPage() {
           </span>
         </a>
         <nav aria-label="Main">
-          <a href="/">Explore</a>
+          <a href={explorerHref}>Explore</a>
           <a href="/topics/">Topics</a>
           <span className="nav-active" aria-current="page">
             Sources
           </span>
           <a href="/mcp/">MCP</a>
-          <a href="https://docs.spicygov.ai">Data docs</a>
+          <a href="https://docs.spicygov.ai" target="_blank" rel="noopener noreferrer">Data docs</a>
         </nav>
         <IdSearch key={initialTable ?? ""} tables={publicationsPending ? [] : tables} initialTable={initialTable}
           error={error} onNavigate={href => window.location.assign(href)} />
@@ -789,7 +783,7 @@ function SourcesPage() {
               </nav>
             )}
             <footer className="directory-footer">
-              <a href="https://docs.spicygov.ai">Data documentation ↗</a>
+              <a href="https://docs.spicygov.ai" target="_blank" rel="noopener noreferrer">Data documentation ↗</a>
             </footer>
           </>
         )}

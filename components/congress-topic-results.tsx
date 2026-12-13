@@ -53,13 +53,13 @@ function HearingRecord({ hearing, testimony, reason }: { hearing: Hearing; testi
     <summary>{hearing.title} <span className="topic-record-meta"> · Hearing {hearing.event_id}</span></summary>
     <p className="topic-record-reason">{reason} · {hearing.date}</p>
     <p>{listed.length ? 'This hearing lists ' + listed.map(billLabel).join(', ') + '.' : 'No bill is listed in this hearing record.'}</p>
-    <a href={hearingSource(hearing.event_id)}>Open hearing {hearing.event_id} in Congress Explorer</a>
+    <a href={hearingSource(hearing.event_id)} target="_blank" rel="noopener noreferrer">Open hearing {hearing.event_id} in Congress Explorer</a>
     {hearing.transcripts.length ? <ul>{hearing.transcripts.map(t =>
       <li key={t.key}>
         {t.kind === 'printed_hearing' ? 'Published hearing transcript' : 'Committee transcript'}{' · '}
-        <a href={t.pdf || (t.package ? 'https://www.govinfo.gov/app/details/' + t.package : documentSource(t.key))}>
+        <a href={t.pdf || (t.package ? 'https://www.govinfo.gov/app/details/' + t.package : documentSource(t.key))} target="_blank" rel="noopener noreferrer">
           {t.filename || t.package || 'Open transcript'}</a>
-        {t.package && <>{' · '}<a href={'https://www.govinfo.gov/app/details/' + t.package}>GovInfo publication record</a></>}
+        {t.package && <>{' · '}<a href={'https://www.govinfo.gov/app/details/' + t.package} target="_blank" rel="noopener noreferrer">GovInfo publication record</a></>}
       </li>
     )}</ul> : <p>This release lists no printed hearing or committee transcript for this event.</p>}
     {hasStatementIndex && <>
@@ -67,7 +67,7 @@ function HearingRecord({ hearing, testimony, reason }: { hearing: Hearing; testi
       <Status state={testimony} name="Witness statements" />
       {statements?.length === 0 && <p>This hearing has no linked witness-statement PDFs in the selected release.</p>}
       <ul>{statements?.map(row => <li key={row.key}>
-        <a href={row.verified_pdf || row.publisher || documentSource(row.key)}>{statementName(row)} · witness statement</a>
+        <a href={row.verified_pdf || row.publisher || documentSource(row.key)} target="_blank" rel="noopener noreferrer">{statementName(row)} · witness statement</a>
       </li>)}</ul>
     </>}
   </details>;
@@ -120,8 +120,8 @@ function Bills({ query, bills, hearings, testimony, table }: {
             <summary className="topic-record-title">{billLabel(bill.bill_id)} · {bill.title || 'Title unavailable'}</summary>
             <p className="topic-record-reason">Bill subject: {selected}</p>
             <p><TopicProfileLink table={table} row={{bill_id:bill.bill_id}} />
-              <a href={explorer + '?' + new URLSearchParams({ tab: 'subjects', subject: bill.bill_id })}>Open bill in Congress Explorer</a>
-              {' · '}<a href={billSource(bill.bill_id)}>Publisher’s bill subject record (BILLSTATUS)</a></p>
+              <a href={explorer + '?' + new URLSearchParams({ tab: 'subjects', subject: bill.bill_id })} target="_blank" rel="noopener noreferrer">Open bill in Congress Explorer</a>
+              {' · '}<a href={billSource(bill.bill_id)} target="_blank" rel="noopener noreferrer">Publisher’s bill subject record (BILLSTATUS)</a></p>
             <h4>Hearings that explicitly list this bill</h4>
             <Status state={hearings} name="Hearing links" />
             {hearings.rows && !(links.get(bill.bill_id)?.length) && <p>No hearing in this release lists this bill.</p>}
@@ -156,7 +156,7 @@ function Testimony({ query, data, hearings }: { query: string; data: ReadState<S
   return <section aria-labelledby="congress-passage-heading">
     <h3 id="congress-passage-heading">Words in witness testimony</h3>
     <p className="topic-scope">Search PDF pages from witness statements attached to hearings with “{index.term}” in their titles.
-      {' '}<a href={explorer + '?' + new URLSearchParams({ q: query, mode: 'passages' })}>Search the broader Congress Explorer archive</a></p>
+      {' '}<a href={explorer + '?' + new URLSearchParams({ q: query, mode: 'passages' })} target="_blank" rel="noopener noreferrer">Search the broader Congress Explorer archive</a></p>
     <label htmlFor="congress-passage">Find a phrase in witness statements</label>
     <input id="congress-passage" type="search" value={words} onChange={e => setWords(e.target.value)} />
     {suggested && <button onClick={() => setWords(suggested)}>Search witness pages for “{suggested}”</button>}
@@ -169,9 +169,9 @@ function Testimony({ query, data, hearings }: { query: string; data: ReadState<S
         return <li key={row.key + '-' + hit.page}>
           <strong>{statementName(row)} · page {hit.page}</strong>
           <blockquote>{hit.before}<mark>{hit.match}</mark>{hit.after}</blockquote>
-          {row.verified_pdf ? <a href={row.verified_pdf + '#page=' + hit.page}>Open source PDF at page {hit.page}</a> :
-            <a href={documentSource(row.key)}>Open the archived statement</a>}
-          {' · '}<a href={hearingSource(row.event_id)}>{hearingTitle || 'Hearing ' + row.event_id}</a>
+          {row.verified_pdf ? <a href={row.verified_pdf + '#page=' + hit.page} target="_blank" rel="noopener noreferrer">Open source PDF at page {hit.page}</a> :
+            <a href={documentSource(row.key)} target="_blank" rel="noopener noreferrer">Open the archived statement</a>}
+          {' · '}<a href={hearingSource(row.event_id)} target="_blank" rel="noopener noreferrer">{hearingTitle || 'Hearing ' + row.event_id}</a>
         </li>;
       }} />}
   </section>;
@@ -181,7 +181,7 @@ export function CongressTopicResults({ query, table }: { query: string; table?: 
   const bills = useTable(loadBills), hearings = useTable(loadHearings), testimony = useTable(loadTestimony);
   return <section aria-labelledby="congress-topic-heading">
     <h2 id="congress-topic-heading">Bills, hearings and testimony</h2>
-    <p className="topic-scope">Bill subjects and hearing titles cover the records in <a href={index.manifest}>
+    <p className="topic-scope">Bill subjects and hearing titles cover the records in <a href={index.manifest} target="_blank" rel="noopener noreferrer">
       Congressional Tech release {index.release.slice(0, 12)}</a>. The witness search covers the drinking-water hearings in that release.</p>
     <Bills table={table} query={query} bills={bills} hearings={hearings} testimony={testimony} />
     <Titles query={query} hearings={hearings} testimony={testimony} />

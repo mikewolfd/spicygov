@@ -49,11 +49,11 @@ function RuleList({ query, subject, includeWords, page, table }: {
           const pdf = publisherPdf(rule);
           return <li key={rule.document_number}>
             <p className="topic-record-meta">{rule.publication_date} · {rule.document_number}</p>
-            <a className="topic-record-title" href={pdf || rule.html_url}>{rule.title}{pdf && ' (PDF)'}</a>
+            <a className="topic-record-title" href={pdf || rule.html_url} target="_blank" rel="noopener noreferrer">{rule.title}{pdf && ' (PDF)'}</a>
             <p className="topic-record-reason"><TopicProfileLink table={table}
               row={{document_number:rule.document_number, publication_date:rule.publication_date}} />{subject ? 'Filed under ' + subject.name
               : rule.title.toLowerCase().includes(query.toLowerCase()) ? 'Words in the rule title' : 'Federal Register text match'}
-              {pdf && <> · <a href={rule.html_url}>Federal Register record</a></>}
+              {pdf && <> · <a href={rule.html_url} target="_blank" rel="noopener noreferrer">Federal Register record</a></>}
             </p>
           </li>;
         })}
@@ -112,7 +112,7 @@ export function FederalRuleResults({ query, table }: { query: string; table?: Da
       <summary>Choose a Federal Register filing subject</summary>
       <label htmlFor="fr-subject-filter">Find a filing subject</label>
       <input id="fr-subject-filter" type="search" value={filter} onChange={e => setFilter(e.target.value)} />
-      {listError && <p role="alert">{listError} <a href={subjectsUrl}>Open the publisher’s subject list</a></p>}
+      {listError && <p role="alert">{listError} <a href={subjectsUrl} target="_blank" rel="noopener noreferrer">Open the publisher’s subject list</a></p>}
       {!subjects && !listError && <p role="status">Loading filing subjects…</p>}
       {atlasError && <p>Atlas suggestions are unavailable. You can look up a publisher subject by name.</p>}
       {subjects && normalized && choices.size === 0 && <p>No filing subjects matched these words. Try part of a subject name.</p>}
