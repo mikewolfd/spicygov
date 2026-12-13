@@ -30,7 +30,8 @@ export default defineConfig({
     configureServer(server) { server.middlewares.use(operationsBoundary); },
     configurePreviewServer(server) { server.middlewares.use(operationsBoundary); },
   }],
-  build: { rollupOptions: { input: {
+  // scripts/prerender-home.mjs reads, then removes, this manifest.
+  build: { manifest: '.vite/build-manifest.json', rollupOptions: { input: {
     sources: fileURLToPath(new URL('./sources/index.html', import.meta.url)),
     main: fileURLToPath(new URL('./index.html', import.meta.url)),
     mcp: fileURLToPath(new URL('./mcp/index.html', import.meta.url)),

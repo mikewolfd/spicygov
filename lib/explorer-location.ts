@@ -90,10 +90,13 @@ export const explorerHref = makeHref(initial);
 
 // Shared records use table, while collection and profile links can omit it.
 // Preserve older links into the default table without routing campaign tags there.
+// The prerendered index.html repeats this check before first paint; see scripts/prerender-home.mjs.
+export const explorerLinkParams = ['table', 'view', 'where', 'at', 'sort', 'order', 'connection', 'detail', 'from',
+  'prev', 'bounded', 'mark', 'markField', 'mt'] as const;
+
 export function isExplorerLink(search: string): boolean {
   const params = new URLSearchParams(search);
-  return ['table', 'view', 'where', 'at', 'sort', 'order', 'connection', 'detail', 'from',
-    'prev', 'bounded', 'mark', 'markField', 'mt'].some(key => params.has(key));
+  return explorerLinkParams.some(key => params.has(key));
 }
 
 export function readLocation(search = window.location.search): LocationState {
