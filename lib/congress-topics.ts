@@ -1,3 +1,5 @@
+import { billLabel, isBillId } from './measure-label';
+export { billLabel, isBillId };
 import { parquetMetadataAsync, parquetReadObjects } from 'hyparquet';
 import { compressors } from 'hyparquet-compressors';
 import index from './congress-topic-index.json';
@@ -32,17 +34,6 @@ export async function readCongressTable<K extends keyof Tables>(name: K, fetchFi
   return await parquetReadObjects({ file, metadata, compressors }) as Tables[K][];
 }
 
-const billKinds: Record<string, string> = {
-  hr: 'H.R.', s: 'S.', hres: 'H.Res.', sres: 'S.Res.', hjres: 'H.J.Res.', sjres: 'S.J.Res.',
-  hconres: 'H.Con.Res.', sconres: 'S.Con.Res.',
-};
-const ordinal = new Intl.PluralRules('en', { type: 'ordinal' });
-const suffix: Record<string, string> = { one: 'st', two: 'nd', few: 'rd' };
-export function billLabel(id: string) {
-  const [congress, kind, number] = id.split('-');
-  return billKinds[kind] ? billKinds[kind] + ' ' + number + ' (' + congress +
-    (suffix[ordinal.select(Number(congress))] || 'th') + ' Congress)' : id;
-}
 export function billSource(id: string) {
   const [congress, kind, number] = id.split('-');
   return 'https://www.govinfo.gov/bulkdata/BILLSTATUS/' + [congress, kind, 'BILLSTATUS-' + congress + kind + number + '.xml'].join('/');
@@ -50,7 +41,6 @@ export function billSource(id: string) {
 export const hearingSource = (id: number) => explorer + '?' + new URLSearchParams({ tab: 'hearings', hearing: String(id) });
 export const documentSource = (key: string) => explorer + '?' + new URLSearchParams({ key });
 export const statementName = (row: Statement) => row.names.join(', ') || row.filename;
-export const isBillId = (value: string) => /^\d+-(?:hr|s|hres|sres|hjres|sjres|hconres|sconres)-\d+$/.test(value);
 export const includesWords = (text: string, words: string) =>
   text.toLocaleLowerCase('en-US').includes(words.trim().toLocaleLowerCase('en-US'));
 

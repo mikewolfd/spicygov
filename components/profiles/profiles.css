@@ -43,7 +43,7 @@
 .profile-more summary { width: fit-content; font-weight: 600; padding: 8px 0; }
 .profile-screen { color: var(--foreground); overflow-wrap: anywhere; padding-bottom: 40px; line-height: 1.5; }
 .profile-screen h1 { margin: 16px 0 4px; font: 600 clamp(30px, 4vw, 48px)/1.12 Georgia, serif; letter-spacing: -.035em; }
-.profile-screen h1.profile-bill-title { font-size: clamp(25px, 2.7vw, 36px); }
+.profile-screen h1.profile-long-title { font-size: clamp(25px, 2.7vw, 36px); }
 .profile-screen a { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #aec4ae; }
 .profile-screen a:hover { text-decoration-color: currentColor; }
 .profile-toolbar, .profile-toolbar > span, .profile-toolbar a, .profile-pages {
