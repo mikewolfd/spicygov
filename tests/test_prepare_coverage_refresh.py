@@ -211,7 +211,9 @@ class PrepareTests(unittest.TestCase):
             document = json.loads(raw)
             self.assertEqual(document['tables']['unchanged'], {'value': 'accepted'})
             self.assertEqual(document['measurementStates'], {'unchanged': 'held'})
-            self.assertNotIn('2026-12-13', raw.decode())
+            # The UTC build timestamp can fall on the same day as the invalid measurement.
+            document.pop('generatedAt')
+            self.assertNotIn('2026-12-13', json.dumps(document))
             self.assertEqual(set(effective), {'changed'})
             return {'directory': str(output), 'manifestSha256': 'fixture'}
         with patch.object(prepare, 'publication_snapshot', return_value=(tables, {})), \
