@@ -3,6 +3,7 @@ import { parseExact } from './exact-json';
 import { filterKey, isStructuredColumnType, keyType, rowKey, validFilter, validateFilterValue } from './filter-values';
 import { completeIdentity } from './record-lookup';
 import {allowedKey, legacyCboTable} from './profile-key-rules';
+import missingTargets from './profile-missing-targets.json' with { type: 'json' };
 import grammar from './source-link-grammar.json' with { type: 'json' };
 
 type Disposition = { kind: 'record' | 'supporting' | 'unavailable'; columns: string[]; reason: string };
@@ -140,7 +141,16 @@ export function profileForJoin(collection: Collection, sourceTableId: string, li
     return unavailable('This reference requires an unverified type conversion.');
   }
   const filters = connectionFilters(join, source.id, row);
-  return filters ? profileRoute(target, filters, group ? 'collection' : 'profile') : unavailable('This reference is incomplete.');
+  if (!filters) return unavailable('This reference is incomplete.');
+  // A valid reference can name an absent record. Only the exact target file proves that absence.
+  if (!group && filters.length === 1 && target.members?.length === 1 && (target.memberCount ?? 1) === 1) {
+    const {column, value} = filters[0];
+    if (missingTargets.some(pin => pin.table === target.id && pin.column === column &&
+      pin.sha256 === target.members[0].sha256 && pin.keys.includes(value))) {
+      return unavailable('This record is absent from the selected publication.');
+    }
+  }
+  return profileRoute(target, filters, group ? 'collection' : 'profile');
 }
 
 const origin = 'https://spicygov.ai';

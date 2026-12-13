@@ -1,0 +1,21 @@
+[
+  {
+    "table": "members",
+    "column": "bioguide_id",
+    "sha256": "sha256:da6b599ca68641f6ace8ce8c63f9484269d33c2cf1cbf01a667b570354649f2b",
+    "keys": [
+      "L000555",
+      "T000493"
+    ]
+  },
+  {
+    "table": "committees",
+    "column": "system_code",
+    "sha256": "sha256:78e08248e9ba2da60da15b09995debf268ad45cb3d5c736e4825c241e5ad5728",
+    "keys": [
+      "hsba00-tf-terrorism-financing",
+      "hsec00",
+      "jsik00"
+    ]
+  }
+]
