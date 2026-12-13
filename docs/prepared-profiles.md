@@ -466,3 +466,52 @@ current source checksums and selected file digest. A stale or unavailable
 supplement leaves the original evidence accessible. Omit VITE_SCORECARD_RELEASE
 and rebuild to disable the supplement. No exact profile key or existing
 profile index changes.
+
+## Optional dashboard lists and facts
+
+The dashboard uses two independent manifests. A list contains ordered pages for
+a selected parent or the details for one roll call. A facts lookup uses the
+complete identity of a single record. Keep both sets of immutable objects under
+`prepared-tables/` alongside the existing exact indexes.
+
+Use the Python environment specified in `scripts/profile_context/build.py`.
+Select a single publication, resolve its member manifests, and keep the following
+inputs in a private work directory.
+
+- `current.json` contains the selected Explorer catalog with ordered members,
+  column types and declared record identities.
+- `paths.json` maps each contributing table ID to its ordered local Parquet
+  paths. Use the full files named in the catalog. The builders verify their
+  lengths, checksums and row counts.
+- `lists.json` has `paths` and `sources` entries keyed by the table names in
+  `scripts/profile_lists/build.py` under `SOURCES`. Each path is a single local
+  filename. Each source has `artifactDigest`, `url`, `sha256`, `byteSize`, `rows`
+  and the strong `etag` from that file. Use the catalog's original digest
+  strings including their prefixes. Verify each ETag with a HEAD request.
+
+Use fresh output directories. The final output line of each command contains
+the manifest SHA-256 and row accounting. Keep logs outside the served tree.
+
+```sh
+python3 -B scripts/profile_lists/build.py "$WORK/lists.json" "$WORK/lists" > "$WORK/lists.log"
+python3 -B scripts/profile_context/build.py "$WORK/current.json" "$WORK/paths.json" \
+  "$WORK/facts" --with-fields > "$WORK/facts.log"
+```
+
+Set `VITE_DASHBOARD_LISTS` and `VITE_DASHBOARD_FACTS` to the respective
+`sha256` values when building the UI. The list builder's `--sample` mode
+produces a distinct policy that the UI refuses. Keep the calendar fixture,
+scorecard release and base profile indexes aligned with the selected sources.
+A changed court caption policy requires a refreshed opinion cluster index.
+
+Check a known empty list, a withdrawn cosponsorship, a nomination without a
+bill, a disputed measure, and a page boundary with tied dates. Open an exact
+vote from the second page, return and reload. Compare a publisher mark with
+the official position and confirm both retain their own labels. Confirm the
+same election worksheet ID cannot attach another person's candidate history.
+The full source record remains available when context cannot be verified.
+
+To disable either supplement, omit its environment variable and rebuild.
+The list fallback starts from the first row of the selected publication.
+It cannot resume a prepared page number as a physical offset. A confirmed
+version change requires a catalog reload.

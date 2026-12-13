@@ -270,7 +270,7 @@ function facts(table: Dataset, row: Row): Row | undefined {
     status: row.meeting_status, date: row.meeting_date, location: row.location_building, type: row.meeting_type,
   };
   if (table.id === 'member_votes') return {
-    position: row.position, date: row.vote_date, state: row.state, party: row.party,
+    state: row.state, party: row.party,
   };
 }
 

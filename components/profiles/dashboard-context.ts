@@ -1,3 +1,5 @@
+import {dashboardSubject} from '../../lib/dashboard-subjects';
+import {loadReference} from './reference-preview';
 import {readDashboardFacts} from '../../lib/dashboard-facts';
 import {useEffect, useState} from 'react';
 import {PublicationChanged} from '../../lib/prepared-objects';
@@ -8,7 +10,7 @@ import type {ProfilePageProps, ProfileViewProps} from '../../lib/profile-types';
 type Supplement=Pick<ProfileViewProps,'roll'|'supplementError'|'contextFacts'> & Partial<Pick<ProfilePageProps,'row'>>;
 
 export function useDashboardContext({table,collection,route,row}:ProfilePageProps,ready:boolean,listPin?:string) {
-  const [loaded,setLoaded]=useState<{source:typeof row; data:Supplement}>();
+  const [loaded,setLoaded]=useState<{source:typeof row; collection:typeof collection; data:Supplement}>();
   const href=route.kind==='profile' ? route.href : undefined;
   useEffect(()=>{
     if (!ready || !href || !row || !table) return;
@@ -30,12 +32,24 @@ export function useDashboardContext({table,collection,route,row}:ProfilePageProp
         if (roll && roll.vote_id===row.vote_id && (row.vote_date==null || roll.vote_date===row.vote_date)) return {roll};
       }
     }
+    // Resolve the subject independently so a slow optional lookup never delays
+    // a verified result or suppresses the base record.
+    function show(data:Supplement) {
+      if (!signal.aborted) setLoaded(old=>({source:row,collection,data:{
+        ...(old?.source===row && old.collection===collection ? old.data : {}),...data,
+      }}));
+    }
+    if (listPin || import.meta.env?.VITE_DASHBOARD_FACTS) {
+      dashboardSubject(collection,table,row,signal,loadReference).then(subject=>{
+        if (subject) show({row:subject});
+      });
+    }
     load().then(data=>{
-      if (!signal.aborted && data) setLoaded({source:row,data});
+      if (data) show(data);
     }).catch(error=>{
-      if (!signal.aborted && error instanceof PublicationChanged) setLoaded({source:row,data:{supplementError:error.message}});
+      if (error instanceof PublicationChanged) show({supplementError:error.message});
     });
     return ()=>controller.abort();
   },[ready,href,row,table,collection,listPin]);
-  return ready && loaded?.source===row ? loaded?.data : undefined;
+  return ready && loaded?.source===row && loaded.collection===collection ? loaded.data : undefined;
 }

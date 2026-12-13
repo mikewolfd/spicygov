@@ -68,6 +68,7 @@ export function recordTitle(table: Dataset, row: Row) {
     case 'scorecard_items':
       title = scorecardItemTitle(row);
       break;
+    case 'court_opinion_clusters': title=firstLabel(row.case_name,row.case_name_short,row.case_name_full); break;
     case 'member_terms': title = joined(chamber(row.term_type), row.term_state, row.term_start); break;
     case 'amendments': title = firstLabel(row.purpose, row.description, amendmentNumber(row)); break;
     case 'bill_publisher_summaries': title = firstLabel(row.action_desc); break;
