@@ -100,3 +100,22 @@ test('directory names stay distinct from the names on an opinion or historical f
     assert.equal(items['Registrant (latest directory name)'],parties.linked_registrant);
   }
 });
+
+test('agency median estimates distinguish suppression, a missing observation and a real zero',()=>{
+  const median=row=>details('agency_lifecycle_stats',row)['Estimated median time to final rule'];
+  assert.equal(median({suppressed:true,median_days:15}),'Estimate suppressed');
+  assert.equal(median({suppressed:false,median_days:null}),'Median not reached');
+  assert.equal(median({suppressed:false,median_days:0}),'0 days');
+  assert.equal(median({suppressed:false}),undefined);
+  assert.equal(median({median_days:0}),undefined);
+});
+test('rulemaking summaries preserve uncertain dates and unresolved scope',()=>{
+  assert.deepEqual(details('comment_periods',{anchor_kind:'none',register_close_date:'June',regulations_gov_close_date:'July'}),
+    {'Federal Register closing date':'June','Regulations.gov closing date':'July'});
+  assert.equal(details('regulatory_agenda_items',{scope_status:'unresolved',linked_proceeding_count:3}).Scope,'Unresolved');
+  assert.equal(details('lifecycle_events',{dated_by:'regulations_gov'})['Date basis'],'Regulations.gov upload');
+  for(const kind of ['companion','upload_pair','open','finalized']){
+    const value=details('rulemaking_lifecycles',{kind,duration_days:0})['Days between recorded dates'];
+    assert.equal(value,kind==='finalized'?'0':undefined);
+  }
+});

@@ -37,6 +37,11 @@ const reverseLabels: Record<string,string> = {
   law_section_parent: 'Sections under this section',
 };
 const previewFields: Record<string,string[]> = {
+  agenda_item_proceedings: ['rin','evidence_date','evidence_id'],
+  lifecycle_events: ['stage','event_date','document_id'],
+  rule_targets: ['docket_id','cfr_ref','cfr_title','cfr_part','rin','evidence_id'],
+  rulemaking_lifecycles: ['agency_code','kind','outcome'],
+  comment_periods: ['docket_ids','open_date','close_date'],
   member_terms: ['term_start','term_end','term_state','term_party','term_type','term_district'],
   congress_bills: ['title','introduced_date','sponsor_bioguide_id'],
   committee_assignments: ['committee_name','name_first','name_last','position','position_basis','entry_label','chamber','congress'],

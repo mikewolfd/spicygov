@@ -336,7 +336,7 @@ export function ProfileView(props: ProfileViewProps) {
     row && !grouped ? recordTitle(table,row) : table.label);
   const resolved = legacy && row && profileForRow(table,row);
   const exact = resolved && resolved.kind === 'profile' ? resolved : route;
-  const byline = comparisonTitle && fact('Scorecard') ? [fact('Scorecard')] : session || props.contextFacts?.length ? [] : exact.filters.flatMap(f => {
+  const byline = comparisonTitle && fact('Scorecard') ? [fact('Scorecard')] : session || table.id==='agency_lifecycle_stats' || props.contextFacts?.length ? [] : exact.filters.flatMap(f => {
     if (technicalKey(f.column) || opaqueIdentifier(f.value) || /_(index|key)$/.test(f.column)) return [];
     if (!grouped && table.id === 'amendments' && f.column === 'amendment_id') {
       const label = amendmentLabel(f.value);

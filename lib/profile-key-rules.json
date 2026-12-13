@@ -1,6 +1,10 @@
 {
   "version": 1,
   "tables": {
+    "agency_lifecycle_stats": {
+      "null": ["agency_code"],
+      "key": ["agency_code", "stratum"]
+    },
     "sam_entities": {
       "null": [
         "entity_eft_indicator"

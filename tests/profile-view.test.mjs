@@ -701,3 +701,34 @@ test('matched action results distinguish the publisher credit from the official 
   assert.match(html,/Official vote<\/dt><dd>Yea/);
   assert.equal(html.match(/2015 Voting Record/g).length,1);
 });
+
+test('the explicit all-agency key is distinct from missing agency or stratum fields',()=>{
+  const table=dataset('agency_lifecycle_stats','agency_code','stratum');
+  const row={agency_code:null,stratum:'all',rules:35449,median_days:0,suppressed:false};
+  const route=mod.exports.profileForRow(table,row);
+  assert.equal(route.kind,'profile');
+  assert.deepEqual(route.filters,[{column:'agency_code',value:'',isNull:true},{column:'stratum',value:'all'}]);
+  assert.match(render({table,row,route}),/All agencies · All eligible proceedings/);
+  for (const invalid of [{agency_code:''},{agency_code:undefined},{stratum:null},{stratum:''}])
+    assert.equal(mod.exports.profileForRow(table,{...row,...invalid}).kind,'unavailable');
+  assert.equal(mod.exports.profileForRow(dataset('other','agency_code','stratum'),row).kind,'unavailable');
+});
+
+test('rulemaking headings use reported subjects, distinguish derived windows and preserve the record URL',()=>{
+  const digest='1234567890abcdef12345678';
+  for (const [id,key,value,fields,expected] of [
+    ['comment_periods','comment_period_id','comment_period_'+digest,{docket_ids:['DOT-12'],open_date:'2020-01-01',close_date:'2020-02-01'},'Derived comment window · Docket DOT-12 · 2020-01-01 to 2020-02-01'],
+    ['rule_targets','rule_target_id',digest.repeat(2),{docket_id:'ABC',cfr_title:'2',cfr_part:'1800',rin:'3150-AL41'},'Docket ABC · 2 CFR part 1800 · RIN 3150-AL41'],
+    ['regulatory_agenda_items','agenda_item_id','urn:rkaf:us:rin:1234-AB01',{rin:'1234-AB01'},'RIN 1234-AB01 · Regulatory agenda'],
+    ['agenda_item_proceedings','relationship_id','agenda_proceeding_relationship_'+digest,{rin:'1234-AB01',evidence_date:'2020-01-01',evidence_id:'FAA-123'},'RIN 1234-AB01 · Linked proceeding · 2020-01-01 · FAA-123'],
+    ['proceedings','proceeding_id','proceeding_'+digest,{title:'Radio broadcasting'},'Radio broadcasting'],
+    ['rulemaking_lifecycles','proceeding_id','proceeding_'+digest,{kind:'final_without_observed_proposal',agency_code:'BIS'},'BIS · Final rule without an observed proposal'],
+    ['lifecycle_events','lifecycle_event_id',digest.repeat(2),{stage:'proposed',event_date:'2010-11-03',document_id:'2010-27825'},'Proposed · 2010-11-03 · 2010-27825'],
+  ]){
+    const table=dataset(id,key),row={[key]:value,...fields},route=mod.exports.profileForRow(table,row);
+    const html=render({table,row,route,sections:[]});
+    assert.ok(html.includes(expected),id);
+    assert.ok(html.includes(encodeURIComponent(value)),id);
+    assert.ok(!html.split('Sources and coverage')[0].replace(/<[^>]*>/g,'').includes(value),id);
+  }
+});

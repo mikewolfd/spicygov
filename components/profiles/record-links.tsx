@@ -51,6 +51,41 @@ function amendmentNumber(row: Row) {
 export function recordTitle(table: Dataset, row: Row) {
   let title = '';
   switch (table.id) {
+    case 'comment_periods': {
+      const docket = Array.isArray(row.docket_ids) && row.docket_ids.length===1 && firstLabel(row.docket_ids[0]);
+      const dates = row.open_date && row.close_date && row.open_date!==row.close_date
+        ? text(row.open_date)+' to '+text(row.close_date) : row.close_date ?? row.open_date;
+      title=joined('Derived comment window',docket ? 'Docket '+docket : '',dates);
+      break;
+    }
+    case 'rule_targets': {
+      const provision = row.cfr_title && row.cfr_part ? text(row.cfr_title)+' CFR part '+text(row.cfr_part) : row.cfr_ref;
+      title=joined(row.docket_id && 'Docket '+text(row.docket_id),provision,row.rin && 'RIN '+text(row.rin),
+        !provision && !row.rin ? row.evidence_id : '');
+      break;
+    }
+    case 'agency_lifecycle_stats':
+      title=joined(row.agency_code===null ? 'All agencies' : row.agency_code,
+        row.stratum==='all' ? 'All eligible proceedings' : pretty(firstLabel(row.stratum)), 'Time to final rule'); break;
+    case 'regulatory_agenda_items':
+    case 'agenda_item_proceedings':
+      title=joined(row.rin && 'RIN '+text(row.rin),table.id==='regulatory_agenda_items' ? 'Regulatory agenda' :
+        'Linked proceeding',row.evidence_date,row.evidence_id); break;
+    case 'proceedings':
+      title=firstLabel(row.title) || joined(row.agency_code,pretty(firstLabel(row.current_stage)),row.rin) || table.label;
+      break;
+    case 'lifecycle_events':
+      title=joined(pretty(firstLabel(row.stage)) || 'Rulemaking event',row.event_date,row.document_id); break;
+    case 'rulemaking_lifecycles': {
+      const kind = row.kind==='final_without_observed_proposal' ? 'Final rule without an observed proposal' :
+        row.kind==='open' ? 'No outcome observed by cutoff' :
+        row.kind==='no_anchor' ? 'No observed proposal or final rule' :
+        row.kind==='companion' ? 'Same-day companion documents' :
+        row.kind==='upload_pair' ? 'Proposal uploaded on final event date' :
+        pretty(firstLabel(row.kind,row.outcome));
+      title=joined(row.agency_code,kind || table.label);
+      break;
+    }
     case 'house_disclosure_filings':
       title = [row.prefix,row.first,row.last].filter(Boolean).join(' '); break;
     case 'administration_policy_bill_links':

@@ -3,7 +3,7 @@ import {currency} from './exact-currency';
 
 type Detail = {label:string; value:string};
 export function opaqueIdentifier(value:string) {
-  return /sha256:|%[0-9a-f]{2}|[a-f0-9]{32}|\b[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/i.test(value);
+  return /^(?:comment_period|proceeding|agenda_proceeding_relationship)_[a-f0-9]{24}$|^urn:rkaf:us:rin:|sha256:|%[0-9a-f]{2}|[a-f0-9]{32}|\b[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/i.test(value);
 }
 
 export function technicalKey(column: string) {
@@ -46,8 +46,6 @@ const priority = new Map(Object.entries({
   fcc_proceedings: 'description bureau_name filing_status date_nprm date_reporting_and_order date_closed',
   federal_register: 'document_type publication_date comments_close_on effective_on subtype signing_date',
   unified_agenda: 'agency_name rule_stage rin_status agenda_edition priority_category next_action_date',
-  lifecycle_events: 'stage event_date document_form source dated_by anchor_role',
-  regulatory_agenda_items: 'scope_status latest_agenda_edition first_seen last_seen linked_proceeding_count observation_count',
   rulemaking_lifecycles: 'outcome proposal_date final_date withdrawal_date censor_date agency_code',
   proceedings: 'agency_code current_stage rin',
   gao_reports: 'published_date report_type abstract',
@@ -69,6 +67,7 @@ const labels = new Map(Object.entries({
   event_date_raw:'Event date', native_identifier:'Section identifier',
   value_raw:'Reported value', amount_raw:'Reported amount', income_amount:'Reported income',
   office_state:'State', office_district:'District', redacted:'Redacted', date_filed:'Filed',
+  rin:'Regulation identifier (RIN)',
   linked_author:'Author from court directory',linked_client:'Client (latest directory name)',
   linked_registrant:'Registrant (latest directory name)',
   date_filed_is_approximate:'Approximate filing date', author_str:'Author as listed',
@@ -143,6 +142,61 @@ export function profileDetails(table:Dataset,row:Row):Detail[] {
     if (value) items.push({label,value});
   }
   switch (table.id) {
+    case 'agency_lifecycle_stats': {
+      // A suppressed estimate and an unobserved median have different meanings.
+      const estimate = row.suppressed === true ? 'Estimate suppressed' : row.suppressed !== false ? '' :
+        row.median_days === null ? 'Median not reached' : scalar(row.median_days) && scalar(row.median_days)+' days';
+      add('Estimated median time to final rule',estimate);
+      add('Proceedings',row.rules);
+      add('Proceedings reaching a final rule',row.finals);
+      add('Withdrawals',row.withdrawals);
+      add('No outcome observed by cutoff',row.censored);
+      add('Observation cutoff',row.censor_date);
+      break;
+    }
+    case 'comment_periods':
+      add('Window start',row.open_date);
+      add('Window end',row.close_date);
+      add('Federal Register closing date',row.register_close_date);
+      add('Regulations.gov closing date',row.regulations_gov_close_date);
+      if (row.anchor_kind!=='none') add('Linked to',status(row.anchor_kind));
+      break;
+    case 'regulatory_agenda_items':
+      add('Scope',status(row.scope_status));
+      add('Linked proceedings',row.linked_proceeding_count);
+      add('Agenda observations',row.observation_count);
+      add('Latest agenda edition',row.latest_agenda_edition);
+      add('First seen',row.first_seen);
+      add('Last seen',row.last_seen);
+      break;
+    case 'rule_targets':
+    case 'agenda_item_proceedings':
+      add('CFR reference',row.cfr_ref);
+      add('Evidence',row.evidence_id);
+      add('Evidence date',row.evidence_date);
+      add('First seen',row.first_seen);
+      add('Last seen',row.last_seen);
+      add('Source',status(row.source));
+      break;
+    case 'lifecycle_events':
+      add('Date basis',row.dated_by==='federal_register' ? 'Federal Register publication' :
+        row.dated_by==='regulations_gov' ? 'Regulations.gov upload' :
+        row.dated_by==='unified_agenda' ? 'Unified Agenda' : status(row.dated_by));
+      add('Document form',status(row.document_form));
+      add('Evidence',row.evidence_id);
+      add('Link basis',status(row.joined_by));
+      break;
+    case 'rulemaking_lifecycles':
+      if (!row.kind) return generalDetails(table,row);
+      add('Recorded proposal date',row.proposal_date);
+      add('Recorded final date',row.final_date);
+      add('Recorded withdrawal date',row.withdrawal_date);
+      if (row.kind==='finalized') add('Days between recorded dates',row.duration_days);
+      add('Observation cutoff',row.censor_date);
+      add('Agenda priority',row.agenda_priority);
+      add('Final document',row.final_document_id);
+      break;
+
     case 'census_acs_congressional_district_observations': {
       const income = row.measure==='median_household_income' && row.unit==='USD; inflation-adjusted to vintage';
       const population = row.measure==='population' && row.unit==='persons';
