@@ -1,7 +1,7 @@
 import {createContext, useContext, useEffect, useState, type ReactNode} from 'react';
 import type {Collection, Dataset, Row} from '../../lib/catalog';
 import type {NavigateProfile} from '../../lib/profile-types';
-import {loadScores, ratingValue, scoreRequest, scoreVersions, type ScoreData} from '../../lib/scorecard-results';
+import {loadScores, ratingValue, scorecardItemTitle, scoreRequest, scoreVersions, type ScoreData} from '../../lib/scorecard-results';
 import {profileLinks} from '../../lib/profile-links';
 import {ProfileLink} from './profile-link';
 
@@ -142,7 +142,7 @@ export function ScorecardSummary({table,row}:{table:Dataset;row:Row}) {
   const name=label(person?.name||row.member_name);
   const edition=join(ed?.publisher??row.publisher_name_text,ed?.edition??row.title);
   const title=table.id==='scorecards' ? label(row.title) :
-    join(name,item?.title||item?.roll||row.title) || label(metric?.name??row.name) || table.label;
+    join(name,item?.title||item?.roll||scorecardItemTitle(row)) || label(metric?.name??row.name) || table.label;
   const sub=table.id==='scorecards'?label(row.publisher_name_text):edition;
   return <>
     <h1 className={title.length>80?'profile-long-title':undefined}>{title}</h1>

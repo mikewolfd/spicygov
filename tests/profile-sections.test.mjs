@@ -115,6 +115,8 @@ test('section previews request the subject and its source identity without full 
     ['committee_meetings',['congress','chamber','event_id'],['title','meeting_date','meeting_type']],
     ['bill_publisher_summaries',['bill_id','summary_version_code','action_date','update_date'],['action_desc']],
     ['scorecard_items',['scorecard_id','item_id'],['title','item_kind_text','item_date_text','chamber_text']],
+    ['scorecard_member_links',['scorecard_id','publisher_member_key'],['resolution_status','source_snapshot_id','bioguide_id']],
+    ['scorecard_item_links',['scorecard_id','item_id','reference_id'],['resolution_status','source_snapshot_id','bill_id','vote_id','amendment_id']],
     ['scorecard_members',['scorecard_id','publisher_member_key'],['member_name','chamber_text','state','party']],
     ['scorecard_metrics',['scorecard_id','metric_id'],['name','chamber_text']],
     ['bill_committees',['bill_id','system_code'],['name','chamber']],

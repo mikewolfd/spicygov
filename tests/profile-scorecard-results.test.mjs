@@ -123,4 +123,7 @@ test('outgoing matches, zero weights and untitled roll calls keep their own mean
   const fallback=renderToStaticMarkup(h(ScorecardSummary,{table:{id:'scorecard_items'},
     row:{title:'Measure',item_kind_text:'cosponsorship',item_date_text:'2025',publisher_position_text:'Support'}}));
   assert.match(fallback,/cosponsorship.*2025.*Support.*Edition details unavailable/);
+  const roll=renderToStaticMarkup(h(ScorecardSummary,{table:{id:'scorecard_items'},
+    row:{title:null,chamber_text:'House',roll_number_text:'4'}}));
+  assert.match(roll,/House roll call 4/);
 });

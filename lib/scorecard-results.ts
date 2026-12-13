@@ -91,3 +91,10 @@ export function ratingValue(value:unknown, unit:unknown) {
   if (/^(%|percent|percentage)$/i.test(u)) return v+'%';
   return /^(points|votes)$/i.test(u) ? v+' '+u : v;
 }
+
+export function scorecardItemTitle(row:Row) {
+  const title=String(row.title??'').trim();
+  if (title) return title;
+  const roll=String(row.roll_number_text??'').trim();
+  return roll ? [row.chamber_text,'roll call',roll].filter(Boolean).join(' ') : '';
+}

@@ -62,8 +62,8 @@ const previewFields: Record<string,string[]> = {
   scorecard_metric_items: ['publisher_position_text','weight_text','counts_toward_metric'],
   scorecard_members: ['member_name','chamber_text','state','party'],
   scorecard_metrics: ['name','chamber_text'],
-  scorecard_member_links: ['resolution_status','source_snapshot_id'],
-  scorecard_item_links: ['resolution_status','source_snapshot_id'],
+  scorecard_member_links: ['resolution_status','source_snapshot_id','bioguide_id'],
+  scorecard_item_links: ['resolution_status','source_snapshot_id','bill_id','vote_id','amendment_id'],
 };
 
 const unavailableConnection = 'This connection is unavailable for the selected publication.';

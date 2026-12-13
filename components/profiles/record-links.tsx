@@ -1,3 +1,4 @@
+import { scorecardItemTitle } from '../../lib/scorecard-results';
 import { ProfileLink } from './profile-link';
 import { ScorecardRow, resultTables } from './scorecard-results';
 export { ProfileLink } from './profile-link';
@@ -68,7 +69,7 @@ export function recordTitle(table: Dataset, row: Row) {
       title = joined(row.publication_title,row.status); break;
     case 'fjc_judges': title = [row.first_name, row.last_name].filter(Boolean).join(' '); break;
     case 'scorecard_items':
-      title = firstLabel(row.title) || (row.roll_number_text ? [row.chamber_text,'roll call',row.roll_number_text].filter(Boolean).join(' ') : '');
+      title = scorecardItemTitle(row);
       break;
     case 'member_terms': title = joined(chamber(row.term_type), row.term_state, row.term_start); break;
     case 'amendments': title = firstLabel(row.purpose, row.description, amendmentNumber(row)); break;

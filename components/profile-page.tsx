@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { PublicationChanged } from '../lib/prepared-objects';
 import { currentSources, readPreparedPage } from '../lib/prepared-tables';
-import { ScoreProvider } from './profiles/scorecard-results';
 import { ProfileView } from './profiles/profile-view';
 import { profileSections, sectionBinding, sectionRequest } from '../lib/profile-sections';
 import type { ProfilePageProps, SectionPage } from '../lib/profile-types';
@@ -128,13 +127,12 @@ export function ProfilePage(props: ProfilePageProps) {
     }
   }
 
-  return <ScoreProvider collection={collection} table={ready ? table?.id : undefined} row={row} section={target?.table.id}>
-    <ProfileView {...props} sections={sections} page={page} onSelect={chooseSection}
+  return <ProfileView {...props} sections={sections} page={page} onSelect={chooseSection}
     onStopSection={() => cancel.current()} onRetrySection={() => move({...position})}
     onNext={() => {if (next.current) move(next.current);}}
     onPrevious={() => {
       const previous = position.previous.at(-1);
       if (previous !== undefined) move({cursor: previous, previous: position.previous.slice(0,-1),
         pinned: position.pinned, prepared: position.prepared});
-    }}/></ScoreProvider>;
+    }}/>;
 }
