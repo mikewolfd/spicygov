@@ -267,6 +267,16 @@ function facts(table: Dataset, row: Row): Row {
     .sort(([a],[b]) => Number(a.endsWith('_id')) - Number(b.endsWith('_id'))));
 }
 
+// A narrow prepared row may describe a measurement without containing its value.
+const missingOutcomes:Record<string,[string,string]> = {
+  fec_election_results:['votes','Vote totals and election details'],
+  fec_outside_spending_profiles:['total','Spending totals and the reporting period'],
+  census_acs_congressional_district_observations:['estimate','Estimate and margin of error'],
+  cms_medicaid_drug_spending:['total_spending_usd','Spending and claims'],
+  cbo_projection_errors:['projected_value_billions','Projected and actual amounts'],
+  sec_reported_facts:['value_text','Reported value and reporting status'],
+};
+
 function ProfileFacts({table,row,heading}: {table: Dataset; row: Row; heading: string}) {
   const items = Object.entries(facts(table,row)).filter(([k,v]) => v != null && v !== heading && v !== '' &&
     !table.recordIdentity?.columns.includes(k) && typeof v !== 'object' && String(v).length <= 220 &&
@@ -318,6 +328,7 @@ export function ProfileView(props: ProfileViewProps) {
     return heading.toLowerCase().includes(label.toLowerCase()) ? [] : [label];
   });
   const detail = makeHref({id:table.id, view:'records', cursor:0, detail:true, filters:exact.filters});
+  const outcome=missingOutcomes[table.id];
   return <article className="profile-screen" key={route.href}>
     <div className="profile-toolbar">
       <span><BookOpen size={15}/> {grouped ? 'Collection' : table.id === 'members' ? 'Member of Congress' : table.id === 'congress_bills' ? 'Congressional bill' : table.label}</span>
@@ -336,6 +347,8 @@ export function ProfileView(props: ProfileViewProps) {
         {byline.length > 0 && <p className="profile-byline">{byline.join(' · ')}</p>}
         {row && !grouped && <ProfileFacts table={table} row={row} heading={heading}/>}
       </>}
+    {row && !grouped && outcome && !Object.hasOwn(row,outcome[0]) && table.columns.some(c=>c.name===outcome[0]) &&
+      <p className="profile-muted"><ProfileLink href={detail} onNavigate={onNavigate}>{outcome[1]} in the full record</ProfileLink></p>}
     {datedStatus && <p className="profile-muted">{publicationLabel(table.published)}</p>}
     {tableMetadataMessage(table.metadataState) && <p className="profile-muted">{tableMetadataMessage(table.metadataState)}</p>}
     {isScore && <Connections {...props}/>}

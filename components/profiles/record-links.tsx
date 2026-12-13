@@ -60,6 +60,12 @@ function amendmentNumber(row: Row) {
 export function recordTitle(table: Dataset, row: Row) {
   let title = '';
   switch (table.id) {
+    case 'house_disclosure_filings':
+      title = [row.prefix,row.first,row.last].filter(Boolean).join(' '); break;
+    case 'administration_policy_bill_links':
+      title = billNumber(row.bill_id) || firstLabel(row.bill); break;
+    case 'gao_recommendations':
+      title = joined(row.publication_title,row.status); break;
     case 'fjc_judges': title = [row.first_name, row.last_name].filter(Boolean).join(' '); break;
     case 'member_terms': title = joined(chamber(row.term_type), row.term_state, row.term_start); break;
     case 'amendments': title = firstLabel(row.purpose, row.description, amendmentNumber(row)); break;
@@ -84,7 +90,8 @@ export function recordTitle(table: Dataset, row: Row) {
         row.case_name, row.case_name_full, row.short_title, row.member_name, row.candidate_name, row.full_name,
         row.heading, row.purpose, row.action_text, row.full_action_name, row.activity_name, row.document_title,
         row.publisher_name_text, row.label, row.court_name_raw, row.appointment_title_raw, row.brand_name,
-        row.generic_name, row.drug_description, row.hcpcs_description, row.series_description);
+        row.generic_name, row.drug_description, row.hcpcs_description, row.series_description, row.principal_name,
+        row.registrant_name, row.last_or_organization_name, row.sector_label, row.publication_title, row.title_raw);
       if (!title && table.id.startsWith('fec_')) {
         const period=firstLabel(row.transaction_date,row.report_period_start) || text(row.source_cycle??row.report_year);
         const amount=row.amount_raw!=null ? [row.amount_raw,row.currency].filter(v=>v!=null).join(' ') : '';
@@ -97,7 +104,16 @@ export function recordTitle(table: Dataset, row: Row) {
   const identifiers = keys.filter(key => !technicalKey(key) && !/(?:^|_)(?:source_path|capture_id|snapshot_id|reference_id|source_record_id)$/.test(key) &&
     row[key] != null && !opaqueIdentifier(String(row[key])) && typeof row[key] !== 'object')
     .map(key => pretty(key) + ' ' + text(row[key]));
-  return joined(table.label, ...identifiers);
+  if (identifiers.length) return joined(table.label,...identifiers);
+  // Label the time or subject explicitly when the native identity is only a storage key.
+  const context = ['document_type','form_type','relationship_type','object_name','issue_code','measure',
+    'page_number','year','snapshot_date','data_as_of_raw','publisher_release_date','publication_date',
+    'transmission_date','stamped_date','filing_date','observed_at','fiscal_year','observed_date','meeting_type',
+    'classification_status','link_status','decision','role','text_kind','section','current_record_status']
+    .filter(k=>row[k]!=null && typeof row[k]!=='object' && text(row[k]).trim() &&
+      text(row[k]).length<=100 && !opaqueIdentifier(text(row[k]))).slice(0,2)
+    .map(k=>pretty(k)+' '+text(row[k]));
+  return joined(table.label,...context);
 }
 
 export function RecordLink({table, row, collection, onNavigate, origin, linkable = true}: {
