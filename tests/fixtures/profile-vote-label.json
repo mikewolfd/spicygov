@@ -1,0 +1,295 @@
+{
+  "sources": {
+    "member_votes": "sha256:3f0aeb2c6737bc5729e08189aa83a0f9ae04b90f9a9caa83ac888c19708afc8d",
+    "roll_call_votes": "sha256:8829702c6ad6bc05c773de526e77f682910898a2619c44b83e9d84b25fe7c508",
+    "congress_bills": "sha256:07318bc12bb8fc42e52534a24603bdf66d194bd66720e7fcedba882fc25a490e"
+  },
+  "rows": {
+    "102-house-2-486": {
+      "roll": {
+        "vote_id": "102-house-2-486",
+        "chamber": "house",
+        "vote_date": "5-Oct-1992",
+        "vote_desc": "",
+        "result": "Failed",
+        "conflict_count": 0
+      }
+    },
+    "105-house-1-371": {
+      "roll": {
+        "vote_id": "105-house-1-371",
+        "chamber": "house",
+        "vote_date": "9-Sep-1997",
+        "question": "On Motion to Adjourn",
+        "vote_desc": "",
+        "result": "Failed",
+        "conflict_count": 0
+      }
+    },
+    "108-senate-1-225": {
+      "roll": {
+        "vote_id": "108-senate-1-225",
+        "chamber": "senate",
+        "vote_date": "June 12, 2003,  06:16 PM",
+        "question": "On Passage of the Bill",
+        "vote_title": "H.R. 2115",
+        "vote_question_text": "On Passage of the Bill H.R. 2115",
+        "bill_id": "108-hr-2115",
+        "result": "Bill Passed",
+        "conflict_count": 1,
+        "documents": [
+          {
+            "name": "H.R. 2115",
+            "title": "A bill to amend title 49, United States Code, to reauthorize programs for the Federal Aviation Administration, and for other purposes.",
+            "short_title": "Vision 100--Century of Aviation Reauthorization Act"
+          }
+        ]
+      },
+      "bill": {
+        "bill_id": "108-hr-2115",
+        "title": "Vision 100--Century of Aviation Reauthorization Act"
+      }
+    },
+    "110-senate-1-262": {
+      "roll": {
+        "vote_id": "110-senate-1-262",
+        "chamber": "senate",
+        "vote_date": "July 19, 2007,  09:45 PM",
+        "question": "On the Motion",
+        "vote_title": "Motion to Waive CBA Stabenow Amdt. No 2358",
+        "vote_question_text": "On the Motion (Motion to Waive CBA Stabenow Amdt. No 2358)",
+        "bill_id": "110-hr-2669",
+        "result": "Motion Rejected",
+        "conflict_count": 0,
+        "documents": [
+          {},
+          {}
+        ],
+        "amendments": [
+          {
+            "number": "S.Amdt. 2356",
+            "purpose": "Relative to I. Lewis \"Scooter\" Libby."
+          },
+          {
+            "number": "S.Amdt. 2358",
+            "purpose": "Relative to illegal aliens qualifying for Social Security benefits."
+          }
+        ]
+      },
+      "bill": {
+        "bill_id": "110-hr-2669",
+        "title": "College Cost Reduction and Access Act"
+      }
+    },
+    "112-house-2-327": {
+      "roll": {
+        "vote_id": "112-house-2-327",
+        "chamber": "house",
+        "vote_date": "6-Jun-2012",
+        "vote_desc": "This vote was vacated by unanimous consent on June 6, 2012. The vote on Connolly of Virginia Amendment is roll call 340.",
+        "conflict_count": 0
+      }
+    },
+    "113-house-2-486": {
+      "roll": {
+        "vote_id": "113-house-2-486",
+        "chamber": "house",
+        "vote_date": "9-Sep-2014",
+        "question": "On Agreeing to the Amendment",
+        "vote_desc": "",
+        "bill_id": "113-hr-5078",
+        "result": "Failed",
+        "conflict_count": 0
+      },
+      "bill": {
+        "bill_id": "113-hr-5078",
+        "title": "Waters of the United States Regulatory Overreach Protection Act of 2014"
+      }
+    },
+    "113-house-2-487": {
+      "roll": {
+        "vote_id": "113-house-2-487",
+        "chamber": "house",
+        "vote_date": "9-Sep-2014",
+        "question": "On Agreeing to the Amendment",
+        "vote_desc": "",
+        "bill_id": "113-hr-5078",
+        "result": "Failed",
+        "conflict_count": 0
+      },
+      "bill": {
+        "bill_id": "113-hr-5078",
+        "title": "Waters of the United States Regulatory Overreach Protection Act of 2014"
+      }
+    },
+    "115-senate-2-213": {
+      "roll": {
+        "vote_id": "115-senate-2-213",
+        "chamber": "senate",
+        "vote_date": "September 24, 2018,  05:32 PM",
+        "question": "On the Nomination",
+        "vote_title": "Confirmation Jackie Wolcott, of Virginia, to be Representative of the United States of America to the International Atomic Energy Agency and to the Vienna Office of the United Nations",
+        "vote_question_text": "On the Nomination PN1448 and PN1447",
+        "result": "Nomination Confirmed",
+        "conflict_count": 0,
+        "documents": [
+          {
+            "name": "PN1447",
+            "title": "Jackie Wolcott, of Virginia, to be Representative of the United States of America to the International Atomic Energy Agency, with the rank of Ambassador"
+          },
+          {
+            "name": "PN1448",
+            "title": "Jackie Wolcott, of Virginia, to be Representative of the United States of America to the Vienna Office of the United Nations, with the rank of Ambassador"
+          }
+        ]
+      }
+    },
+    "119-house-1-242": {
+      "roll": {
+        "vote_id": "119-house-1-242",
+        "chamber": "house",
+        "vote_date": "9-Sep-2025",
+        "question": "On Ordering the Previous Question",
+        "vote_desc": "Providing for consideration of the bill (H.R. 3838) Streamlining Procurement for Effective Execution and Delivery and National Defense Authorization Act for FY 2026, and providing for consideration of the bill (H.R. 3486) Stop Illegal Entry Act, and for other purposes",
+        "bill_id": "119-hres-682",
+        "result": "Passed",
+        "conflict_count": 0
+      },
+      "bill": {
+        "bill_id": "119-hres-682",
+        "title": "Providing for consideration of the bill (H.R. 3838) to authorize appropriations for fiscal year 2026 for military activities of the Department of Defense, for military construction, and for defense activities of the Department of Energy, to prescribe military personnel strengths for such fiscal year, and for other purposes, and providing for consideration of the bill (H.R. 3486) to amend the Immigration and Nationality Act to increase penalties for individuals who illegally enter and reenter the United States after being removed, and for other purposes."
+      }
+    },
+    "119-senate-1-337": {
+      "roll": {
+        "vote_id": "119-senate-1-337",
+        "chamber": "senate",
+        "vote_date": "June 30, 2025,  12:52 PM",
+        "question": "On the Motion",
+        "vote_title": "Lujan Motion to Commit H.R. 1 to the Committee on Finance with Instructions",
+        "vote_question_text": "On the Motion (Lujan Motion to Commit H.R. 1 to the Committee on Finance with Instructions)",
+        "bill_id": "119-hr-1",
+        "result": "Motion Rejected",
+        "conflict_count": 0,
+        "documents": [
+          {
+            "name": "H.R. 1",
+            "title": "A bill to provide for reconciliation pursuant to title II of H. Con. Res. 14.",
+            "short_title": "A bill to provide for reconciliation pursuant to title II of H. Con. Res. 14."
+          }
+        ]
+      },
+      "bill": {
+        "bill_id": "119-hr-1",
+        "title": "An act to provide for reconciliation pursuant to title II of H. Con. Res. 14."
+      },
+      "member": {
+        "vote_id": "119-senate-1-337",
+        "member_key": "lis:S376",
+        "position": "Nay"
+      }
+    },
+    "119-senate-1-505": {
+      "roll": {
+        "vote_id": "119-senate-1-505",
+        "chamber": "senate",
+        "vote_date": "September 9, 2025,  12:04 PM",
+        "question": "On the Nomination",
+        "vote_title": "Confirmation: Maria A. Lanahan, of Missouri, to be U.S. District Judge for the Eastern District of Missouri",
+        "vote_question_text": "On the Nomination PN150-4",
+        "result": "Nomination Confirmed",
+        "conflict_count": 0,
+        "documents": [
+          {
+            "name": "PN150-4",
+            "title": "Maria A. Lanahan, of Missouri, to be United States District Judge for the Eastern District of Missouri"
+          }
+        ]
+      },
+      "member": {
+        "vote_id": "119-senate-1-505",
+        "member_key": "lis:S376",
+        "position": "Not Voting"
+      }
+    },
+    "119-senate-1-506": {
+      "roll": {
+        "vote_id": "119-senate-1-506",
+        "chamber": "senate",
+        "vote_date": "September 9, 2025,  12:48 PM",
+        "question": "On the Cloture Motion",
+        "vote_title": "Motion to Invoke Cloture: Robert Law to be Under Secretary for Strategy, Policy, and Plans, Department of Homeland Security",
+        "vote_question_text": "On the Cloture Motion PN129-10",
+        "result": "Cloture Motion Agreed to",
+        "conflict_count": 0,
+        "documents": [
+          {
+            "name": "PN129-10",
+            "title": "Robert Law, of the District of Columbia, to be Under Secretary for Strategy, Policy, and Plans, Department of Homeland Security"
+          }
+        ]
+      },
+      "member": {
+        "vote_id": "119-senate-1-506",
+        "member_key": "lis:S376",
+        "position": "Yea"
+      }
+    },
+    "119-senate-1-510": {
+      "roll": {
+        "vote_id": "119-senate-1-510",
+        "chamber": "senate",
+        "vote_date": "September 9, 2025,  06:13 PM",
+        "question": "On the Motion to Table",
+        "vote_title": "Motion to Table Schumer Point of Order Re: S. Res. 377",
+        "vote_question_text": "On the Motion to Table S.Res. 377",
+        "bill_id": "119-sres-377",
+        "result": "Motion to Table Agreed to",
+        "conflict_count": 0,
+        "documents": [
+          {
+            "name": "S.Res. 377",
+            "title": "An executive resolution authorizing the en bloc consideration in Executive Session of certain nominations on the Executive Calendar."
+          }
+        ]
+      },
+      "bill": {
+        "bill_id": "119-sres-377",
+        "title": "An executive resolution authorizing the en bloc consideration in Executive Session of certain nominations on the Executive Calendar."
+      },
+      "member": {
+        "vote_id": "119-senate-1-510",
+        "member_key": "lis:S376",
+        "position": "Yea"
+      }
+    },
+    "119-senate-1-511": {
+      "roll": {
+        "vote_id": "119-senate-1-511",
+        "chamber": "senate",
+        "vote_date": "September 9, 2025,  06:46 PM",
+        "question": "On the Motion to Proceed",
+        "vote_title": "Motion to Proceed to Executive Session to consider S.Res. 377",
+        "vote_question_text": "On the Motion to Proceed S.Res. 377",
+        "bill_id": "119-sres-377",
+        "result": "Motion to Proceed Agreed to",
+        "conflict_count": 0,
+        "documents": [
+          {
+            "name": "S.Res. 377",
+            "title": "An executive resolution authorizing the en bloc consideration in Executive Session of certain nominations on the Executive Calendar."
+          }
+        ]
+      },
+      "bill": {
+        "bill_id": "119-sres-377",
+        "title": "An executive resolution authorizing the en bloc consideration in Executive Session of certain nominations on the Executive Calendar."
+      },
+      "member": {
+        "vote_id": "119-senate-1-511",
+        "member_key": "lis:S376",
+        "position": "Yea"
+      }
+    }
+  }
+}
