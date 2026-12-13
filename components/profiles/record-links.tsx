@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import { display, pretty, type Collection, type Dataset, type Row } from '../../lib/catalog';
-import { profileForJoin, profileForRow } from '../../lib/profile-keys';
+import { amendmentLabel, billLabel, isBillId } from '../../lib/measure-label';
+import { profileLinks } from '../../lib/profile-links';
+import { profileForRow } from '../../lib/profile-keys';
 import type { NavigateProfile } from '../../lib/profile-types';
 
 export function ProfileLink({href, onNavigate, children}: {href: string; onNavigate: NavigateProfile; children: ReactNode}) {
@@ -12,9 +14,8 @@ export function ProfileLink({href, onNavigate, children}: {href: string; onNavig
 }
 
 export function relatedHref(collection: Collection, table: Dataset, row: Row, parent: string, field: string) {
-  const link = collection.joins.find(j => j.child === table.id && j.parent === parent && j.child_columns.includes(field));
-  const route = link && profileForJoin(collection, table.id, link, row);
-  return route?.kind === 'profile' ? route.href : undefined;
+  const route = profileLinks(collection, table)?.field(row, field);
+  return route?.kind === 'profile' && route.id === parent ? route.href : undefined;
 }
 
 export const text = (value: unknown) => value == null ? '' : display(value);
@@ -38,66 +39,157 @@ export function registrationSummary(row: Row) {
     row.registration_expiration_date ? 'Expiration ' + row.registration_expiration_date : '');
 }
 
+export function technicalKey(column: string) {
+  return /(?:^|_)(?:sha256|hash|digest|checksum|uuid)$/.test(column) || column === 'publisher_member_key';
+}
+
+const firstLabel = (...items: unknown[]) =>
+  items.find((v): v is string => typeof v === 'string' && !!v.trim())?.trim() ?? '';
+
+function billNumber(value: unknown) {
+  const id = text(value);
+  return isBillId(id) ? billLabel(id) : id;
+}
+
+function amendmentNumber(row: Row) {
+  const id = amendmentLabel(text(row.amendment_id));
+  // An amendment to another amendment is not necessarily a direct change to the bill.
+  const target = amendmentLabel(text(row.amended_amendment_id)) || billNumber(row.amended_bill_id);
+  return id && target ? id + ' to ' + target : id;
+}
+
+/** Keep source field order, opaque keys and title length out of the choice of heading. */
+export function recordTitle(table: Dataset, row: Row) {
+  let title = '';
+  switch (table.id) {
+    case 'member_terms': title = joined(chamber(row.term_type), row.term_state, row.term_start); break;
+    case 'amendments': title = firstLabel(row.purpose, row.description, amendmentNumber(row)); break;
+    case 'bill_publisher_summaries': title = firstLabel(row.action_desc); break;
+    case 'bill_subjects': title = firstLabel(row.policy_area); break;
+    case 'lobbying_filings':
+    case 'lobbying_quarterly_profiles': {
+      // Prepared filings can have the reporting period and type without either party name.
+      const client = firstLabel(row.client_name);
+      const registrant = firstLabel(row.registrant_name);
+      const period = firstLabel(row.filing_type_display, row.filing_period_display,
+        pretty(firstLabel(row.filing_period)), row.filing_type);
+      title = joined(client && 'Client ' + client, registrant && 'Registrant ' + registrant, row.filing_year, period);
+      break;
+    }
+    case 'lobbying_activities': title = firstLabel(row.general_issue_code_display, row.general_issue_code); break;
+    case 'scorecard_member_links':
+    case 'scorecard_item_links': title = joined(row.scorecard_id, row.item_id); break;
+    case 'roll_call_votes': title = firstLabel(row.vote_title, row.vote_question_text, row.question, row.vote_desc); break;
+    case 'member_votes': title = joined(row.member_name || row.bioguide_id, row.position); break;
+    default:
+      title = firstLabel(row.title, row.name, row.legal_business_name, row.committee_name, row.entity_name,
+        row.member_name, row.full_name, row.heading, row.purpose, row.action_text, row.document_title, row.label);
+  }
+  if (title) return title;
+  const keys = table.recordIdentity?.columns ?? [];
+  const identifiers = keys.filter(key => !technicalKey(key) && row[key] != null && typeof row[key] !== 'object')
+    .map(key => pretty(key) + ' ' + text(row[key]));
+  return joined(table.label, ...identifiers);
+}
+
 export function RecordLink({table, row, collection, onNavigate, origin, linkable = true}: {
   table: Dataset; row: Row; collection: Collection; onNavigate: NavigateProfile; origin?: string; linkable?: boolean;
 }) {
-  const local = profileForRow(table, row);
-  let href = local.kind === 'profile' ? local.href : undefined;
-  let title = '', subtitle = '';
+  const local = linkable && profileForRow(table, row);
+  const evidence = local && local.kind === 'profile' ? local.href : undefined;
+  let title = '', subtitle = '', action = '';
+  let subject: string | undefined;
+  let measure: string | undefined;
+  function reference(parent: string, field: string) {
+    return evidence && relatedHref(collection, table, row, parent, field);
+  }
   switch (table.id) {
     case 'member_terms':
       title = (text(row.term_start) || 'Start unknown') + ' – ' + (text(row.term_end) || 'End unknown');
       subtitle = joined(chamber(row.term_type), row.term_state, row.term_party, row.term_district != null ? 'District code ' + row.term_district : '');
       break;
     case 'congress_bills':
-      title = text(row.title) || text(row.bill_id);
-      subtitle = joined(row.bill_id, row.introduced_date);
+      title = firstLabel(row.title) || billNumber(row.bill_id);
+      subtitle = joined(firstLabel(row.title) && billNumber(row.bill_id), row.introduced_date);
       break;
     case 'bill_cosponsors': {
       const fromBill = origin === 'congress_bills';
-      title = fromBill ? joined(row.full_name, row.bioguide_id) : text(row.bill_id);
-      href = (fromBill ? relatedHref(collection, table, row, 'members', 'bioguide_id')
-        : relatedHref(collection, table, row, 'congress_bills', 'bill_id')) ?? href;
+      title = fromBill ? firstLabel(row.full_name,row.bioguide_id) : billNumber(row.bill_id);
+      subject = fromBill ? reference('members','bioguide_id') : reference('congress_bills','bill_id');
+      action = 'View cosponsorship';
       subtitle = joined(row.sponsorship_date, row.sponsorship_withdrawn_date ? 'Withdrawn ' + row.sponsorship_withdrawn_date : '');
       break;
     }
-    case 'bill_actions': title = text(row.action_text); subtitle = text(row.action_date); break;
-    case 'bill_sections': title = text(row.heading); subtitle = joined(row.section_number, row.version_code); break;
-    case 'bill_versions': title = text(row.label); subtitle = joined(row.version_code, row.version_date); break;
-    case 'amendments': title = text(row.purpose); subtitle = joined(row.amendment_id, row.submitted_date); break;
-    case 'bill_committees':
-      title = origin === 'committees' ? text(row.bill_id) : joined(row.name,row.system_code);
+    case 'bill_actions': subtitle = text(row.action_date); break;
+    case 'bill_sections': subtitle = joined(row.section_number, row.version_code); break;
+    case 'bill_versions': subtitle = joined(row.version_code, row.version_date); break;
+    case 'bill_publisher_summaries':
+      subtitle = joined(row.action_date, row.summary_version_code != null ? 'Version ' + row.summary_version_code : '');
+      break;
+    case 'bill_subjects':
+      if (row.subject_count != null) subtitle = text(row.subject_count) + (text(row.subject_count) === '1' ? ' subject' : ' subjects');
+      break;
+    case 'amendments':
+      subtitle = joined(firstLabel(row.purpose,row.description) && amendmentNumber(row), row.submitted_date || row.update_date);
+      measure = reference('congress_bills','amended_bill_id');
+      break;
+    case 'bill_committees': {
+      const fromCommittee = origin === 'committees';
+      title = fromCommittee ? billNumber(row.bill_id) : firstLabel(row.name,row.system_code);
+      subject = fromCommittee ? reference('congress_bills','bill_id') : reference('committees','system_code');
+      action = 'View referral';
       subtitle = text(row.chamber);
       break;
+    }
     case 'committees':
-      title = text(row.name) || text(row.system_code);
+      title = firstLabel(row.name,row.system_code);
       subtitle = joined(row.system_code,row.chamber,row.committee_type);
       break;
-    case 'committee_assignments':
-      title = origin === 'committees'
-        ? joined([row.name_first,row.name_last].filter(Boolean).join(' '),row.bioguide_id) : text(row.committee_name);
-      subtitle = joined(origin === 'committees' ? row.committee_name : '',committeeRole(row),row.chamber,
+    case 'committee_meetings': subtitle = joined(row.meeting_date,row.meeting_type,row.chamber); break;
+    case 'committee_assignments': {
+      const fromCommittee = origin === 'committees';
+      title = fromCommittee ? firstLabel([row.name_first,row.name_last].filter(Boolean).join(' '),row.bioguide_id)
+        : firstLabel(row.committee_name,row.system_code);
+      subject = fromCommittee ? reference('members','bioguide_id') : reference('committees','system_code');
+      action = 'View assignment';
+      subtitle = joined(fromCommittee ? row.committee_name : '',committeeRole(row),row.chamber,
         row.congress != null ? 'Congress ' + row.congress : '');
       break;
-    case 'member_votes':
-      title = origin === 'roll_call_votes' ? joined(row.member_name,row.bioguide_id || row.member_key,row.position)
-        : joined(row.position,row.vote_id);
-      subtitle = text(row.vote_date);
+    }
+    case 'member_votes': {
+      const fromRoll = origin === 'roll_call_votes';
+      title = fromRoll ? firstLabel(row.member_name,row.bioguide_id,row.member_key) : joined(row.position,row.vote_id);
+      subject = fromRoll ? reference('members','bioguide_id') : reference('roll_call_votes','vote_id');
+      action = 'View member vote';
+      subtitle = joined(fromRoll ? row.position : '', row.vote_date);
       break;
-    case 'house_activity_reports': title = text(row.title); subtitle = text(row.date_issued); break;
-    case 'fec_candidate_history': title = text(row.name); subtitle = joined(row.cycle, row.party, row.office_state); break;
+    }
+    case 'roll_call_votes': subtitle = joined(row.result,row.vote_date,row.vote_id); break;
+    case 'scorecard_members': subtitle = joined(row.chamber_text,row.state,row.party); break;
+    case 'scorecard_items': subtitle = joined(row.item_kind_text,row.chamber_text,row.item_date_text); break;
+    case 'scorecard_metrics': subtitle = text(row.chamber_text); break;
+    case 'scorecard_item_links':
+    case 'scorecard_member_links': subtitle = text(row.resolution_status); break;
+    case 'lobbying_activities': subtitle = firstLabel(row.general_issue_code_display) && text(row.general_issue_code); break;
+    case 'house_activity_reports': subtitle = text(row.date_issued); break;
+    case 'lobbying_filings':
+      subtitle = joined(!firstLabel(row.filing_type_display) && row.filing_period ? row.filing_type : '', row.dt_posted);
+      break;
+    case 'fec_committee_history':
+      title = joined(firstLabel(row.name, row.committee_id), row.cycle != null ? text(row.cycle) + ' election cycle' : '');
+      break;
+    case 'fec_candidate_history': subtitle = joined(row.cycle, row.party, row.office_state); break;
     case 'sam_entities':
       title = joined(row.legal_business_name, row.entity_eft_indicator ? 'EFT indicator ' + row.entity_eft_indicator : 'No EFT indicator');
       subtitle = joined(row.state, registrationSummary(row));
       break;
   }
-  if (!title) title = Object.entries(row)
-    .filter(([k,v]) => v != null && typeof v !== 'object' && String(v).length <= 160 && !k.endsWith('_sha256'))
-    .slice(0, 3).map(([k,v]) => pretty(k) + ' ' + display(v)).join(' · ') || table.label;
+  title ||= recordTitle(table,row);
+  const href = subject || evidence;
   return <li>
-    {linkable && href ? <ProfileLink href={href} onNavigate={onNavigate}>{title}</ProfileLink> : title}
+    {href ? <ProfileLink href={href} onNavigate={onNavigate}>{title}</ProfileLink> : title}
     {subtitle && <p>{subtitle}</p>}
-    {linkable && local.kind === 'profile' && local.href !== href &&
-      <ProfileLink href={local.href} onNavigate={onNavigate}>View cosponsorship</ProfileLink>}
+    {subject && evidence && <p><ProfileLink href={evidence} onNavigate={onNavigate}>{action}</ProfileLink></p>}
+    {measure && <p><ProfileLink href={measure} onNavigate={onNavigate}>View {billNumber(row.amended_bill_id)}</ProfileLink></p>}
   </li>;
 }

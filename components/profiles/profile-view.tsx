@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ArrowUpRight, BookOpen, Check, Link2 } from 'lucide-react';
-import { count, pretty, publicationDate, tableMetadataMessage, type Dataset, type Row } from '../../lib/catalog';
+import { count, pretty, publicationDate, tableMetadataMessage, type Dataset, type Filter, type Row } from '../../lib/catalog';
 import { validDate } from '../../lib/metadata';
 import { isPreparedList } from '../../lib/prepared-tables';
 import { requiresCatalogReload } from '../../lib/reader';
@@ -10,7 +10,7 @@ import { ProfileReferences } from './profile-references';
 import {displayFilter,legacyCboTable} from '../../lib/profile-key-rules';
 import { profileForRow, profileRoute } from '../../lib/profile-keys';
 import type { ProfileViewProps } from '../../lib/profile-types';
-import { chamber, committeeRole, joined, ProfileLink, RecordLink, registrationSummary, relatedHref, text } from './record-links';
+import { chamber, committeeRole, joined, ProfileLink, RecordLink, recordTitle, registrationSummary, relatedHref, technicalKey, text } from './record-links';
 
 function CopyLink({href}: {href: string}) {
   const [result, setResult] = useState('');
@@ -54,7 +54,7 @@ function BillSummary({row, table, collection, onNavigate}: ProfileViewProps & {r
   const href = relatedHref(collection, table, row, 'members', 'sponsor_bioguide_id');
   const sponsor = joined(row.sponsor_full_name, row.sponsor_bioguide_id);
   return <>
-    <h1 className="profile-bill-title">{text(row.title) || text(row.bill_id)}</h1>
+    <h1 className="profile-long-title">{text(row.title) || text(row.bill_id)}</h1>
     <p className="profile-byline">{joined(row.bill_id, row.origin_chamber, row.policy_area)}</p>
     <dl className="profile-facts">
       <div><dt>Sponsor</dt><dd>{href ? <ProfileLink href={href} onNavigate={onNavigate}>{sponsor}</ProfileLink> : sponsor || 'Not listed'}</dd></div>
@@ -112,13 +112,14 @@ function Overview({sections, previews, collection, table, onNavigate, onSelect}:
       const sample = previews?.[section.id];
       if (!sample || section.unavailable) return null;
       const {rows} = sample;
+      const links = visibleLinks(section.table,rows);
       return <section key={section.id} className="profile-section">
         <h2>{section.label}</h2>
         <p className="profile-muted">{rows.length < sample.count ? 'Latest ' + rows.length + ' of ' : ''}
           {count(sample.count)} {sample.count === 1 ? 'record' : 'records'} in the {publicationDate(section.table.published)} publication</p>
         {section.table.metadataState !== table?.metadataState &&
           <p className="profile-muted">{tableMetadataMessage(section.table.metadataState)}</p>}
-        <ul>{rows.map((row,i) => <RecordLink key={i} row={row} table={section.table} origin={table?.id}
+        <ul>{rows.map((row,i) => <RecordLink key={i} row={row} table={section.table} linkable={links[i]} origin={table?.id}
           collection={collection} onNavigate={onNavigate}/>)}</ul>
         {rows.length < sample.count && <button type="button" className="profile-btn"
           onClick={() => onSelect(section.id)}>Browse all {section.label.toLowerCase()}</button>}
@@ -209,23 +210,16 @@ function Connections(props: ProfileViewProps) {
   </section>;
 }
 
-function Evidence({table}: {table: Dataset}) {
+function Evidence({table, keys}: {table: Dataset; keys: Filter[]}) {
   return <details className="profile-evidence">
     <summary>Sources and coverage</summary>
     <p>{table.label} · {publicationDate(table.published)}</p>
     {table.coverage && <p>{table.coverage}</p>}
     {table.sources.map(source => <p key={source.id}>{source.url ? <a href={source.url}>{source.name} ↗</a> : source.name}</p>)}
+    {keys.map(f => <code key={f.column}>{pretty(f.column)} {displayFilter(f)}</code>)}
     {(table.artifactDigest || table.publicationIdentity) && <code>{table.artifactDigest || table.publicationIdentity}</code>}
     {table.connectionNotes.map(note => <p key={note}>{note}</p>)}
   </details>;
-}
-
-function recordTitle(table: Dataset, row: Row) {
-  if (table.id === 'member_terms') return joined(chamber(row.term_type), row.term_state, row.term_start);
-  const title = [row.title, row.name, row.legal_business_name, row.committee_name, row.entity_name,
-    row.full_name, row.heading, row.purpose, row.action_text].find(value =>
-      typeof value === 'string' && value.trim() && value.length <= 160);
-  return title ? text(title) : table.label;
 }
 
 function facts(table: Dataset, row: Row): Row {
@@ -236,7 +230,7 @@ function facts(table: Dataset, row: Row): Row {
     committee: row.committee_name, chamber: row.chamber, position: committeeRole(row),
   };
   return Object.fromEntries(Object.entries(row).filter(([name]) =>
-    !name.endsWith('_sha256') && !name.endsWith('_json')));
+    !technicalKey(name) && !name.endsWith('_json')));
 }
 
 export function ProfileView(props: ProfileViewProps) {
@@ -262,6 +256,7 @@ export function ProfileView(props: ProfileViewProps) {
   const heading = row && !grouped ? recordTitle(table,row) : table.label;
   const resolved = legacy && row && profileForRow(table,row);
   const exact = resolved && resolved.kind === 'profile' ? resolved : route;
+  const byline = exact.filters.filter(f => !technicalKey(f.column));
   const detail = makeHref({id:table.id, view:'records', cursor:0, detail:true, filters:exact.filters});
   return <article className="profile-screen" key={route.href}>
     <div className="profile-toolbar">
@@ -276,8 +271,8 @@ export function ProfileView(props: ProfileViewProps) {
         <VetoSummary table={table} row={row}/> :
       row && !grouped && table.family === 'cbo-data' && 'variable' in row && 'value_raw' in row ?
         <CboObservation table={table} row={row}/> :
-      <><h1>{heading}</h1>
-        <p className="profile-byline">{exact.filters.map(f => pretty(f.column) + ' ' + displayFilter(f)).join(' · ')}</p>
+      <><h1 className={heading.length > 80 ? "profile-long-title" : undefined}>{heading}</h1>
+        {byline.length > 0 && <p className="profile-byline">{byline.map(f => pretty(f.column) + ' ' + displayFilter(f)).join(' · ')}</p>}
         {row && !grouped && <dl className="profile-facts">{Object.entries(facts(table, row))
           .filter(([k,v]) => v != null && v !== heading && v !== '' && !route.filters.some(f => f.column === k) && typeof v !== 'object' && String(v).length <= 220)
           .slice(0,6).map(([key,v]) => <div key={key}><dt>{pretty(key)}</dt><dd>{text(v)}</dd></div>)}</dl>}
@@ -288,6 +283,6 @@ export function ProfileView(props: ProfileViewProps) {
     <Connections {...props}/>
     {(props.previews || props.preparedTable) && <p className="profile-muted">This overview shows selected fields. <ProfileLink href={detail}
       onNavigate={onNavigate}>Open the full record for all source references</ProfileLink></p>}
-    <Evidence table={table}/>
+    <Evidence table={table} keys={exact.filters.filter(f => technicalKey(f.column))}/>
   </article>;
 }

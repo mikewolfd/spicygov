@@ -398,3 +398,149 @@ test('county profiles preserve five-digit IDs, unit, survey window and the publi
   assert.match(unavailable,/Unavailable.*Insufficient observations/);
   assert.doesNotMatch(unavailable,/666666666|222222222|±|\$0/);
 });
+
+function connection(table, record, tables = [], joins = [], origin = members, state = {}) {
+  const collection = {tables:[table,...tables],joins};
+  const html = render({collection,table:origin,sections:[{...service,table}],page:{...page,rows:[record],...state}});
+  return html.match(/<ul>(.*?)<\/ul>/s)?.[1];
+}
+
+function forward(child,parent,column) {
+  return {child:child.id,parent:parent.id,child_columns:[column],parent_columns:[column]};
+}
+
+test('committee assignments, referrals, votes and cosponsorships retain exact evidence behind the subject',()=>{
+  const committee=dataset('committees','system_code');
+  const roll=dataset('roll_call_votes','vote_id');
+  const seat=dataset('committee_assignments','congress','system_code','bioguide_id');
+  const referral=dataset('bill_committees','bill_id','system_code');
+  const cosponsor=dataset('bill_cosponsors','bill_id','cosponsor_index');
+  cosponsor.columns.push({name:'bioguide_id',type:'VARCHAR'});
+  const vote=dataset('member_votes','vote_id','member_key');
+  vote.columns.push({name:'bioguide_id',type:'VARCHAR'});
+  const record={bioguide_id:'G000386',member_key:'lis:S123',member_name:'Grassley',name_last:'Grassley',
+    full_name:'Charles Grassley',congress:'119',vote_id:'119-senate-1-506',system_code:'ssfi00',committee_name:'Finance',
+    name:'Finance',bill_id:'119-s-3727',cosponsor_index:'7',sponsorship_withdrawn_date:'2026-01-04',position:'Not Voting'};
+  for(const [table,origin,target,primary,secondary] of [
+    [seat,members,committee,'Finance','assignment'],[seat,committee,members,'Grassley','assignment'],
+    [referral,bills,committee,'Finance','referral'],[referral,committee,bills,'S. 3727','referral'],
+    [vote,roll,members,'Grassley','member vote'],[vote,members,roll,'Not Voting','member vote'],
+    [cosponsor,bills,members,'Charles Grassley','cosponsorship'],[cosponsor,members,bills,'S. 3727','cosponsorship'],
+  ]) {
+    const joins=[forward(table,target,target.recordIdentity.columns[0])];
+    const html=connection(table,record,[target],joins,origin);
+    const anchors=[...html.matchAll(/<a href="([^"]+)">([^<]+)<\/a>/g)];
+    assert.equal(anchors.length,2,html);
+    assert.ok(anchors[1][1].includes('table='+table.id+'&amp;'),html);
+    assert.equal(anchors[1][2],'View '+secondary);
+    assert.ok(anchors[0][1].includes('table='+target.id+'&amp;'),html);
+    assert.ok(anchors[0][2].includes(primary),html);
+    if(table===cosponsor) assert.match(html,/Withdrawn 2026-01-04/);
+    if(table===vote) assert.match(html,/Not Voting/);
+  }
+});
+
+test('refused joins retain local evidence, unverified rows and duplicate keys stay unlinked',()=>{
+  const table=dataset('committee_assignments','congress','system_code','bioguide_id');
+  const target=dataset('committees','system_code');
+  const seat={bioguide_id:'G000386',congress:'119',system_code:'ssfi00',committee_name:'Finance'};
+  const join=forward(table,target,'system_code');
+  for(const [tables,joins] of [[[target],[]],[[target,target],[join]],[[target],[{...join,direction:'incoming'}]],
+    [[target],[{...join,directions:{forward:{available:false}}}]]]) {
+    const html=connection(table,seat,tables,joins);
+    assert.match(html,/Finance/);
+    assert.match(html,/table=committee_assignments.*ssfi00/);
+    assert.doesNotMatch(html,/table=committees/);
+  }
+  for(const state of [{linkable:[false]},{rows:[seat,seat]}]) {
+    assert.doesNotMatch(connection(table,seat,[target],[join],members,state),/<a /);
+  }
+  const preview=render({collection:{tables:[table,target],joins:[join]},sections:[{...service,table}],
+    previews:{[service.id]:{rows:[seat,seat],count:2}}});
+  assert.doesNotMatch(preview,/table=committees|table=committee_assignments/);
+  const noName=connection(table,{...seat,committee_name:null},[target],[join]);
+  assert.match(noName,/table=committees[^"]*">[^<]*ssfi00/);
+});
+
+test('display names appear first in list and heading regardless of key order and title length',()=>{
+  for(const [id,key,fields,label,context] of [
+    ['committee_meetings',{event_id:'118455'},{title:'Senate amendment to H.R. 1 – One Big Beautiful Bill Act',meeting_date:'2025-07-02'},'Senate amendment to H.R. 1 – One Big Beautiful Bill Act','2025-07-02'],
+    ['bill_publisher_summaries',{summary_version_code:'55'},{action_desc:'Passed Senate',action_date:'2025-07-01'},'Passed Senate','2025-07-01'],
+    ['scorecard_items',{item_id:'House:A'},{title:'Paycheck Fairness Act (H.R. 17)',item_kind_text:'cosponsorship'},'Paycheck Fairness Act (H.R. 17)','cosponsorship'],
+    ['scorecard_members',{publisher_member_key:'Ernst%20Joni'},{member_name:'Joni Ernst',chamber_text:'Senate',state:'IA'},'Joni Ernst','Senate · IA'],
+    ['lobbying_activities',{filing_uuid:'filing',activity_index:'0'},{general_issue_code:'BUD',general_issue_code_display:'Budget/Appropriations'},'Budget/Appropriations','BUD'],
+    ['scorecard_metrics',{metric_id:'m1'},{name:'Budget votes',chamber_text:'Senate'},'Budget votes','Senate'],
+    ['bill_subjects',{bill_id:'119-hr-1'},{policy_area:'Taxation',subject_count:0n},'Taxation','0 subjects'],
+    ['other',{id:'1'},{title:'Long title '.repeat(24)+'end'},'Long title '.repeat(24)+'end',''],
+  ]) {
+    const table=dataset(id,...Object.keys(key));
+    const record={...key,...fields};
+    const html=connection(table,record);
+    assert.ok(html.includes('>'+label+'</a>'),html);
+    assert.ok(html.includes(context),html);
+    assert.doesNotMatch(html.replaceAll(/href="[^"]+"/g,''),/Ernst%20Joni/);
+    const detail=render({table,row:record,route:mod.exports.profileForRow(table,record)});
+    assert.ok(detail.includes('>'+label+'</h1>'),detail);
+  }
+});
+
+test('a purpose-free amendment identifies its measure without losing the exact revision',()=>{
+  const table=dataset('amendments','amendment_id','update_date','source_revision_sha256');
+  table.columns.push({name:'amended_bill_id',type:'VARCHAR'});
+  const record={amendment_id:'119-samdt-7057',update_date:'2026-12-11',source_revision_sha256:'sha256:1234',
+    purpose:' ',amended_bill_id:'119-hr-1520'};
+  const join=forward(table,bills,'amended_bill_id');
+  join.parent_columns=['bill_id'];
+  const html=connection(table,record,[bills],[join]);
+  assert.match(html,/table=amendments.*source_revision_sha256[^"]*">S.Amdt. 7057 to H.R. 1520/);
+  assert.match(html,/table=congress_bills.*119-hr-1520/);
+  assert.doesNotMatch(connection(table,record,[bills]),/table=congress_bills/);
+  const detail=render({table,row:record,route:mod.exports.profileForRow(table,record)});
+  assert.match(detail,/S.Amdt. 7057 to H.R. 1520/);
+  assert.doesNotMatch(detail.split('Sources and coverage')[0].replaceAll(/href="[^"]+"/g,''),/sha256/);
+  assert.match(detail,/Sources and coverage.*sha256:1234/);
+});
+
+test('blank fields fall back to a readable record key, and markup is displayed as text',()=>{
+  const table={...dataset('other','id','source_sha256'),label:'Meeting'};
+  const record={source_url:'https://example.org',id:'42',source_sha256:'sha256:123',title:' ',name:null};
+  const html=connection(table,record).replaceAll(/href="[^"]+"/g,'');
+  assert.match(html,/Meeting · Id 42/i);
+  assert.doesNotMatch(html,/example.org|sha256/);
+  const title=connection(table,{...record,title:'<b>Judiciary</b>'});
+  assert.match(title,/&lt;b&gt;Judiciary&lt;\/b&gt;/);
+  assert.doesNotMatch(title,/<b>/);
+});
+
+test('the same committee in two cycles has distinct link labels and destinations',()=>{
+  const table=dataset('fec_committee_history','committee_id','cycle');
+  table.columns[1].type='INTEGER';
+  const name='HISPANIC COMMITTEE FOR DEMOCRATIC GOVERNMENT(CARTER)';
+  const rows=[1980,1982].map(cycle=>({committee_id:'C99003378',cycle,name}));
+  const html=connection(table,rows[0],[],[],members,{rows});
+  const anchors=[...html.matchAll(/<a href="([^"]+)">([^<]+)<\/a>/g)];
+  assert.equal(anchors.length,2,html);
+  rows.forEach(({cycle},i)=>{
+    assert.ok(anchors[i][1].includes('C99003378') && anchors[i][1].includes(String(cycle)));
+    assert.equal(anchors[i][2],name+' · '+cycle+' election cycle');
+  });
+});
+
+test('lobbying records describe the parties and reporting period without exposing a UUID',()=>{
+  const table=dataset('lobbying_filings','filing_uuid');
+  const filing_uuid='fffb8983-6b13-41c8-9f1f-9742c99adfea';
+  const row={filing_uuid,filing_year:2010n,filing_period:'fourth_quarter',filing_type:'Q4'};
+  const parties={client_name:'Acme',registrant_name:'Zenith'};
+  const html=connection(table,{...row,...parties});
+  assert.match(html,/>Client Acme · Registrant Zenith · 2010 · Fourth quarter<\/a>/);
+  const quarterly=connection(dataset('lobbying_quarterly_profiles','profile_id'),
+    {profile_id:'profile',...parties,filing_year:2010n,filing_period:'fourth_quarter'});
+  assert.match(quarterly,/>Client Acme · Registrant Zenith · 2010 · Fourth quarter<\/a>/);
+  assert.ok(html.includes(filing_uuid));
+  assert.ok(!html.replaceAll(/href="[^"]+"/g,'').includes(filing_uuid));
+  const indexed={...row,filing_type_display:'4th Quarter - Report',registrant_id:'1375',client_id:'102611'};
+  const detail=render({table,row:indexed,route:mod.exports.profileForRow(table,indexed)});
+  assert.match(detail,/<h1>2010 · 4th Quarter - Report<\/h1>/);
+  assert.ok(!detail.split('Sources and coverage')[0].replaceAll(/href="[^"]+"/g,'').includes(filing_uuid));
+  assert.match(detail,/Sources and coverage.*fffb8983/);
+});
