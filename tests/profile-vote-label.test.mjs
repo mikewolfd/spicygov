@@ -116,3 +116,12 @@ test('conflicts suppress only the disputed enrichment, keeping the chamber evide
   assert.equal(voteLabel({...roll,conflict_count:1n},{...context,roll,rollVerified:true}).measure,undefined);
   assert.equal(voteLabel({...roll,bill_id:'119-s-1'},{...context,roll,rollVerified:true}).measure,undefined);
 });
+
+test('absent and null measures agree, and subjects keep their resolution numbers',()=>{
+  const {roll}=rows['119-senate-1-506'];
+  const label=voteLabel({...roll,bill_id:null},{roll:{...roll,bill_id:undefined},rollVerified:true});
+  assert.equal(label.conflict,'');
+  assert.equal(label.measure,undefined);
+  assert.deepEqual(voteLabel({documents:[28,30].map(n=>({name:'S.J.Res. '+n,title:'Same title'}))}).wording,
+    ['S.J.Res. 28 · Same title','S.J.Res. 30 · Same title']);
+});

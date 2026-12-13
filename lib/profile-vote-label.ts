@@ -30,7 +30,10 @@ function chamberWording(roll:Row, shown:string[]) {
   add(roll.document_title);
   if (Array.isArray(roll.document_titles)) roll.document_titles.forEach(add);
   if (Array.isArray(roll.documents)) {
-    for (const doc of roll.documents) add(text(doc?.title)||text(doc?.short_title)||text(doc?.name));
+    for (const doc of roll.documents) {
+      const name=text(doc?.name), title=text(doc?.title)||text(doc?.short_title);
+      add(roll.documents.length>1 && name && title ? name+' · '+title : title||name);
+    }
   }
   if (Array.isArray(roll.amendment_titles)) roll.amendment_titles.forEach(add);
   if (Array.isArray(roll.amendments)) {
@@ -57,7 +60,7 @@ export function voteLabel(row:Row, context:VoteContext={}) {
   const action=title || described || reference || 'Roll call';
   const conflict=(local.conflict_count!=null && !clear(local.conflict_count)) ||
     (roll.conflict_count!=null && !clear(roll.conflict_count)) ||
-    (matched && 'bill_id' in local && local.bill_id!==matched.bill_id)
+    (matched && 'bill_id' in local && (local.bill_id??null)!==(matched.bill_id??null))
     ? 'The sources disagree about the linked measure.' : '';
   const id=roll.bill_id;
   const measure=reference && !conflict && clear(roll.conflict_count) && context.billVerified===true &&
