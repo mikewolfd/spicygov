@@ -26,7 +26,7 @@ export async function dashboardSubject(collection:Collection,table:Dataset,row:R
     const caption=text(cluster?.row.case_name)||text(cluster?.row.case_name_short);
     const name=person(author?.row);
     if (caption || name) return {...row,case_name:text(row.case_name)||caption,
-      author_str:text(row.author_str)||name,case_filed:cluster?.row.date_filed,
+      linked_author:text(row.author_str) ? undefined : name,case_filed:cluster?.row.date_filed,
       approximate_filing_date:cluster?.row.date_filed_is_approximate,court_id:cluster?.row.court_id};
   }
   if (table.id==='lobbying_filings' || table.id==='lobbying_activities') {
@@ -34,8 +34,8 @@ export async function dashboardSubject(collection:Collection,table:Dataset,row:R
     if (!filing) return;
     const [client,registrant]=await Promise.all([related(filing.table,filing.row,'client_id','lobbying_clients'),
       related(filing.table,filing.row,'registrant_id','lobbying_registrants')]);
-    const clientName=text(row.client_name)||text(client?.row.name);
-    const registrantName=text(row.registrant_name)||text(registrant?.row.name);
-    if (clientName || registrantName) return {...row,client_name:clientName,registrant_name:registrantName};
+    const clientName=text(row.client_name) ? '' : text(client?.row.name);
+    const registrantName=text(row.registrant_name) ? '' : text(registrant?.row.name);
+    if (clientName || registrantName) return {...row,linked_client:clientName,linked_registrant:registrantName};
   }
 }

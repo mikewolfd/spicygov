@@ -35,8 +35,8 @@ const priority = new Map(Object.entries({
   federal_register_documents: 'action effective_on comments_close_on signing_date significant',
   congress_sessions: 'begins adjourned adjournment_status disagreement_kind correction_reason',
   court_dockets: 'court docket_number date_filed date_terminated nature_of_suit jurisdiction_type',
-  court_opinions: 'opinion_type author_str case_filed approximate_filing_date court_id per_curiam page_count cluster_id',
-  lobbying_activities: 'client_name registrant_name general_issue_code',
+  court_opinions: 'opinion_type author_str linked_author case_filed approximate_filing_date court_id per_curiam page_count cluster_id',
+  lobbying_activities: 'client_name linked_client registrant_name linked_registrant general_issue_code',
   court_opinion_clusters: 'disposition date_filed date_filed_is_approximate precedential_status court_id citation_count',
   court_people_positions: 'job_title position_type organization_name sector court_id person_id',
   court_people_educations: 'degree_detail degree_level degree_year school_id person_id',
@@ -69,6 +69,8 @@ const labels = new Map(Object.entries({
   event_date_raw:'Event date', native_identifier:'Section identifier',
   value_raw:'Reported value', amount_raw:'Reported amount', income_amount:'Reported income',
   office_state:'State', office_district:'District', redacted:'Redacted', date_filed:'Filed',
+  linked_author:'Author from court directory',linked_client:'Client (latest directory name)',
+  linked_registrant:'Registrant (latest directory name)',
   date_filed_is_approximate:'Approximate filing date', author_str:'Author as listed',
   author_id:'Author ID', person_id:'Person ID', cl_docket_id:'Docket ID', cluster_id:'Opinion cluster ID',
   disposition:'Disposition', current_record_status:'Record status', date_nprm:'Notice of proposed rulemaking',
@@ -236,8 +238,10 @@ export function profileDetails(table:Dataset,row:Row):Detail[] {
     case 'lobbying_filings':
     case 'lobbying_quarterly_profiles': {
       const quarterly = table.id==='lobbying_quarterly_profiles';
-      if (!scalar(row.client_name)) add('Client ID',row.client_id);
-      if (!scalar(row.registrant_name)) add('Registrant ID',row.registrant_id);
+      if (row.linked_client) add('Client (latest directory name)',row.linked_client);
+      else if (!scalar(row.client_name)) add('Client ID',row.client_id);
+      if (row.linked_registrant) add('Registrant (latest directory name)',row.linked_registrant);
+      else if (!scalar(row.registrant_name)) add('Registrant ID',row.registrant_id);
       add('Period',range(row.period_start,row.period_end));
       add('Filing selection',join(status(row.selection_status),status(row.selection_reason)));
       for (const field of ['income','expenses']) {

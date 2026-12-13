@@ -60,5 +60,5 @@ test('lobbying activities show the parties from the exact filing without allocat
     if(href.includes('lobbying_clients'))return {table:client,row:{name:'Client A'}};
     return {table:agent,row:{name:'Registrant B'}};
   });
-  assert.deepEqual(result,{...row,client_name:'Client A',registrant_name:'Registrant B'});
+  assert.deepEqual(result,{...row,linked_client:'Client A',linked_registrant:'Registrant B'});
 });

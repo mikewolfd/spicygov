@@ -89,3 +89,14 @@ test('lobbying issues preserve the whole filing, the reporting period and dollar
   assert.match(result['Estimated filing expenses'],/^\$3,520,000/);
   assert.equal(details('lobbying_issue_financial_observations',{period_start:'2025-01-01'})['Period start'],'2025-01-01');
 });
+
+test('directory names stay distinct from the names on an opinion or historical filing',()=>{
+  assert.deepEqual(details('court_opinions',{linked_author:'Pascal Calogero'}),
+    {'Author from court directory':'Pascal Calogero'});
+  const parties={linked_client:'New company name',linked_registrant:'New firm name'};
+  for (const table of ['lobbying_activities','lobbying_filings']) {
+    const items=details(table,parties);
+    assert.equal(items['Client (latest directory name)'],parties.linked_client);
+    assert.equal(items['Registrant (latest directory name)'],parties.linked_registrant);
+  }
+});
