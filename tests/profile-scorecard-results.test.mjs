@@ -127,3 +127,20 @@ test('outgoing matches, zero weights and untitled roll calls keep their own mean
     row:{title:null,chamber_text:'House',roll_number_text:'4'}}));
   assert.match(roll,/House roll call 4/);
 });
+
+test('remote releases read scorecards from the prepared object store and check the content hash',async t=>{
+  const {outputFiles}=await build({entryPoints:['lib/scorecard-results.ts'],bundle:true,
+    platform:'node',format:'cjs',write:false,define:{'import.meta.env.VITE_PREPARED_REMOTE':'"true"'}});
+  const remote={exports:{}};
+  new Function('require','module','exports',outputFiles[0].text)(createRequire(import.meta.url),remote,remote.exports);
+  const payload=JSON.stringify(data);
+  const root=JSON.stringify({version:1,sources:Object.fromEntries(ids.map(id=>[id,sha])),
+    members:{E000295:sum(payload)},bills:{},votes:{},editions:{}});
+  const base='https://data.spicygov.ai/prepared-tables/';
+  const files=new Map([[base+sum(root)+'.json',root],[base+sum(payload)+'.json',payload]]);
+  t.mock.method(globalThis,'fetch',async url=>new Response(files.get(url)));
+  const load=()=>remote.exports.loadScores(sum(root),scoreVersions(collection),target,new AbortController().signal);
+  assert.deepEqual(await load(),data);
+  files.set(base+sum(payload)+'.json',payload+' ');
+  assert.equal(await load(),undefined);
+});

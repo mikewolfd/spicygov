@@ -1,6 +1,6 @@
 import {uniqueTables, type Collection, type Row} from './catalog';
 import {parseExact} from './exact-json';
-import {hash, scorecardBody, sha256, shape} from './prepared-objects';
+import {hash, preparedBase, scorecardBody, sha256, shape} from './prepared-objects';
 import {object} from './publication-evidence';
 
 type Kind = 'members' | 'bills' | 'votes' | 'editions';
@@ -31,7 +31,8 @@ export function scoreVersions(collection: Collection) {
 
 async function read(id: unknown, signal: AbortSignal) {
   if (!hash(id)) return;
-  const result = await fetch('/scorecard-results/'+id+'.json',{signal,redirect:'error'});
+  const base = preparedBase ? preparedBase+'/prepared-tables/' : '/scorecard-results/';
+  const result = await fetch(base+id+'.json',{signal,redirect:'error'});
   if (result.status !== 200 || result.redirected) return;
   const bytes = await scorecardBody(result);
   if (!bytes || await sha256(bytes) !== id) return;
