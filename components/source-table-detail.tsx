@@ -73,8 +73,8 @@ function SavedResponse({ url }: { url: string }) {
     finally { setLoading(false); }
   }
   return <div><button className="text-button" disabled={loading} onClick={() => void show()}>{loading ? "Loading…" : "View saved response"}</button>
-    {error && <span role="status"> {error} <a href={url}>Download ↗</a></span>}
-    {preview !== undefined && <><pre className="source-response-preview">{preview}</pre><a href={url}>Download full response ↗</a></>}
+    {error && <span role="status"> {error} <a href={url} target="_blank" rel="noopener noreferrer">Download ↗</a></span>}
+    {preview !== undefined && <><pre className="source-response-preview">{preview}</pre><a href={url} target="_blank" rel="noopener noreferrer">Download full response ↗</a></>}
   </div>;
 }
 
@@ -363,9 +363,9 @@ export function SourceTableDetail({
   const recordedSources = publisherAttribution(entry).sources;
   const tabs = [
     { id: "overview", label: "Overview" },
+    { id: "files", label: "Downloads" },
     { id: "coverage", label: "Coverage by period" },
     { id: "sources", label: "Sources & history" },
-    { id: "files", label: "Files" },
     { id: "evidence", label: "Technical evidence" },
   ];
   return (
@@ -389,7 +389,7 @@ export function SourceTableDetail({
             </a>
           ) : (
             table.members[0] && (
-              <a className="primary-action" href={table.members[0].url}>
+              <a className="primary-action" href={table.members[0].url} target="_blank" rel="noopener noreferrer">
                 Download data (Parquet) ↗
               </a>
             )
@@ -564,7 +564,7 @@ export function SourceTableDetail({
             <p>Current release · Parquet format. Original files are listed under Sources & history.</p>
             <ul className="source-file-list">{table.members.map((member, index) => (
               <li key={member.url}>
-                <a href={member.url}>Download {table.members.length === 1 ? "dataset" : `part ${index + 1}`} ↗</a>
+                <a href={member.url} target="_blank" rel="noopener noreferrer">Download {table.members.length === 1 ? "dataset" : `part ${index + 1}`} ↗</a>
                 <p>{count(member.rows)} {tableCountUnit(table)}</p>
               </li>
             ))}</ul>

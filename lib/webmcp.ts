@@ -1,5 +1,7 @@
 "use client";
 import { useEffect, useRef } from "react";
+import { browserModelContext, type BrowserTool, type WebMcpModelContext } from "./webmcp-context";
+export type { WebMcpModelContext } from "./webmcp-context";
 import {
   MAX_FILTER_VALUES,
   effectiveFilterValues,
@@ -78,20 +80,7 @@ export function createExplorerOpenHandler(deps: {
   };
 }
 
-export type WebMcpTool = {
-  name: WebMcpToolName;
-  description: string;
-  inputSchema: object;
-  annotations: { readOnlyHint: boolean; untrustedContentHint: boolean };
-  execute: (input: unknown) => unknown;
-};
-
-export type WebMcpModelContext = {
-  registerTool: (
-    tool: WebMcpTool,
-    options: { signal: AbortSignal },
-  ) => void | Promise<void>;
-};
+export type WebMcpTool = BrowserTool & { name: WebMcpToolName };
 
 /**
  * Closed-world manifest between SpicyGov explorer actions and WebMCP tools.
@@ -1008,9 +997,7 @@ export function useExplorerTools(
   current.current = state;
   action.current = open;
   useEffect(() => {
-    const context = (
-      document as Document & { modelContext?: WebMcpModelContext }
-    ).modelContext;
+    const context = browserModelContext();
     if (!context?.registerTool || !catalog.length) return;
     const lifecycle = registerExplorerTools(context, {
       catalog,

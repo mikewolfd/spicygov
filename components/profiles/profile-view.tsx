@@ -214,7 +214,7 @@ function Evidence({table}: {table: Dataset}) {
     <summary>Sources and coverage</summary>
     <p>{table.label} · {publicationDate(table.published)}</p>
     {table.coverage && <p>{table.coverage}</p>}
-    {table.sources.map(source => <p key={source.id}>{source.url ? <a href={source.url}>{source.name} ↗</a> : source.name}</p>)}
+    {table.sources.map(source => <p key={source.id}>{source.url ? <a href={source.url} target="_blank" rel="noopener noreferrer">{source.name} ↗</a> : source.name}</p>)}
     {(table.artifactDigest || table.publicationIdentity) && <code>{table.artifactDigest || table.publicationIdentity}</code>}
     {table.connectionNotes.map(note => <p key={note}>{note}</p>)}
   </details>;
