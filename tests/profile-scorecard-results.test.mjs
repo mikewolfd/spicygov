@@ -86,3 +86,26 @@ test('available names replace technical identifiers across unrelated subject are
     ['unclassified',{},'Details'],
   ]) assert.equal(recordTitle({id,label:'Details',recordIdentity:{columns:['record_id']}},{record_id:sha,...record}),heading);
 });
+
+test('publisher threshold and N/A flags qualify ratings consistently on member, list and detail views',()=>{
+  const examples=[
+    ['ila:2025-api-catalogue','score','false','100',/100%.*Did not meet the publisher’s threshold/],
+    ['ila:api-details','leaderboard:lifetime:score','true','64',/64%.*Meets the publisher’s threshold/],
+    ['ila:api-details','allScores:2023:score','1','13.33',/<strong>N\/A<\/strong>.*Reported value 13\.33%/],
+    ['ila:api-details','scores:2025:score','0','0',/<strong>0%<\/strong>.*Publisher marked this value as applicable/],
+    ['unknown:edition','score','1','40',/40%.*Publisher status 1/],
+    ['ila:api-details','other','1','40',/40%.*Publisher status 1/],
+    ['ila:api-details','other','Pending','40',/40%.*Publisher status Pending/],
+  ];
+  for(const [scorecard_id,metric_id,status,value,expected] of examples){
+    const entry={...metric,metric_id,name:'Score',period:null,status,value};
+    const member={...target,rows:[{...source,scorecard_id,publisher:'Test organization',edition:'Annual report',ratings:[entry]}]};
+    const edition={id:scorecard_id,kind:'editions',rows:[{members:[],items:[],metrics:[entry]}]};
+    const ratingRow={...source,scorecard_id,metric_id,value_status_text:status,value_text:value};
+    const table={id:'scorecard_member_ratings'};
+    const detail=renderToStaticMarkup(h(Scores.Provider,{value:edition},
+      h(mod.exports.ScorecardSummary,{table,row:ratingRow})));
+    for(const html of [render(member,{...row,scorecard_id}),render(edition,ratingRow,table.id),detail])
+      assert.match(html,expected);
+  }
+});

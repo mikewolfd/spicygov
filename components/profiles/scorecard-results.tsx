@@ -33,22 +33,39 @@ export function ScoreProvider({collection,table,section,row,children}:{
 const label = (x: unknown) => String(x??'').trim();
 const join = (...parts:unknown[])=>parts.map(label).filter(Boolean).join(' · ');
 const field = (name:string,x:unknown)=>label(x) ? name+' '+label(x) : '';
-function rating(r:Row) {
+// ILA's catalogue and lifetime leaderboard report meetsThreshold. Its annual
+// details report is_na instead. Never apply either convention to another series.
+function rating(card:unknown,r:Row) {
   const value=ratingValue(r.value,r.unit);
+  const status=label(r.status);
+  const metric=label(r.metric_id);
+  const threshold=/^ila:(?:202[2-5]|lifetime)-api-catalogue$/.test(label(card)) ||
+    (card==='ila:api-details' && metric.startsWith('leaderboard:lifetime:'));
+  const annual=card==='ila:api-details' && /^(?:allScores|scores):202[2-5]:/.test(metric);
+  const unavailable=annual && status==='1';
+  const note=threshold && status==='false' ? 'Did not meet the publisher’s threshold' :
+    threshold && status==='true' ? 'Meets the publisher’s threshold' :
+    annual && status==='0' ? 'Publisher marked this value as applicable' :
+    field('Publisher status',status);
   return <div className="profile-rating">
     <span>{label(r.name)||'Published score'}{r.period && r.period!==r.name ? ' · '+label(r.period) : ''}</span>
-    <strong>{value || label(r.status) || 'No value published'}</strong>
+    <strong>{unavailable ? 'N/A' : value || 'No value published'}</strong>
+    {unavailable ? value && <span>Reported value {value}</span> : note && <span>{note}</span>}
     {label(r.rank) && <span>Rank {label(r.rank)}</span>}
-    {value && label(r.status) && !['true','false','0','1',value].includes(label(r.status)) && <span>{label(r.status)}</span>}
   </div>;
 }
 
-function Ratings({ratings}:{ratings:Row[]}) {
+function publishedRating(row:Row,metric?:Row) {
+  return rating(row.scorecard_id,{...metric,metric_id:row.metric_id,value:label(row.value_text)||row.value_number,
+    status:row.value_status_text,rank:row.rank_text});
+}
+
+function Ratings({card,ratings}:{card:unknown; ratings:Row[]}) {
   if (!ratings.length) return <p>This edition lists the member without a published rating.</p>;
   const first=ratings.filter(r=>r.primary===true);
   const visible=first.length ? first : ratings.slice(0,1);
   const more=ratings.filter(r=>!visible.includes(r));
-  const show=(r:Row)=><div key={label(r.metric_id)}>{rating(r)}</div>;
+  const show=(r:Row)=><div key={label(r.metric_id)}>{rating(card,r)}</div>;
   return <>{visible.map(show)}
     {!!more.length && <details><summary>Other published scores ({more.length})</summary>{more.map(show)}</details>}
   </>;
@@ -95,7 +112,7 @@ export function ScorecardRow({table,row,collection,evidence,onNavigate}:{
       <p>{data==='loading' ? 'Checking published results…' : 'The result could not be verified for this edition.'}</p></li>;
     return <li className="profile-score">
       {link(href,join(r.publisher,r.edition)||'Published scorecard')}
-      {isMember ? <Ratings ratings={r.ratings as Row[]}/> :
+      {isMember ? <Ratings card={r.scorecard_id} ratings={r.ratings as Row[]}/> :
         <><p><strong>{label(r.title)||'Scored action'}</strong></p><p>{join(r.kind,r.date)}</p>
           <p>{field('Publisher position on this item ·',r.position)||'No position stated for this item.'}</p></>}
       {evidence && <p className="profile-score-source">{link(evidence,'View match evidence')}</p>}
@@ -105,7 +122,7 @@ export function ScorecardRow({table,row,collection,evidence,onNavigate}:{
   const isRating=table.id==='scorecard_member_ratings';
   const title=join(person?.name,item?.title,isRating && person?.name ? '' : metric?.name) || (isRating?'Published rating':'Scored action');
   return <li>{link(evidence,title)}
-    {isRating ? rating({...metric,value:row.value_text??row.value_number,status:row.value_status_text,rank:row.rank_text}) :
+    {isRating ? publishedRating(row,metric) :
       <><p>{join(item?.kind,item?.date,actionFacts(row))}</p>{!!(row.publisher_position_text || item?.position) &&
         <p>{field('Publisher position',row.publisher_position_text||item?.position)}</p>}</>}
   </li>;
@@ -123,7 +140,7 @@ export function ScorecardSummary({table,row}:{table:Dataset;row:Row}) {
     <h1 className={title.length>80?'profile-long-title':undefined}>{title}</h1>
     {sub && sub!==title && <p className="profile-byline">{sub}</p>}
     {table.id==='scorecard_member_ratings' &&
-      rating({...metric,value:row.value_text??row.value_number,status:row.value_status_text,rank:row.rank_text})}
+      publishedRating(row,metric)}
     {table.id==='scorecard_members' && <p>{join(row.chamber_text,row.state,row.party)}</p>}
     {!!item && <p>{join(item.kind,item.date,field('Publisher position',item.position))}</p>}
     {actionFacts(row) && <p>{actionFacts(row)}</p>}
