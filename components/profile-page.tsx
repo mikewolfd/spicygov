@@ -98,7 +98,8 @@ export function ProfilePage(props: ProfilePageProps) {
         }
         remember();
         scan=start;
-        empty={...empty,hasPrevious:false,restarted:true};
+        empty={...empty,hasPrevious:false,
+          fallback:resume ? 'saved' : position.dashboardCount !== undefined ? 'page' : 'list'};
         show(empty);
       } else if (manifest && !position.pinned) {
         const timeout = AbortSignal.any([signal, AbortSignal.timeout(1500)]);
@@ -122,7 +123,7 @@ export function ProfilePage(props: ProfilePageProps) {
         // A row offset cannot continue a page index. Discard the old count and
         // history, then start at the beginning of the same publication.
         scan = start;
-        empty = {...empty, hasPrevious:false, restarted:position.prepared !== undefined};
+        empty = {...empty, hasPrevious:false, fallback:position.prepared ? 'page' : undefined};
         show(empty);
       }
       const etag = position.prepared?.etag ?? relatedVersion ?? previewVersion;

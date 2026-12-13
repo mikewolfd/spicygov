@@ -128,7 +128,7 @@ test('renew the catalog on a stale section and retry ordinary read errors', () =
 test('keep secondary connections discoverable and show the selected records outside the disclosure', () => {
   const sections = Array.from({length:8}, (_,i)=>({...service,id:'s'+i,label:'Choice '+i}));
   const html = render({sections,page:{...page,id:'s7'}});
-  assert.match(html,/Choice 5.*<summary>More connections \(2\)<\/summary>.*Choice 6.*Choice 7.*<\/details>.*<h2>Choice 7<\/h2>/);
+  assert.match(html,/Choice 5.*<summary>More connections \(2\)<\/summary>.*Choice 6.*Choice 7.*<\/details>.*<h2 tabindex="-1">Choice 7<\/h2>/);
 });
 
 test('a prepared overview shows publication counts, labels previews and preserves observed zero', () => {
@@ -222,7 +222,7 @@ test('unverified rows remain visible without profile links in publication order'
   assert.match(html,/11–13 of 13 records/);
   assert.equal(html.match(/view=profile/g)?.length,1);
   assert.doesNotMatch(html,/Latest/);
-  for(const state of [{restarted:true},{}]) {
+  for(const state of [{fallback:'page'},{}]) {
     const fallback=list(state);
     assert.match(fallback,/First.*Second.*Third/);
     assert.equal(fallback.match(/view=profile/g)?.length,1);
@@ -249,7 +249,7 @@ test('a fallback window cannot prove unique identities on other pages',()=>{
   const show=state=>render({table:candidate,row:null,tableManifest:'manifest',sections:[section],
     route:{kind:'collection',id:candidate.id,href:'/?view=collection',filters},
     page:{...page,id:candidate.id,rows,...state}});
-  for(const state of [{done:false,restarted:true},{hasPrevious:true}]) {
+  for(const state of [{done:false,fallback:'page'},{hasPrevious:true}]) {
     const html=show(state);
     assert.match(html,/Repeated/);
     assert.doesNotMatch(html,/view=profile/);
@@ -257,6 +257,45 @@ test('a fallback window cannot prove unique identities on other pages',()=>{
   }
   assert.match(show({done:false,linkable:[true]}),/view=profile/);
   assert.match(show({done:true}),/view=profile/);
+});
+
+test('member vote scans keep source access without assuming a unique vote across pages or members',()=>{
+  const vote=dataset('member_votes','vote_id','member_key');
+  vote.columns.push({name:'bioguide_id',type:'VARCHAR'});
+  const roll=dataset('roll_call_votes','vote_id');
+  const section={id:vote.id,table:vote,label:'Votes',preparedIndex:'member_votes.bioguide_id',filters:base.route.filters};
+  const rows=[{bioguide_id:'E000295',vote_id:'119-senate-1-506',member_key:'lis:S376',position:'Yea'}];
+  const collection={tables:[members,vote,roll],joins:[forward(vote,roll,'vote_id')]};
+  const show=state=>render({collection,sections:[section],page:{...page,id:vote.id,rows,...state}});
+  for(const state of [{done:false,fallback:'list'},{done:false},{hasPrevious:true},{}]) {
+    const html=show(state);
+    assert.match(html,/Yea.*Senate roll call 506/);
+    assert.doesNotMatch(html,/<ul>.*<a |View member vote|saved page/);
+    assert.match(html,/table=member_votes[^"]*bioguide_id[^"]*E000295[^"]*">View matching source records/);
+  }
+  assert.match(show({fallback:'list'}),/The prepared list was unavailable/);
+  assert.match(show({fallback:'saved'}),/The saved page was unavailable/);
+  assert.match(show({fallback:'page'}),/The requested page was unavailable/);
+  const prepared=show({dashboard:true,done:false,linkable:[true]});
+  assert.match(prepared,/table=roll_call_votes[^"]*119-senate-1-506[^"]*">Yea/);
+  assert.match(prepared,/table=member_votes[^"]*member_key[^"]*">View member vote/);
+  assert.doesNotMatch(prepared,/cannot verify individual links/);
+});
+
+test('a committee referral scan can check duplicates only after seeing every matching key',()=>{
+  const committee=dataset('committees','system_code');
+  const table=dataset('bill_committees','bill_id','system_code');
+  const filters=[{column:'system_code',value:'ssfi00'}];
+  const section={id:table.id,table,label:'Bill referrals',preparedIndex:'bill_committees.system_code',filters};
+  const referral={bill_id:'119-s-3727',system_code:'ssfi00'};
+  const show=state=>render({table:committee,row:{system_code:'ssfi00',name:'Finance'},sections:[section],
+    route:{kind:'profile',id:committee.id,href:'/?view=profile',filters},
+    collection:{tables:[committee,table,bills],joins:[forward(table,bills,'bill_id')]},
+    page:{...page,id:table.id,rows:[referral],...state}});
+  for(const state of [{done:false},{hasPrevious:true},{rows:[referral,referral]}]) {
+    assert.doesNotMatch(show(state),/View referral|table=congress_bills/);
+  }
+  assert.match(show({}),/table=congress_bills.*View referral/);
 });
 
 test('verified totals stay in the first set of connections, including zero',()=>{

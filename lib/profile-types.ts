@@ -38,7 +38,7 @@ export type SectionPage = {
   offset?: number;
   linkable?: boolean[];
   dashboard?: boolean;
-  restarted?: boolean;
+  fallback?: 'list' | 'page' | 'saved';
   error?: string;
   progress: number;
   hasPrevious: boolean;
