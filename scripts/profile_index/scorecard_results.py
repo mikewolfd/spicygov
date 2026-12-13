@@ -61,7 +61,14 @@ def bind(db, catalog, directories):
 def verify(db):
     # Published ratings and definitions must refer to the same edition, even
     # when a publisher recycles a key. Older crosswalks are handled separately.
-    for name in ("scorecards", "scorecard_metrics", "scorecard_items", "scorecard_members", "scorecard_member_ratings"):
+    for name in KEYS:
+        link = name.endswith("_links")
+        snapshot = "source_snapshot_id" if link else "snapshot_id"
+        if db.execute(f"""SELECT 1 FROM {name}
+                           WHERE NOT regexp_matches(coalesce({snapshot}, ''), '[^[:space:]]') LIMIT 1""").fetchall():
+            raise ValueError(f"Missing snapshot in {name}")
+        if link or name == "scorecards":
+            continue
         if db.execute(f"""SELECT 1 FROM {name} ANTI JOIN scorecards
                            USING (scorecard_id, snapshot_id) LIMIT 1""").fetchall():
             raise ValueError(f"Missing or stale edition in {name}")

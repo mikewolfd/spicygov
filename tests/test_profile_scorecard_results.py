@@ -82,6 +82,15 @@ class ScorecardResults(unittest.TestCase):
             self.assertEqual([r["reference_id"] for r in record["rows"]], ["1", "2"])
             self.assertEqual(record["rows"][0]["position"], "No")
 
+    def test_refuse_blank_edition_or_link_snapshot(self):
+        for name, column in (("scorecards", "snapshot_id"), ("scorecard_member_links", "source_snapshot_id")):
+            with self.subTest(name=name):
+                records = pq.read_table(self.root / (name + ".parquet")).to_pylist()
+                self.add(name, [dict(row, **{column: "  "}) for row in records])
+                with self.assertRaisesRegex(ValueError, "Missing snapshot in " + name):
+                    self.build()
+                self.add(name, records)
+
     def test_refuse_stale_rating(self):
         self.add("scorecard_member_ratings", [dict(self.ratings[0], snapshot_id="old")])
         with self.assertRaisesRegex(ValueError, "stale edition"):
