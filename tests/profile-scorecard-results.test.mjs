@@ -109,3 +109,18 @@ test('publisher threshold and N/A flags qualify ratings consistently on member, 
       assert.match(html,expected);
   }
 });
+
+test('outgoing matches, zero weights and untitled roll calls keep their own meaning',()=>{
+  const sample={id:row.scorecard_id,kind:'editions',rows:[{members:[],metrics:[],
+    items:[{item_id:'A',roll:'House roll call 4'}]}]};
+  const html=renderToStaticMarkup(h(Scores.Provider,{value:sample},h(ScorecardRow,
+    {row,origin:'scorecard_members',table:{id:'scorecard_member_links'},collection,evidence:'/source'})));
+  assert.match(html,/Match status resolved.*E000295/);
+  assert.doesNotMatch(html,/could not be verified/);
+  const rule=render(sample,{...source,item_id:'A',participation_id:'cosponsorRating',weight_text:'0'},'scorecard_metric_items');
+  assert.match(rule,/House roll call 4.*cosponsor Rating.*Weight 0/);
+  const {ScorecardSummary}=mod.exports;
+  const fallback=renderToStaticMarkup(h(ScorecardSummary,{table:{id:'scorecard_items'},
+    row:{title:'Measure',item_kind_text:'cosponsorship',item_date_text:'2025',publisher_position_text:'Support'}}));
+  assert.match(fallback,/cosponsorship.*2025.*Support.*Edition details unavailable/);
+});

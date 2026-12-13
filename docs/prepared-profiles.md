@@ -425,3 +425,44 @@ available for rollback. Use the retained Pages process in the
 [release runbook](release-runbook.md) to carry forward the reviewed coverage
 and catalog bytes. A metadata update can change keys independently of a
 published file, so check the live Explorer key order for every indexed table.
+
+## Optional scorecard results
+
+A member’s Scorecards section can show the publisher’s grades directly. Bills
+and votes can name the items that cite them and quote the publisher’s position
+on each item. The normal reader still selects each page and checks the
+relationship. The supplement adds display fields after selection. The member
+and bill overviews do not need it.
+
+Use DuckDB 2.0.1 with a saved explorer catalog and its checksum-matched local
+Parquet files. Set WORK to a new private staging directory. The input directory
+can use table names or SHA-256 filenames. Keep the catalog and inputs outside
+the served tree. Review the build counts and excluded snapshot mismatches
+before selecting a manifest.
+
+```sh
+python3 -B scripts/profile_index/scorecard_results.py "$WORK/current.json" "$INPUT" \
+  --output "$WORK/scorecard-results" > "$WORK/scorecard-pin.json"
+python3 -B -m unittest discover -s tests -p test_profile_scorecard_results.py
+node --test tests/profile-scorecard-results.test.mjs
+```
+
+For a fresh local UI build, set the root hash and include the generated
+directory on the same origin. Preserve the existing profile and catalog
+packaging steps. The files are immutable by digest and suitable for HTTP
+compression. Do not include the raw inputs or select only part of the output.
+
+```sh
+pin=$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1])).sha256' "$WORK/scorecard-pin.json") &&
+VITE_SCORECARD_RELEASE="$pin" node scripts/build-profile-assets.mjs &&
+test ! -e dist/scorecard-results &&
+cp -R "$WORK/scorecard-results" dist/
+```
+
+Verify a zero, a missing rating, a publisher qualification and a scored action
+against the original edition. A matching scorecard ID alone cannot identify
+a person or verify the edition. The reader checks the configured manifest,
+current source checksums and selected file digest. A stale or unavailable
+supplement leaves the original evidence accessible. Omit VITE_SCORECARD_RELEASE
+and rebuild to disable the supplement. No exact profile key or existing
+profile index changes.

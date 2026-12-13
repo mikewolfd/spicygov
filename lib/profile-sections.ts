@@ -55,7 +55,7 @@ const previewFields: Record<string,string[]> = {
   fec_candidate_history: ['name','cycle','party','office','office_state'],
   sam_entities: ['legal_business_name','state','registration_status','registration_date','registration_expiration_date'],
   lobbying_activities: ['general_issue_code','general_issue_code_display'],
-  scorecard_items: ['title','item_kind_text','item_date_text','chamber_text','publisher_position_text'],
+  scorecard_items: ['title','item_kind_text','item_date_text','chamber_text','publisher_position_text','roll_number_text'],
   scorecard_member_ratings: ['value_text','value_number','value_status_text','rank_text'],
   scorecard_member_item_results: ['metric_id','action_text','result_text','contribution_text','eligibility_text','counts_toward_metric'],
   scorecard_action_comparisons: ['publisher_action_text','publisher_credit_text','official_position_text','comparison_status'],

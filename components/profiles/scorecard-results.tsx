@@ -96,14 +96,18 @@ function actionFacts(row:Row) {
     counts===true ? 'Counts toward the score' : counts===false ? 'Excluded from the score' : '');
 }
 
-export function ScorecardRow({table,row,collection,evidence,onNavigate}:{
-  table:Dataset;row:Row;collection:Collection;evidence?:string;onNavigate:NavigateProfile;
+export function ScorecardRow({table,row,collection,evidence,onNavigate,origin}:{
+  table:Dataset;row:Row;collection:Collection;evidence?:string;origin?:string;onNavigate:NavigateProfile;
 }) {
   const data=useContext(Scores);
   const isMember=table.id==='scorecard_member_links';
   const link=(href:string|undefined,children:ReactNode)=>href ?
     <ProfileLink href={href} onNavigate={onNavigate}>{children}</ProfileLink> : children;
   if (isMember || table.id==='scorecard_item_links') {
+    if (origin==='scorecard_members' || origin==='scorecard_items') {
+      const target=row.resolution_status==='resolved' ? join(row.bioguide_id,row.bill_id,row.vote_id,row.amendment_id) : '';
+      return <li>{link(evidence,join(field('Match status',row.resolution_status),target)||'Match evidence')}</li>;
+    }
     const r=resolvedResult(data,row);
     const dest=isMember?'scorecard_members':'scorecard_items';
     const route=evidence && profileLinks(collection,table)?.field(row,isMember?'publisher_member_key':'item_id');
@@ -113,15 +117,19 @@ export function ScorecardRow({table,row,collection,evidence,onNavigate}:{
     return <li className="profile-score">
       {link(href,join(r.publisher,r.edition)||'Published scorecard')}
       {isMember ? <Ratings card={r.scorecard_id} ratings={r.ratings as Row[]}/> :
-        <><p><strong>{label(r.title)||'Scored action'}</strong></p><p>{join(r.kind,r.date)}</p>
+        <><p><strong>{label(r.title)||label(r.roll)||'Scored action'}</strong></p><p>{join(r.kind,r.date)}</p>
           <p>{field('Publisher position on this item ·',r.position)||'No position stated for this item.'}</p></>}
       {evidence && <p className="profile-score-source">{link(evidence,'View match evidence')}</p>}
     </li>;
   }
-  const {item,person,metric}=details(data,row);
+  const {ed,item,person,metric}=details(data,row);
+  const participation=label(row.participation_id).replace(/([a-z])([A-Z])/g,'$1 $2');
+  const rule=table.id==='scorecard_metric_items' ? join(participation,field('Weight',row.weight_text)) : '';
   const isRating=table.id==='scorecard_member_ratings';
-  const title=join(person?.name,item?.title,isRating && person?.name ? '' : metric?.name) || (isRating?'Published rating':'Scored action');
+  const title=join(person?.name,item?.title||item?.roll,isRating && person?.name ? '' : metric?.name) || (isRating?'Published rating':'Scored action');
   return <li>{link(evidence,title)}
+    {!ed && <p>{data==='loading' ? 'Checking scorecard details…' : 'Edition details unavailable. Showing the published fields.'}</p>}
+    {rule && <p>{rule}</p>}
     {isRating ? publishedRating(row,metric) :
       <><p>{join(item?.kind,item?.date,actionFacts(row))}</p>{!!(row.publisher_position_text || item?.position) &&
         <p>{field('Publisher position',row.publisher_position_text||item?.position)}</p>}</>}
@@ -134,7 +142,7 @@ export function ScorecardSummary({table,row}:{table:Dataset;row:Row}) {
   const name=label(person?.name||row.member_name);
   const edition=join(ed?.publisher??row.publisher_name_text,ed?.edition??row.title);
   const title=table.id==='scorecards' ? label(row.title) :
-    join(name,item?.title??row.title) || label(metric?.name??row.name) || table.label;
+    join(name,item?.title||item?.roll||row.title) || label(metric?.name??row.name) || table.label;
   const sub=table.id==='scorecards'?label(row.publisher_name_text):edition;
   return <>
     <h1 className={title.length>80?'profile-long-title':undefined}>{title}</h1>
@@ -142,7 +150,10 @@ export function ScorecardSummary({table,row}:{table:Dataset;row:Row}) {
     {table.id==='scorecard_member_ratings' &&
       publishedRating(row,metric)}
     {table.id==='scorecard_members' && <p>{join(row.chamber_text,row.state,row.party)}</p>}
-    {!!item && <p>{join(item.kind,item.date,field('Publisher position',item.position))}</p>}
+    {(item || table.id==='scorecard_items') && <p>{join(item?.kind??row.item_kind_text,item?.date??row.item_date_text,
+      field('Publisher position',item?.position??row.publisher_position_text))}</p>}
+    {!ed && table.id!=='scorecards' && <p className="profile-muted">{data==='loading' ?
+      'Checking scorecard details…' : 'Edition details unavailable. Showing the published fields.'}</p>}
     {actionFacts(row) && <p>{actionFacts(row)}</p>}
     {table.id==='scorecard_member_item_results' && !actionFacts(row) && <p>No result stated for this action.</p>}
     {table.id==='scorecard_members' && <p>These scores and action marks come from the publisher. Each organization sets its own criteria.</p>}

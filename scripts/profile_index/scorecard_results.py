@@ -118,10 +118,14 @@ def build(db, catalog, directories, output):
             SELECT scorecard_id, metric_id, name, is_primary, value_unit_text, period_text
             FROM scorecard_metrics ORDER BY 1,2"""):
         metrics[card][mid] = dict(metric_id=mid, name=name, primary=primary, unit=unit, period=period)
-    for card, iid, title, kind, position, date in rows(db, """
-            SELECT scorecard_id, item_id, title, item_kind_text, publisher_position_text, item_date_text
+    for card, iid, title, kind, position, date, chamber, roll in rows(db, """
+            SELECT scorecard_id, item_id, title, item_kind_text, publisher_position_text, item_date_text,
+                   chamber_text, roll_number_text
             FROM scorecard_items ORDER BY 1,2"""):
         items[card][iid] = dict(item_id=iid, title=title, kind=kind, position=position, date=date)
+
+        if not (title or '').strip() and (roll or '').strip():
+            items[card][iid]['roll'] = ((chamber or '').strip() + ' roll call ' + roll.strip()).strip()
 
     # Stream one edition at a time, including those with no published members.
     people = rows(db, """SELECT scorecard_id, publisher_member_key, member_name

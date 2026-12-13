@@ -53,7 +53,7 @@ function unique(rows: unknown, columns: string[], test:(row:Row)=>boolean) {
   });
 }
 const metric = (r: Row) => (r.primary===null || typeof r.primary==='boolean') && optionalText(r,'name','unit','period');
-const item = (r: Row) => optionalText(r,'title','kind','date','position');
+const item = (r: Row) => optionalText(r,'title','kind','date','position') && (r.roll===undefined || key(r.roll));
 const edition = (r: Row) => optionalText(r,'publisher','edition');
 function validRows(kind:Kind, rows:unknown) {
   if (!Array.isArray(rows) || !rows.length) return false;

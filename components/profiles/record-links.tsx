@@ -67,6 +67,9 @@ export function recordTitle(table: Dataset, row: Row) {
     case 'gao_recommendations':
       title = joined(row.publication_title,row.status); break;
     case 'fjc_judges': title = [row.first_name, row.last_name].filter(Boolean).join(' '); break;
+    case 'scorecard_items':
+      title = firstLabel(row.title) || (row.roll_number_text ? [row.chamber_text,'roll call',row.roll_number_text].filter(Boolean).join(' ') : '');
+      break;
     case 'member_terms': title = joined(chamber(row.term_type), row.term_state, row.term_start); break;
     case 'amendments': title = firstLabel(row.purpose, row.description, amendmentNumber(row)); break;
     case 'bill_publisher_summaries': title = firstLabel(row.action_desc); break;
@@ -121,7 +124,7 @@ export function RecordLink({table, row, collection, onNavigate, origin, linkable
 }) {
   const local = linkable && profileForRow(table, row);
   const evidence = local && local.kind === 'profile' ? local.href : undefined;
-  if (resultTables.has(table.id)) return <ScorecardRow table={table} row={row} collection={collection} evidence={evidence} onNavigate={onNavigate}/>;
+  if (resultTables.has(table.id)) return <ScorecardRow origin={origin} table={table} row={row} collection={collection} evidence={evidence} onNavigate={onNavigate}/>;
   let title = '', subtitle = '', action = '';
   let subject: string | undefined;
   let measure: string | undefined;

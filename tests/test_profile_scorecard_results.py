@@ -36,7 +36,8 @@ class ScorecardResults(unittest.TestCase):
                  value_number=num, rank_text="1", value_status_text=status)
             for m, value, num, status in [("A", " ", "13", None), ("B", None, None, "N/A"), ("Z", "0%", "0", None)]]
         self.add("scorecard_member_ratings", self.ratings)
-        self.add("scorecard_items", [dict(**card, item_id="Senate:A", title="Test item", item_kind_text="vote",
+        self.add("scorecard_items", [dict(**card, item_id="Senate:A", title=None, item_kind_text="vote",
+                                         chamber_text="Senate", roll_number_text="1",
                                          publisher_position_text="No", item_date_text="2025")])
         self.add("scorecard_item_links", [
             dict(scorecard_id="fund:118", item_id="Senate:A", reference_id=ref, vote_id="119-senate-1-1",
@@ -76,6 +77,8 @@ class ScorecardResults(unittest.TestCase):
         edition, = self.read(manifest["editions"]["fund:118"])["rows"]
         self.assertEqual(len(edition["members"]), 4)
         self.assertEqual(edition["items"][0]["position"], "No")
+        self.assertEqual(edition["items"][0]["roll"], "Senate roll call 1")
+        self.assertIsNone(edition["items"][0]["title"])
         for kind, key in (("votes", "119-senate-1-1"), ("bills", "119-hr-1")):
             record = self.read(manifest[kind][key])
             self.assertEqual(record["kind"], kind)
