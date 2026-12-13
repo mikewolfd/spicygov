@@ -408,3 +408,20 @@ verified selection, and accounts for each eligible source row once. Any
 exclusion, missing verification, catalog warning or mismatched file fails
 the command. Verified empty tables, supporting tables and unavailable tables
 have separate outcomes. Use the exit status before consuming the report.
+
+### Publish with the retained site
+
+The production selection in `content/profile-release.json` pins the three
+root digests. Run `node scripts/build-profile-assets.mjs` for the UI portion
+of a retained release. The build enables `VITE_PREPARED_REMOTE=true`, which
+resolves both profile directories at `https://data.spicygov.ai/`. Other
+builds continue to read local objects by default.
+
+Before deploying the site, stage the verified JSON and Parquet objects under
+their digest filenames in the matching R2 directories. Use create-only writes
+and check any existing content. Verify the public response hashes, range
+requests and source versions. Keep all previous roots and their objects
+available for rollback. Use the retained Pages process in the
+[release runbook](release-runbook.md) to carry forward the reviewed coverage
+and catalog bytes. A metadata update can change keys independently of a
+published file, so check the live Explorer key order for every indexed table.

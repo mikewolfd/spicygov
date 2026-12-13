@@ -164,3 +164,15 @@ test('bubble up 412 on either range despite a sibling failure, or on the JSON ro
     await assert.rejects(read(c,'prepared-profiles'),PublicationChanged);
   }
 });
+
+test('the release reads descriptors and exact ranges from the fixed public data host', async t => {
+  const {outputFiles} = await build({stdin:{resolveDir:process.cwd(),
+    contents:"export {readParquetProfile} from './lib/profile-parquet'"},
+    define:{'import.meta.env.VITE_PREPARED_REMOTE':'"true"'},
+    platform:'browser',bundle:true,format:'esm',write:false});
+  const remote = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
+  const {root,requests} = server(t);
+  assert.deepEqual(await remote.readParquetProfile(table,root,c,'prepared-tables'),payload);
+  assert.equal(requests.length,3);
+  for (const {url} of requests) assert.match(url,/^https:\/\/data\.spicygov\.ai\/prepared-tables\/[a-f0-9]{64}\.(json|parquet)$/);
+});

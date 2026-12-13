@@ -8,11 +8,15 @@ export const hash = (s: unknown): s is string => digest(s) && s.length === 64;
 export const shape = (value: unknown, names: string[]): value is Row =>
   object(value) && Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name));
 
+// A release may split immutable profile objects from the Pages site.
+// Local previews keep the same paths on the preview origin.
+export const preparedBase = import.meta.env?.VITE_PREPARED_REMOTE === 'true' ? DATA_BASE : '';
+
 /** Fetch by digest only, bounding decoded bytes even for compressed responses. */
 export async function loadBytes(id: string, signal?: AbortSignal, folder: 'prepared-profiles' | 'prepared-tables' = 'prepared-profiles') {
   if (!hash(id)) return;
   signal?.throwIfAborted();
-  const response = await fetch('/' + folder + '/' + id + '.json', {signal, redirect:'error'});
+  const response = await fetch(preparedBase + '/' + folder + '/' + id + '.json', {signal, redirect:'error'});
   if (response.status === 412) throw new PublicationChanged();
   if (response.status !== 200 || response.redirected) return;
   return boundedBody(response, maxBytes);

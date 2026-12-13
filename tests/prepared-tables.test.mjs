@@ -108,21 +108,24 @@ test('committee counts, including zero, require both join directions and selecte
   assert.equal(await get(),undefined);
 });
 
-test('SAM group preserves incomplete and duplicate identities without allowing false links',async t=>{
+test('SAM group links one null indicator and rejects blank or duplicate identities',async t=>{
   const {sections,page}=fixture(t);
   const id='sam_entities';
   const [group]=sections('collection',id,{uei:'ABC'},null);
-  const rows=[null,'1','1','2'].map(entity_eft_indicator=>({linkable:entity_eft_indicator==='2',
+  const rows=[null,'1','1','2',''].map(entity_eft_indicator=>({linkable:entity_eft_indicator===null || entity_eft_indicator==='2',
     row:fields(id,{uei:'ABC',entity_eft_indicator,registration_date:'2024-02-29'})}));
-  const read=()=>page(group,0,{count:4,rows});
+  const read=()=>page(group,0,{count:rows.length,rows});
   const result=await read();
   assert.deepEqual(result.rows,rows.map(item=>item.row));
-  assert.deepEqual(result.linkable,[false,false,false,true]);
-  for (const i of [0,1,2]) {
+  assert.deepEqual(result.linkable,[true,false,false,true,false]);
+  for (const i of [1,2,4]) {
     rows[i].linkable=true;
     assert.equal(await read(),undefined);
     rows[i].linkable=false;
   }
+  rows[4].row.entity_eft_indicator=null;
+  assert.equal(await read(),undefined);
+  rows[4].row.entity_eft_indicator='';
   rows[1].row.registration_date='2025-02-29';
   assert.equal(await read(),undefined);
 });

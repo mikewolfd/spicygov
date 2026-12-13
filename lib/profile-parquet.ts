@@ -1,7 +1,7 @@
 import {parquetMetadata, parquetReadObjects, type FileMetaData} from 'hyparquet';
 import {decompressZstd} from 'hyparquet-compressors';
 import {parseExact} from './exact-json';
-import {boundedBody, hash, loadObject, PublicationChanged, sha256, shape} from './prepared-objects';
+import {boundedBody, hash, loadObject, preparedBase, PublicationChanged, sha256, shape} from './prepared-objects';
 import {precedes, validJson, validKey} from './profile-blocks';
 import {object, size} from './publication-evidence';
 
@@ -126,7 +126,7 @@ export async function readParquetProfile(table: string, root: string, key: strin
     const [first,start,digest,count] = groups[i];
     const end = groups[i+1]?.[1] ?? footer;
     if (groups[i+1]) upper = encoder.encode(groups[i+1][0]);
-    const url = '/' + folder + '/' + file + '.parquet';
+    const url = preparedBase + '/' + folder + '/' + file + '.parquet';
     const [tail,data] = await Promise.all([
       range(url,bytes,footer,bytes,footerSha,signal),
       range(url,bytes,start,end,digest,signal),
