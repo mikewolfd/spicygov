@@ -17,7 +17,7 @@
     "check:catalog": "node scripts/catalog-public-validation.mjs public",
     "coverage:consume": "node scripts/consume-coverage-release.mjs",
     "build:ui": "node scripts/build-ui.mjs",
-    "build:assets": "node scripts/build-reader.mjs && tsc --noEmit && vite build"
+    "build:assets": "node scripts/build-reader.mjs && tsc --noEmit && vite build && node scripts/prerender-home.mjs"
   },
   "dependencies": {
     "class-variance-authority": "0.7.1",
