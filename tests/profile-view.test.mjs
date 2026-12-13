@@ -137,12 +137,12 @@ test('a prepared overview shows publication counts, labels previews and preserve
   const html = render({lookup:undefined, sections:[service,sponsored], previews:{
     member_terms:{count:0,rows:[]}, congress_bills:{count:362,rows},
   }});
-  assert.match(html,/0 records in the/);
-  assert.match(html,/Latest 3 of 362 records in the/);
+  assert.match(html,/0 records ·/);
+  assert.match(html,/Latest 3 of 362 records ·/);
   assert.match(html,/Browse all sponsored bills/);
   assert.match(html,/Bill 3/);
   assert.doesNotMatch(html,/No service|Profile unavailable/);
-  assert.doesNotMatch(render({page,previews:{member_terms:{count:0,rows:[]}}}),/0 records in the/);
+  assert.doesNotMatch(render({page,previews:{member_terms:{count:0,rows:[]}}}),/0 records ·/);
 });
 
 test('a term profile links the member through the published relationship',()=>{
@@ -300,11 +300,13 @@ test('CBO observations retain the source value, period and dimensions in either 
   const selected = {source_record_id:id,variable:'tax',date:'FY2027',vintage:'2024-06',
     value_raw:'0.000',unit:'Billions of $',file_type:'annual_fy',category:'income',
     series_description:'Income tax receipts',estimate_type:'projected',section:'Tax returns',variable_note:'Adjusted'};
-  const overview = row => render({table,row,route,sections:[]}).split('Published ')[0];
+  const overview = row => render({table,row,route,sections:[]}).split('Sources and coverage')[0];
   const html = overview({commit_sha:'internal',value:1.23,metadata_json:'private metadata',...selected});
   assert.equal(html,overview(Object.fromEntries(Object.entries(selected).sort())));
   assert.match(html,/<h1>Income tax receipts<\/h1>/);
-  for (const value of Object.values(selected)) assert.ok(html.includes(value),value);
+  for (const value of Object.values(selected)) if (value !== id) assert.ok(html.includes(value),value);
+  assert.ok(!html.includes(id));
+  assert.ok(render({table,row:selected,route,sections:[]}).split('Sources and coverage')[1].includes(id));
   assert.doesNotMatch(html,/internal|1\.23|private metadata/);
   const missing = overview({...selected,series_description:null,value_raw:null,unit:null});
   assert.match(missing,/<h1>tax<\/h1>/);
@@ -319,7 +321,7 @@ function vetoProfile(table,row) {
   const props = {table,row,route,collection:{tables:[table],joins:[]},sections:[]};
   const html = render({...props,lookup:undefined,preparedTable:{row,counts:{}}});
   const full = render({...props,row:{...row,source_locator_json:'internal',footnotes_json:'raw note'}});
-  assert.equal(html.split('Published ')[0],full.split('Published ')[0]);
+  assert.equal(html.split('Sources and coverage')[0],full.split('Sources and coverage')[0]);
   assert.match(html,/This overview shows selected fields/);
   const link = new URL(html.match(/href="([^"]+)">View record/)[1].replaceAll('&amp;', '&'),'https://example.org');
   assert.equal(link.searchParams.get('table'),table.id);
@@ -374,7 +376,7 @@ test('county profiles preserve five-digit IDs, unit, survey window and the publi
     const props = {row,table,route,sections:[],collection:{tables:[table],joins:[]}};
     const ordinary = render({...props,row:{estimate:1,margin_of_error:1,variable_metadata_json:'hidden raw data',...row}});
     const prepared = render({...props,lookup:undefined,preparedTable:{row,counts:{}}});
-    assert.equal(ordinary.split('Published ')[0],prepared.split('Published ')[0]);
+    assert.equal(ordinary.split('Sources and coverage')[0],prepared.split('Sources and coverage')[0]);
     return prepared;
   };
   const income = profile({});
@@ -541,6 +543,101 @@ test('lobbying records describe the parties and reporting period without exposin
   const indexed={...row,filing_type_display:'4th Quarter - Report',registrant_id:'1375',client_id:'102611'};
   const detail=render({table,row:indexed,route:mod.exports.profileForRow(table,indexed)});
   assert.match(detail,/<h1>2010 · 4th Quarter - Report<\/h1>/);
+  assert.match(detail,/Client ID<\/dt><dd>102611/);
+  assert.match(detail,/Registrant ID<\/dt><dd>1375/);
+  const named=render({table,row:{...indexed,...parties},route:mod.exports.profileForRow(table,indexed)});
+  assert.doesNotMatch(named,/Client ID<\/dt>|Registrant ID<\/dt>/);
   assert.ok(!detail.split('Sources and coverage')[0].replaceAll(/href="[^"]+"/g,'').includes(filing_uuid));
   assert.match(detail,/Sources and coverage.*fffb8983/);
+});
+
+test('profile headers put legislative context above identifiers and technical provenance',()=>{
+  const main=html=>html.split('Sources and coverage')[0].replaceAll(/href="[^"]+"/g,'');
+  const bill={bill_id:'119-hr-1',title:'Reconciliation',sponsor_full_name:'A. Member',sponsor_bioguide_id:'E000295'};
+  const measure=render({table:bills,row:bill,route:mod.exports.profileForRow(bills,bill)});
+  assert.match(main(measure),/H\.R\. 1 \(119th Congress\)/);
+  assert.match(main(measure),/Sponsor.*A\. Member/);
+  assert.doesNotMatch(main(measure),/119-hr-1|E000295|One exact match/);
+  assert.match(measure,/Sources and coverage.*119-hr-1/);
+  const roll=dataset('roll_call_votes','vote_id');
+  const vote={vote_id:'119-senate-1-506',question:'On the Cloture Motion',chamber:'senate',result:'Cloture Motion Agreed to',vote_day:'2025-09-09'};
+  const detail=render({table:roll,row:vote,route:mod.exports.profileForRow(roll,vote)});
+  assert.match(main(detail),/Senate roll call 506.*Congress 119.*Session 1/);
+  assert.match(main(detail),/Result<\/dt><dd>Cloture Motion Agreed to/);
+  assert.doesNotMatch(main(detail),/119-senate-1-506|One exact match/);
+  assert.match(detail,/Sources and coverage.*119-senate-1-506/);
+});
+
+test('the committee profile explains an observed false and retains dated publication caveats',()=>{
+  const table=dataset('committees','system_code');
+  const item={name:'Finance Committee',system_code:'ssfi00',chamber:'Senate',is_current:false,is_subcommittee:false,committee_type:'Standing'};
+  const html=render({table,row:item,route:mod.exports.profileForRow(table,item)});
+  const main=html.split('Sources and coverage')[0].replaceAll(/href="[^"]+"/g,'');
+  assert.match(main,/Standing/);
+  assert.match(main,/Current committee<\/dt><dd>No/);
+  assert.match(main,/earlier publication/);
+  assert.doesNotMatch(main,/ssfi00|Is subcommittee|>false<|additional lists/);
+  assert.match(html,/Sources and coverage.*ssfi00/);
+});
+
+test('summaries prefer outcomes to process fields, keep zero, and omit empty fact boxes',()=>{
+  const table=dataset('reports','report_id');
+  const record={report_id:'123',title:'Observed report',capture_id:'internal',snapshot_id:'private',source_path:'disk',
+    source_url:'https://example.test/',publisher_member_key:'private',processed_at:'raw',result:'Approved',count:0n};
+  const detail=row=>render({table,row,route:mod.exports.profileForRow(table,row)}).split('Sources and coverage')[0];
+  const summary=detail(record);
+  assert.match(summary,/Result<\/dt><dd>Approved/);
+  assert.match(summary,/Count<\/dt><dd>0/);
+  assert.doesNotMatch(summary,/internal|private|disk|example.test/);
+  assert.doesNotMatch(detail({report_id:'123',title:'Observed report'}),/profile-facts/);
+});
+
+test('a guarded bill reference displays the citation rather than a raw relationship column',()=>{
+  const source=dataset('bill_committees','bill_id','system_code');
+  const record={bill_id:'119-s-3727',system_code:'ssfi00',name:'Finance Committee'};
+  const html=render({table:source,row:record,route:mod.exports.profileForRow(source,record),
+    collection:{tables:[source,bills],joins:[forward(source,bills,'bill_id')]}});
+  assert.match(html,/href="[^"]*119-s-3727[^"]*">S\. 3727 \(119th Congress\)<\/a>/);
+  assert.doesNotMatch(html.split('Sources and coverage')[0],/>Bill id</);
+});
+
+test('nontechnical column names cannot put a digest or an encoded key back in the byline',()=>{
+  const table=dataset('filings','record_id');
+  for(const id of ['sha256:'+'a'.repeat(64),'Client%20Name','fffb8983-6b13-41c8-9f1f-9742c99adfea']){
+    const item={record_id:id,title:'Filing',related_id:id,period:'FY 2023'};
+    const html=render({table,row:item,route:mod.exports.profileForRow(table,item)});
+    const [main,source]=html.split('Sources and coverage');
+    assert.ok(!main.replaceAll(/href="[^"]+"/g,'').includes(id));
+    assert.ok(source.includes(id));
+    assert.match(main,/FY 2023/);
+  }
+});
+
+test('publication dates qualify roster and committee status without duplicating unavailable labels',()=>{
+  const published='2026-12-07';
+  const main=html=>html.split('Sources and coverage')[0];
+  assert.match(main(render({table:{...members,published}})),/Current roster.*Published Dec 7, 2026/);
+  const table={...dataset('committees','system_code'),published};
+  for(const is_current of [true,false]) {
+    const item={name:'Finance',system_code:'ssfi00',is_current};
+    const html=render({table,row:item,route:mod.exports.profileForRow(table,item)});
+    assert.match(main(html),/Current committee.*Published Dec 7, 2026/);
+  }
+  const missing=render({page});
+  assert.match(missing,/In publication order · Publication date unavailable/);
+  assert.doesNotMatch(missing,/Published Publication date unavailable/);
+});
+
+test('an empty intermediate window only describes that part of the publication',()=>{
+  const html=render({page:{...page,hasPrevious:true,done:false}});
+  assert.match(html,/No matches in this part of the publication/);
+  assert.match(html,/Continue checking/);
+  assert.doesNotMatch(html,/No matches so far/);
+});
+
+test('an amendment description keeps its readable citation in the byline',()=>{
+  const table=dataset('amendments','amendment_id');
+  const item={amendment_id:'119-samdt-7057',purpose:'Revise the reporting deadline'};
+  const detail=render({table,row:item,route:mod.exports.profileForRow(table,item)});
+  assert.match(detail,/<h1>Revise the reporting deadline<\/h1>.*profile-byline.*S\.Amdt\. 7057/);
 });

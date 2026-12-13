@@ -6,11 +6,16 @@ import { isPreparedList } from '../../lib/prepared-tables';
 import { requiresCatalogReload } from '../../lib/reader';
 import { makeHref } from '../../lib/explorer-location';
 import { CountySummary } from './county-summary';
-import { ProfileReferences } from './profile-references';
+import { measureReference, opaqueIdentifier, ProfileReferences } from './profile-references';
+import { amendmentLabel, billLabel, isBillId } from '../../lib/measure-label';
 import {displayFilter,legacyCboTable} from '../../lib/profile-key-rules';
 import { profileForRow, profileRoute } from '../../lib/profile-keys';
 import type { ProfileViewProps } from '../../lib/profile-types';
 import { chamber, committeeRole, joined, ProfileLink, RecordLink, recordTitle, registrationSummary, relatedHref, technicalKey, text } from './record-links';
+
+function publicationLabel(date: unknown) {
+  return (validDate(date) ? 'Published ' : '') + publicationDate(date);
+}
 
 function CopyLink({href}: {href: string}) {
   const [result, setResult] = useState('');
@@ -52,10 +57,12 @@ function MemberSummary({row, sections, onNavigate}: ProfileViewProps & {row: Row
 
 function BillSummary({row, table, collection, onNavigate}: ProfileViewProps & {row: Row; table: Dataset}) {
   const href = relatedHref(collection, table, row, 'members', 'sponsor_bioguide_id');
-  const sponsor = joined(row.sponsor_full_name, row.sponsor_bioguide_id);
+  const sponsor = text(row.sponsor_full_name) || text(row.sponsor_bioguide_id);
+  const id = text(row.bill_id);
+  const citation = isBillId(id) ? billLabel(id) : id;
   return <>
-    <h1 className="profile-long-title">{text(row.title) || text(row.bill_id)}</h1>
-    <p className="profile-byline">{joined(row.bill_id, row.origin_chamber, row.policy_area)}</p>
+    <h1 className="profile-long-title">{text(row.title) || citation}</h1>
+    <p className="profile-byline">{joined(row.title ? citation : '', row.origin_chamber, row.policy_area)}</p>
     <dl className="profile-facts">
       <div><dt>Sponsor</dt><dd>{href ? <ProfileLink href={href} onNavigate={onNavigate}>{sponsor}</ProfileLink> : sponsor || 'Not listed'}</dd></div>
       <div><dt>Introduced</dt><dd>{text(row.introduced_date) || 'Unknown'}</dd></div>
@@ -72,7 +79,6 @@ function CboObservation({table, row}: {table: Dataset; row: Row}) {
   ] as const;
   return <>
     <h1>{text(row.series_description) || text(row.variable) || table.label}</h1>
-    <p className="profile-byline">Source record ID {text(row.source_record_id)}</p>
     <dl className="profile-facts">
       <div><dt>Reported value</dt><dd>{text(row.value_raw) || 'Not reported'}</dd></div>
       <div><dt>Unit</dt><dd>{text(row.unit) || 'Not reported'}</dd></div>
@@ -116,7 +122,7 @@ function Overview({sections, previews, collection, table, onNavigate, onSelect}:
       return <section key={section.id} className="profile-section">
         <h2>{section.label}</h2>
         <p className="profile-muted">{rows.length < sample.count ? 'Latest ' + rows.length + ' of ' : ''}
-          {count(sample.count)} {sample.count === 1 ? 'record' : 'records'} in the {publicationDate(section.table.published)} publication</p>
+          {count(sample.count)} {sample.count === 1 ? 'record' : 'records'} · {publicationDate(section.table.published)}</p>
         {section.table.metadataState !== table?.metadataState &&
           <p className="profile-muted">{tableMetadataMessage(section.table.metadataState)}</p>}
         <ul>{rows.map((row,i) => <RecordLink key={i} row={row} table={section.table} linkable={links[i]} origin={table?.id}
@@ -144,7 +150,7 @@ function visibleLinks(table: Dataset, rows: Row[]) {
 function Connections(props: ProfileViewProps) {
   const {sections, page, onSelect, onStopSection, onPrevious, onNext, onRetrySection, collection, onNavigate} = props;
   const active = sections.find(s => s.id === page?.id);
-  if (!sections.length) return <p>No additional lists are available in this release.</p>;
+  if (!sections.length) return null;
   const reload = requiresCatalogReload(page?.error);
   const showChoices = props.route.kind !== 'collection' && !(props.preparedTable && reload);
   const links = active && page && (page.linkable ?? visibleLinks(active.table,page.rows));
@@ -180,11 +186,10 @@ function Connections(props: ProfileViewProps) {
     </details>}
     {active && page ? <div className="profile-section">
       <h2>{props.route.kind === 'collection' ? (active.table.id === 'sam_entities' ? 'Registrations' : 'Election cycles') : active.label}</h2>
-      <p className="profile-muted">{props.route.kind === 'collection' ? 'Showing matching records in publication order' :
-        active.table.label + ' · ' + publicationDate(active.table.published)}</p>
+      <p className="profile-muted">{page.count === undefined && 'In publication order · '}{publicationLabel(active.table.published)}</p>
       {props.route.kind !== 'collection' && tableMetadataMessage(active.table.metadataState) && <p className="profile-muted">{tableMetadataMessage(active.table.metadataState)}</p>}
       {page.restarted && !reload && <p role="status">The saved page was unavailable. Checking from the first record.</p>}
-      {page.count !== undefined && page.offset !== undefined && <p className="profile-muted">
+      {page.count !== undefined && page.offset !== undefined && page.rows.length > 0 && <p className="profile-muted">
         {count(page.offset + 1)}–{count(page.offset + page.rows.length)} of {count(page.count)} {page.count === 1 ? 'record' : 'records'}
       </p>}
       {page.status === 'loading' ? <div role="status">Checking records · {count(page.progress)} rows scanned <button className="profile-btn" onClick={onStopSection}>Stop</button></div>
@@ -199,21 +204,23 @@ function Connections(props: ProfileViewProps) {
               View matching source records</ProfileLink>
           </p>}
           <ul>{page.rows.map((row,i) => <RecordLink key={i} row={row} table={active.table} linkable={unverified ? false : links?.[i]} origin={props.table?.id} collection={collection} onNavigate={onNavigate}/>)}</ul>
-          {!page.rows.length && <p role="status">{!page.done ? 'No matches in this window. Continue checking.' :
+          {!page.rows.length && <p role="status">{!page.done ? 'No matches in this part of the publication.' :
             page.hasPrevious ? 'No matches on this last page.' : 'No matching records in this publication.'}</p>}
           {(page.hasPrevious || !page.done) && <div className="profile-pages">
             {page.hasPrevious && <button className="profile-btn" onClick={onPrevious}>Previous</button>}
-            {!page.done && <button className="profile-btn" onClick={onNext}>Next</button>}
+            {!page.done && <button className="profile-btn" onClick={onNext}>{page.rows.length ? 'Next' : 'Continue checking'}</button>}
           </div>}
         </>}
-    </div> : props.previews ? <Overview {...props}/> : <p className="profile-muted">Select a section to check linked records.</p>}
+    </div> : props.previews ? <Overview {...props}/> : null}
   </section>;
 }
 
-function Evidence({table, keys}: {table: Dataset; keys: Filter[]}) {
+function Evidence({table, keys, detail, onNavigate}: {table: Dataset; keys: Filter[]; detail?: string; onNavigate: ProfileViewProps['onNavigate']}) {
   return <details className="profile-evidence">
     <summary>Sources and coverage</summary>
-    <p>{table.label} · {publicationDate(table.published)}</p>
+    <p>{table.label} · {publicationLabel(table.published)}</p>
+    {detail && <p>This overview shows selected fields. <ProfileLink href={detail}
+      onNavigate={onNavigate}>Open the full record for all source references</ProfileLink></p>}
     {table.coverage && <p>{table.coverage}</p>}
     {table.sources.map(source => <p key={source.id}>{source.url ? <a href={source.url}>{source.name} ↗</a> : source.name}</p>)}
     {keys.map(f => <code key={f.column}>{pretty(f.column)} {displayFilter(f)}</code>)}
@@ -229,8 +236,43 @@ function facts(table: Dataset, row: Row): Row {
   if (table.id === 'committee_assignments') return {
     committee: row.committee_name, chamber: row.chamber, position: committeeRole(row),
   };
+  if (table.id === 'committees') return {
+    chamber: row.chamber, type: row.committee_type, parent_committee: row.parent_name,
+    current_committee: row.is_current, subcommittee: row.is_subcommittee, updated: row.update_date,
+  };
+  if (table.id === 'member_terms') return {
+    party: row.term_party, district: row.term_district, term_end: row.term_end,
+  };
+  if (table.id === 'committee_meetings') return {
+    status: row.meeting_status, date: row.meeting_date, location: row.location_building, type: row.meeting_type,
+  };
+  if (table.id === 'lobbying_filings') return {
+    client_id: text(row.client_name).trim() ? undefined : row.client_id,
+    registrant_id: text(row.registrant_name).trim() ? undefined : row.registrant_id,
+    reported_income: row.income, reported_expenses: row.expenses, posted: row.dt_posted,
+  };
+  if (table.id === 'roll_call_votes') return {
+    result: row.result, date: row.vote_date || row.vote_day, question: row.vote_question_text || row.question,
+    description: row.vote_desc, ...(row.conflict_count ? {reported_conflicts:row.conflict_count} : {}),
+  };
+  if (table.id === 'member_votes') return {
+    position: row.position, date: row.vote_date, state: row.state, party: row.party,
+  };
+  // The source record retains tracking fields. Lead with the available facts even
+  // when the physical schema starts with identifiers and capture metadata.
   return Object.fromEntries(Object.entries(row).filter(([name]) =>
-    !technicalKey(name) && !name.endsWith('_json')));
+    !technicalKey(name) && !/_(key|index|json|url|path|sha)$/.test(name) &&
+    !['system_code','committee_system_code','captured_at','processed_at','capture_id','snapshot_id','source_record_id'].includes(name))
+    .sort(([a],[b]) => Number(a.endsWith('_id')) - Number(b.endsWith('_id'))));
+}
+
+function ProfileFacts({table,row,heading}: {table: Dataset; row: Row; heading: string}) {
+  const items = Object.entries(facts(table,row)).filter(([k,v]) => v != null && v !== heading && v !== '' &&
+    !table.recordIdentity?.columns.includes(k) && typeof v !== 'object' && String(v).length <= 220 &&
+    (!/(?:_id|_code)$/.test(k) || !opaqueIdentifier(String(v)))).slice(0,6);
+  if (!items.length) return null;
+  return <dl className="profile-facts">{items.map(([key,v]) =>
+    <div key={key}><dt>{pretty(key).replace(/ id$/, ' ID')}</dt><dd>{typeof v === 'boolean' ? v ? 'Yes' : 'No' : text(v)}</dd></div>)}</dl>;
 }
 
 export function ProfileView(props: ProfileViewProps) {
@@ -253,10 +295,25 @@ export function ProfileView(props: ProfileViewProps) {
         : !busy && <button className="profile-btn" onClick={incomplete ? onContinue : onRetry}>{incomplete ? 'Continue checking' : 'Retry'}</button>}
     </div>;
   }
-  const heading = row && !grouped ? recordTitle(table,row) : table.label;
+  const session = row && !grouped && table.id === 'congress_sessions' && row.congress != null && row.session != null;
+  const datedStatus = !grouped && row && ((table.id === 'members' && row.roster === 'current') ||
+    (table.id === 'committees' && row.is_current != null));
+  const heading = session ? 'Congress ' + text(row.congress) + ' · Session ' + text(row.session) :
+    row && !grouped ? recordTitle(table,row) : table.label;
   const resolved = legacy && row && profileForRow(table,row);
   const exact = resolved && resolved.kind === 'profile' ? resolved : route;
-  const byline = exact.filters.filter(f => !technicalKey(f.column));
+  const byline = session ? [] : exact.filters.flatMap(f => {
+    if (technicalKey(f.column) || opaqueIdentifier(f.value) || /_(index|key)$/.test(f.column)) return [];
+    if (!grouped && table.id === 'amendments' && f.column === 'amendment_id') {
+      const label = amendmentLabel(f.value);
+      return label === f.value || heading === label || heading.startsWith(label + ' to ') ? [] : [label];
+    }
+    const citation = measureReference(f);
+    if (citation) return [citation];
+    if (!grouped && ['event_id','system_code','bioguide_id','amendment_id','source_record_id'].includes(f.column)) return [];
+    const label = pretty(f.column).replace(/ id$/, ' ID') + ' ' + displayFilter(f);
+    return heading.toLowerCase().includes(label.toLowerCase()) ? [] : [label];
+  });
   const detail = makeHref({id:table.id, view:'records', cursor:0, detail:true, filters:exact.filters});
   return <article className="profile-screen" key={route.href}>
     <div className="profile-toolbar">
@@ -272,17 +329,15 @@ export function ProfileView(props: ProfileViewProps) {
       row && !grouped && table.family === 'cbo-data' && 'variable' in row && 'value_raw' in row ?
         <CboObservation table={table} row={row}/> :
       <><h1 className={heading.length > 80 ? "profile-long-title" : undefined}>{heading}</h1>
-        {byline.length > 0 && <p className="profile-byline">{byline.map(f => pretty(f.column) + ' ' + displayFilter(f)).join(' · ')}</p>}
-        {row && !grouped && <dl className="profile-facts">{Object.entries(facts(table, row))
-          .filter(([k,v]) => v != null && v !== heading && v !== '' && !route.filters.some(f => f.column === k) && typeof v !== 'object' && String(v).length <= 220)
-          .slice(0,6).map(([key,v]) => <div key={key}><dt>{pretty(key)}</dt><dd>{text(v)}</dd></div>)}</dl>}
+        {byline.length > 0 && <p className="profile-byline">{byline.join(' · ')}</p>}
+        {row && !grouped && <ProfileFacts table={table} row={row} heading={heading}/>}
       </>}
-    <p className="profile-muted">Published {publicationDate(table.published)} · {grouped ? 'Grouped by the selected ID.' : 'One exact match.'} {tableMetadataMessage(table.metadataState)}</p>
+    {datedStatus && <p className="profile-muted">{publicationLabel(table.published)}</p>}
+    {tableMetadataMessage(table.metadataState) && <p className="profile-muted">{tableMetadataMessage(table.metadataState)}</p>}
     {row && !grouped && <ProfileReferences collection={props.collection} table={table} row={row}
       current={route.href} onNavigate={onNavigate}/>}
     <Connections {...props}/>
-    {(props.previews || props.preparedTable) && <p className="profile-muted">This overview shows selected fields. <ProfileLink href={detail}
-      onNavigate={onNavigate}>Open the full record for all source references</ProfileLink></p>}
-    <Evidence table={table} keys={exact.filters.filter(f => technicalKey(f.column))}/>
+    <Evidence table={table} keys={exact.filters} onNavigate={onNavigate}
+      detail={!grouped && (props.previews || props.preparedTable) ? detail : undefined}/>
   </article>;
 }

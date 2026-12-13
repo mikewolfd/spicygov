@@ -1,20 +1,40 @@
-import {connectionLabel, pretty, type Collection, type Dataset, type Row} from '../../lib/catalog';
+import {connectionLabel, pretty, type Collection, type Dataset, type Filter, type Row} from '../../lib/catalog';
 import {forwardLinks, readNavigationSource} from '../../lib/navigation';
 import {profileRoute, profileScopes, type ProfileRoute} from '../../lib/profile-keys';
 import {displayFilter} from '../../lib/profile-key-rules';
 import {profileLinks} from '../../lib/profile-links';
 import type {NavigateProfile} from '../../lib/profile-types';
-import {ProfileLink} from './record-links';
+import {ProfileLink, technicalKey, text} from './record-links';
+import {billLabel, isBillId} from '../../lib/measure-label';
 
-type Reference = {href: string; label: string; role: string; key: string};
+type Reference = {href: string; label: string; role: string};
+
+export function opaqueIdentifier(value: string) {
+  return /sha256:|%[0-9a-f]{2}|^[0-9a-f-]{32,}$/i.test(value);
+}
+
+export function measureReference({column,value}: Filter) {
+  if (column === 'bill_id' && isBillId(value)) return billLabel(value);
+  if (column !== 'vote_id') return;
+  const roll = /^(\d+)-(house|senate)-(\d+)-(\d+)$/.exec(value);
+  if (roll) return pretty(roll[2]) + ' roll call ' + roll[4] + ' · Congress ' + roll[1] + ' · Session ' + roll[3];
+}
+
+const roles: Record<string,string> = {
+  sponsor_bioguide_id:'Sponsor', amended_bill_id:'Measure being amended',
+  parent_system_code:'Parent committee', related_bill_id:'Related measure',
+};
 
 export function references(collection: Collection, table: Dataset, row: Row, current: string) {
   const links = profileLinks(collection,table);
   if (!links) return [];
   const results = new Map<string,Reference>();
-  function add(route: ProfileRoute | undefined, label: string, role: string) {
+  function add(route: ProfileRoute | undefined, label: string, role: string, name = '') {
     if (!route || !('href' in route) || route.href === current || results.has(route.href)) return;
-    results.set(route.href, {href:route.href, label, role, key:route.filters.map(displayFilter).join(' · ')});
+    // Labels describe a qualified destination. They never participate in matching.
+    const citation = route.filters.length === 1 && measureReference(route.filters[0]);
+    const key = route.filters.filter(f => !technicalKey(f.column) && !opaqueIdentifier(f.value)).map(displayFilter).join(' · ');
+    results.set(route.href, {href:route.href, label:name || citation || (key ? label + ' · ' + key : label), role});
   }
   for (const column of profileScopes(table)) {
     const value = row[column];
@@ -28,7 +48,18 @@ export function references(collection: Collection, table: Dataset, row: Row, cur
     if (table.id === 'congress_bills' && join.parent === 'members' &&
       join.child_columns.includes('sponsor_bioguide_id')) continue; // Already linked in the sponsor field.
     const target = collection.tables.find(t=>t.id===route.id);
-    if (target) add(route,connectionLabel(join,target.label),join.child_columns.map(pretty).join(' · '));
+    if (!target) continue;
+    const column = join.child_columns.length === 1 ? join.child_columns[0] : '';
+    const member = table.id === 'committee_assignments'
+      ? [row.name_first,row.name_last].filter(Boolean).join(' ') : text(row.member_name);
+    const name = column === 'bioguide_id' && target.id === 'members' ? member :
+      column === 'system_code' && target.id === 'committees' ? text(row.committee_name) :
+      column === 'parent_system_code' && target.id === 'committees' ? text(row.parent_name) : '';
+    const label = connectionLabel(join,target.label);
+    const descriptors = join.child_columns.filter((key,i) => key !== join.parent_columns[i] && !technicalKey(key))
+      .map(key => pretty(key.replace(/_(?:id|code|key)$/, '')));
+    const role = Object.hasOwn(roles,column) ? roles[column] : name ? label : descriptors.join(' · ');
+    add(route,label,role,name);
   }
   for (const spec of collection.navigation ?? []) {
     // Candidate interpretations and publisher URLs retain their own context in View record.
@@ -52,9 +83,9 @@ export function ProfileReferences({collection,table,row,current,onNavigate}:{
 }) {
   const items = references(collection,table,row,current);
   if (!items.length) return null;
-  const render = ({href,label,role,key}:Reference) => <li key={href}>
-    <ProfileLink href={href} onNavigate={onNavigate}>{label} · {key}</ProfileLink>
-    <p className="profile-muted">{role}</p>
+  const render = ({href,label,role}:Reference) => <li key={href}>
+    <ProfileLink href={href} onNavigate={onNavigate}>{label}</ProfileLink>
+    {role && role !== label && <p className="profile-muted">{role}</p>}
   </li>;
   return <section className="profile-refs" aria-label="Linked records">
     <h2>Linked records</h2>
