@@ -466,7 +466,7 @@ test('display names appear first in list and heading regardless of key order and
   for(const [id,key,fields,label,context] of [
     ['committee_meetings',{event_id:'118455'},{title:'Senate amendment to H.R. 1 – One Big Beautiful Bill Act',meeting_date:'2025-07-02'},'Senate amendment to H.R. 1 – One Big Beautiful Bill Act','2025-07-02'],
     ['bill_publisher_summaries',{summary_version_code:'55'},{action_desc:'Passed Senate',action_date:'2025-07-01'},'Passed Senate','2025-07-01'],
-    ['scorecard_items',{item_id:'House:A'},{title:'Paycheck Fairness Act (H.R. 17)',item_kind_text:'Vote'},'Paycheck Fairness Act (H.R. 17)','Vote'],
+    ['scorecard_items',{item_id:'House:A'},{title:'Paycheck Fairness Act (H.R. 17)',item_kind_text:'cosponsorship'},'Paycheck Fairness Act (H.R. 17)','cosponsorship'],
     ['scorecard_members',{publisher_member_key:'Ernst%20Joni'},{member_name:'Joni Ernst',chamber_text:'Senate',state:'IA'},'Joni Ernst','Senate · IA'],
     ['lobbying_activities',{filing_uuid:'filing',activity_index:'0'},{general_issue_code:'BUD',general_issue_code_display:'Budget/Appropriations'},'Budget/Appropriations','BUD'],
     ['scorecard_metrics',{metric_id:'m1'},{name:'Budget votes',chamber_text:'Senate'},'Budget votes','Senate'],
@@ -510,4 +510,37 @@ test('blank fields fall back to a readable record key, and markup is displayed a
   const title=connection(table,{...record,title:'<b>Judiciary</b>'});
   assert.match(title,/&lt;b&gt;Judiciary&lt;\/b&gt;/);
   assert.doesNotMatch(title,/<b>/);
+});
+
+test('the same committee in two cycles has distinct link labels and destinations',()=>{
+  const table=dataset('fec_committee_history','committee_id','cycle');
+  table.columns[1].type='INTEGER';
+  const name='HISPANIC COMMITTEE FOR DEMOCRATIC GOVERNMENT(CARTER)';
+  const rows=[1980,1982].map(cycle=>({committee_id:'C99003378',cycle,name}));
+  const html=connection(table,rows[0],[],[],members,{rows});
+  const anchors=[...html.matchAll(/<a href="([^"]+)">([^<]+)<\/a>/g)];
+  assert.equal(anchors.length,2,html);
+  rows.forEach(({cycle},i)=>{
+    assert.ok(anchors[i][1].includes('C99003378') && anchors[i][1].includes(String(cycle)));
+    assert.equal(anchors[i][2],name+' · '+cycle+' election cycle');
+  });
+});
+
+test('lobbying records describe the parties and reporting period without exposing a UUID',()=>{
+  const table=dataset('lobbying_filings','filing_uuid');
+  const filing_uuid='fffb8983-6b13-41c8-9f1f-9742c99adfea';
+  const row={filing_uuid,filing_year:2010n,filing_period:'fourth_quarter',filing_type:'Q4'};
+  const parties={client_name:'Acme',registrant_name:'Zenith'};
+  const html=connection(table,{...row,...parties});
+  assert.match(html,/>Client Acme · Registrant Zenith · 2010 · Fourth quarter<\/a>/);
+  const quarterly=connection(dataset('lobbying_quarterly_profiles','profile_id'),
+    {profile_id:'profile',...parties,filing_year:2010n,filing_period:'fourth_quarter'});
+  assert.match(quarterly,/>Client Acme · Registrant Zenith · 2010 · Fourth quarter<\/a>/);
+  assert.ok(html.includes(filing_uuid));
+  assert.ok(!html.replaceAll(/href="[^"]+"/g,'').includes(filing_uuid));
+  const indexed={...row,filing_type_display:'4th Quarter - Report',registrant_id:'1375',client_id:'102611'};
+  const detail=render({table,row:indexed,route:mod.exports.profileForRow(table,indexed)});
+  assert.match(detail,/<h1>2010 · 4th Quarter - Report<\/h1>/);
+  assert.ok(!detail.split('Sources and coverage')[0].replaceAll(/href="[^"]+"/g,'').includes(filing_uuid));
+  assert.match(detail,/Sources and coverage.*fffb8983/);
 });

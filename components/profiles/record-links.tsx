@@ -66,6 +66,16 @@ export function recordTitle(table: Dataset, row: Row) {
     case 'amendments': title = firstLabel(row.purpose, row.description, amendmentNumber(row)); break;
     case 'bill_publisher_summaries': title = firstLabel(row.action_desc); break;
     case 'bill_subjects': title = firstLabel(row.policy_area); break;
+    case 'lobbying_filings':
+    case 'lobbying_quarterly_profiles': {
+      // Prepared filings can have the reporting period and type without either party name.
+      const client = firstLabel(row.client_name);
+      const registrant = firstLabel(row.registrant_name);
+      const period = firstLabel(row.filing_type_display, row.filing_period_display,
+        pretty(firstLabel(row.filing_period)), row.filing_type);
+      title = joined(client && 'Client ' + client, registrant && 'Registrant ' + registrant, row.filing_year, period);
+      break;
+    }
     case 'lobbying_activities': title = firstLabel(row.general_issue_code_display, row.general_issue_code); break;
     case 'scorecard_member_links':
     case 'scorecard_item_links': title = joined(row.scorecard_id, row.item_id); break;
@@ -162,6 +172,12 @@ export function RecordLink({table, row, collection, onNavigate, origin, linkable
     case 'scorecard_member_links': subtitle = text(row.resolution_status); break;
     case 'lobbying_activities': subtitle = firstLabel(row.general_issue_code_display) && text(row.general_issue_code); break;
     case 'house_activity_reports': subtitle = text(row.date_issued); break;
+    case 'lobbying_filings':
+      subtitle = joined(!firstLabel(row.filing_type_display) && row.filing_period ? row.filing_type : '', row.dt_posted);
+      break;
+    case 'fec_committee_history':
+      title = joined(firstLabel(row.name, row.committee_id), row.cycle != null ? text(row.cycle) + ' election cycle' : '');
+      break;
     case 'fec_candidate_history': subtitle = joined(row.cycle, row.party, row.office_state); break;
     case 'sam_entities':
       title = joined(row.legal_business_name, row.entity_eft_indicator ? 'EFT indicator ' + row.entity_eft_indicator : 'No EFT indicator');
