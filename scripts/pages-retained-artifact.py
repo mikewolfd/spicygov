@@ -385,7 +385,7 @@ def preflight(path, role, artifact_id, artifact_digest, directory, map_path, out
     expected_digest = 'sha256:' + digest(artifact_digest)
     artifact = api('GET', 'actions/artifacts/' + str(artifact_id))
     if artifact['expired'] is not False or (artifact['id'], artifact['name'], artifact['digest']) != (
-            artifact_id, 'github-pages-' + role, expected_digest):
+            artifact_id, f"github-pages-{role}-{os.environ['GITHUB_RUN_ATTEMPT']}", expected_digest):
         raise ValueError('Provider artifact identity differs')
     if (artifact['workflow_run']['id'], artifact['workflow_run']['head_sha']) != (
             int(os.environ['GITHUB_RUN_ID']), os.environ['GITHUB_SHA']):

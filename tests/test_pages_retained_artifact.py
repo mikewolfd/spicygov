@@ -245,14 +245,14 @@ class Controls(unittest.TestCase):
                    'roles': {'forward': {'map': {'sha256': pages.sha(raw)}}}}
         path = self.path / 'binding.json'
         path.write_text(json.dumps(binding))
-        artifact = {'id': 7, 'name': 'github-pages-forward', 'digest': 'sha256:'+'a'*64,
+        artifact = {'id': 7, 'name': 'github-pages-forward-2', 'digest': 'sha256:'+'a'*64,
                     'size_in_bytes': 9, 'expired': False, 'expires_at': '2030-01-01T00:00:00Z',
                     'workflow_run': {'id': 99, 'head_sha': 'this-control'}}
         return path, directory, map_path, artifact
 
     def run_preflight(self, fixture, responses):
         path, directory, map_path, _ = fixture
-        with patch.dict('os.environ', GITHUB_RUN_ID='99', GITHUB_SHA='this-control'):
+        with patch.dict('os.environ', GITHUB_RUN_ID='99', GITHUB_RUN_ATTEMPT='2', GITHUB_SHA='this-control'):
             with patch.object(pages, 'api', side_effect=responses) as api:
                 pages.preflight(path, 'forward', 7, 'a'*64, directory, map_path, self.path / 'receipt.json')
                 return api.call_args_list
@@ -276,7 +276,8 @@ class Controls(unittest.TestCase):
         fixture = self.same_run_fixture()
         for key, bad in [('workflow_run', {'id': 98, 'head_sha': 'this-control'}),
                          ('workflow_run', {'id': 99, 'head_sha': 'other'}),
-                         ('digest', 'sha256:'+'b'*64), ('name', 'github-pages-prior'),
+                         ('digest', 'sha256:'+'b'*64), ('name', 'github-pages-prior-2'),
+                         ('name', 'github-pages-forward-1'),
                          ('expired', True), ('expired', 0),
                          ('expires_at', '2020-01-01T00:00:00Z')]:
             artifact = {**fixture[3], key: bad}
@@ -317,8 +318,8 @@ class Controls(unittest.TestCase):
         binding['deployment_role'] = 'prior'
         binding['roles']['prior'] = binding['roles'].pop('forward')
         fixture[0].write_text(json.dumps(binding))
-        artifact = {**fixture[3], 'name': 'github-pages-prior'}
-        with patch.dict('os.environ', GITHUB_RUN_ID='99', GITHUB_SHA='this-control'):
+        artifact = {**fixture[3], 'name': 'github-pages-prior-2'}
+        with patch.dict('os.environ', GITHUB_RUN_ID='99', GITHUB_RUN_ATTEMPT='2', GITHUB_SHA='this-control'):
             with patch.object(pages, 'api', side_effect=[artifact,
                     [{'id': 1, 'sha': 'failed-control'}],
                     [{'state': 'failure', 'log_url': 'https://example.com/foreign'}],
@@ -402,7 +403,7 @@ class Controls(unittest.TestCase):
         path, directory, map_path, artifact = fixture
         local_tar = directory / 'artifact.tar'
         tar_sha = pages.sha_file(local_tar)
-        with patch.dict('os.environ', GITHUB_RUN_ID='99', GITHUB_SHA='this-control'):
+        with patch.dict('os.environ', GITHUB_RUN_ID='99', GITHUB_RUN_ATTEMPT='2', GITHUB_SHA='this-control'):
             with patch.object(pages, 'api', side_effect=[
                 artifact,
                 [{'id': 1, 'sha': 'failed-control'}],
@@ -416,7 +417,7 @@ class Controls(unittest.TestCase):
         self.assertEqual(receipt['verified_members'], 1)
         # Tampered local tar is refused before querying deployment writer
         local_tar.write_bytes(local_tar.read_bytes().replace(b'ok', b'no'))
-        with patch.dict('os.environ', GITHUB_RUN_ID='99', GITHUB_SHA='this-control'):
+        with patch.dict('os.environ', GITHUB_RUN_ID='99', GITHUB_RUN_ATTEMPT='2', GITHUB_SHA='this-control'):
             with patch.object(pages, 'api', side_effect=[artifact]):
                 with self.assertRaisesRegex(ValueError, 'Local uploaded tar identity differs'):
                     pages.preflight(path, 'forward', 7, 'a'*64, None, map_path, self.path / 'receipt-bad.json',

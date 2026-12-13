@@ -95,7 +95,7 @@ jobs:
         id: same_run_upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: github-pages-${{ inputs.operation == 'restore_prior' && 'prior' || 'forward' }}
+          name: github-pages-${{ inputs.operation == 'restore_prior' && 'prior' || 'forward' }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/pages-input/artifact.tar
           if-no-files-found: error
           overwrite: false
@@ -130,7 +130,7 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e
         with:
-          artifact_name: github-pages-${{ inputs.operation == 'restore_prior' && 'prior' || 'forward' }}
+          artifact_name: github-pages-${{ inputs.operation == 'restore_prior' && 'prior' || 'forward' }}-${{ github.run_attempt }}
           timeout: 600000
       - name: Retain admission and maintained action outcome
         if: ${{ always() }}
