@@ -720,10 +720,10 @@ test('rulemaking headings use reported subjects, distinguish derived windows and
     ['comment_periods','comment_period_id','comment_period_'+digest,{docket_ids:['DOT-12'],open_date:'2020-01-01',close_date:'2020-02-01'},'Derived comment window · Docket DOT-12 · 2020-01-01 to 2020-02-01'],
     ['rule_targets','rule_target_id',digest.repeat(2),{docket_id:'ABC',cfr_title:'2',cfr_part:'1800',rin:'3150-AL41'},'Docket ABC · 2 CFR part 1800 · RIN 3150-AL41'],
     ['regulatory_agenda_items','agenda_item_id','urn:rkaf:us:rin:1234-AB01',{rin:'1234-AB01'},'RIN 1234-AB01 · Regulatory agenda'],
-    ['agenda_item_proceedings','relationship_id','agenda_proceeding_relationship_'+digest,{rin:'1234-AB01',evidence_date:'2020-01-01',evidence_id:'FAA-123'},'RIN 1234-AB01 · Linked proceeding · 2020-01-01 · FAA-123'],
+    ['agenda_item_proceedings','relationship_id','agenda_proceeding_relationship_'+digest,{rin:'1234-AB01',evidence_date:'2020-01-01',evidence_id:'FAA-123@2020-01-01'},'RIN 1234-AB01 · Linked proceeding · 2020-01-01 · FAA-123'],
     ['proceedings','proceeding_id','proceeding_'+digest,{title:'Radio broadcasting'},'Radio broadcasting'],
     ['rulemaking_lifecycles','proceeding_id','proceeding_'+digest,{kind:'final_without_observed_proposal',agency_code:'BIS'},'BIS · Final rule without an observed proposal'],
-    ['lifecycle_events','lifecycle_event_id',digest.repeat(2),{stage:'proposed',event_date:'2010-11-03',document_id:'2010-27825'},'Proposed · 2010-11-03 · 2010-27825'],
+    ['lifecycle_events','lifecycle_event_id',digest.repeat(2),{stage:'proposed',event_date:'2010-11-03',document_id:'2010-27825@2010-11-02'},'Proposed · 2010-11-03 · 2010-27825@2010-11-02'],
   ]){
     const table=dataset(id,key),row={[key]:value,...fields},route=mod.exports.profileForRow(table,row);
     const html=render({table,row,route,sections:[]});

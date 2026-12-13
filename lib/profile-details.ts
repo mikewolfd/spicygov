@@ -89,6 +89,14 @@ function scalar(value:unknown):string {
 }
 const join = (...values:unknown[]) => values.map(scalar).filter(Boolean).join(' · ');
 const status = (s:unknown) => pretty(scalar(s));
+const ruleSources = new Map(Object.entries({
+  document_fr_doc:'Federal Register document reference', fr_cfr_ref:'Federal Register citation to the Code of Federal Regulations',
+  docket_document_cites_action_notice:'Action notice cited by a docket document',
+  federal_register_rin:'Regulation identifier in the Federal Register', docket_rin:'Regulation identifier on the docket',
+  document_rin:'Regulation identifier on the document', agenda_rin:'Regulation identifier in the Unified Agenda',
+  specific_rin:'Specific regulation identifier', fr_copy:'Federal Register copy', fr_docket_link:'Federal Register docket link',
+}));
+const ruleSource = (v:unknown) => ruleSources.get(scalar(v)) ?? status(v);
 const money = (v:unknown) => currency(v) ?? (typeof v === 'bigint' ? currency(String(v)) : undefined);
 
 export function registrationSummary(row:Row) {
@@ -170,13 +178,14 @@ export function profileDetails(table:Dataset,row:Row):Detail[] {
       add('Last seen',row.last_seen);
       break;
     case 'rule_targets':
-    case 'agenda_item_proceedings':
       add('CFR reference',row.cfr_ref);
       add('Evidence',row.evidence_id);
-      add('Evidence date',row.evidence_date);
       add('First seen',row.first_seen);
       add('Last seen',row.last_seen);
-      add('Source',status(row.source));
+      add('Source',ruleSource(row.source));
+      break;
+    case 'agenda_item_proceedings':
+      add('Source',ruleSource(row.source));
       break;
     case 'lifecycle_events':
       add('Date basis',row.dated_by==='federal_register' ? 'Federal Register publication' :
@@ -184,7 +193,7 @@ export function profileDetails(table:Dataset,row:Row):Detail[] {
         row.dated_by==='unified_agenda' ? 'Unified Agenda' : status(row.dated_by));
       add('Document form',status(row.document_form));
       add('Evidence',row.evidence_id);
-      add('Link basis',status(row.joined_by));
+      add('Link basis',ruleSource(row.joined_by));
       break;
     case 'rulemaking_lifecycles':
       if (!row.kind) return generalDetails(table,row);

@@ -113,6 +113,7 @@ test('rulemaking summaries preserve uncertain dates and unresolved scope',()=>{
   assert.deepEqual(details('comment_periods',{anchor_kind:'none',register_close_date:'June',regulations_gov_close_date:'July'}),
     {'Federal Register closing date':'June','Regulations.gov closing date':'July'});
   assert.equal(details('regulatory_agenda_items',{scope_status:'unresolved',linked_proceeding_count:3}).Scope,'Unresolved');
+  assert.equal(details('agenda_item_proceedings',{source:'federal_register_rin'}).Source,'Regulation identifier in the Federal Register');
   assert.equal(details('lifecycle_events',{dated_by:'regulations_gov'})['Date basis'],'Regulations.gov upload');
   for(const kind of ['companion','upload_pair','open','finalized']){
     const value=details('rulemaking_lifecycles',{kind,duration_days:0})['Days between recorded dates'];

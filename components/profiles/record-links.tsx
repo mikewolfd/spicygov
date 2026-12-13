@@ -35,6 +35,13 @@ export function committeeRole(row: Row) {
 const firstLabel = (...items: unknown[]) =>
   items.find((v): v is string => typeof v === 'string' && !!v.trim())?.trim() ?? '';
 
+// Register references sometimes carry the same date as the event. Keep any different date.
+function datedReference(id:unknown,date:unknown) {
+  const value=firstLabel(id);
+  const suffix='@'+text(date);
+  return date && value.length>suffix.length && value.endsWith(suffix) ? value.slice(0,-suffix.length) : value;
+}
+
 function billNumber(value: unknown) {
   const id = text(value);
   return isBillId(id) ? billLabel(id) : id;
@@ -70,12 +77,12 @@ export function recordTitle(table: Dataset, row: Row) {
     case 'regulatory_agenda_items':
     case 'agenda_item_proceedings':
       title=joined(row.rin && 'RIN '+text(row.rin),table.id==='regulatory_agenda_items' ? 'Regulatory agenda' :
-        'Linked proceeding',row.evidence_date,row.evidence_id); break;
+        'Linked proceeding',row.evidence_date,datedReference(row.evidence_id,row.evidence_date)); break;
     case 'proceedings':
       title=firstLabel(row.title) || joined(row.agency_code,pretty(firstLabel(row.current_stage)),row.rin) || table.label;
       break;
     case 'lifecycle_events':
-      title=joined(pretty(firstLabel(row.stage)) || 'Rulemaking event',row.event_date,row.document_id); break;
+      title=joined(pretty(firstLabel(row.stage)) || 'Rulemaking event',row.event_date,datedReference(row.document_id,row.event_date)); break;
     case 'rulemaking_lifecycles': {
       const kind = row.kind==='final_without_observed_proposal' ? 'Final rule without an observed proposal' :
         row.kind==='open' ? 'No outcome observed by cutoff' :
