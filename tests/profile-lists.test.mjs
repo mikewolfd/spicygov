@@ -46,7 +46,16 @@ const referred=sample(referrals,committee,[referral]);
 const onBill=sample(rolls,measure,[{...vote(11),bill_id:measure,bill_title:'Title'},{...vote(10),bill_id:measure,conflict_count:1}]);
 const nomination=sample(detail,vote(506).vote_id,[vote(506)]);
 const votes=sample(voteList,member,[vote(3),vote(2),vote(10,'12:01 PM'),vote(11,'11:59 AM')].map(position));
+const house={...vote(305),vote_id:'106-house-2-305',chamber:'house',vote_date:'21-JUN-2000',
+  vote_day:'2000-06-21',bill_id:'106-hr-4635',bill_title:null,question:'On Agreeing to the Amendment',
+  vote_title:null,document_titles:[]};
+const housePosition=sample(voteList,member,[position(house)]);
+const houseDetail=sample(detail,house.vote_id,[house]);
+const houseBill=sample(rolls,house.bill_id,[{...house,bill_title:'Title'}]);
+const noTitleSponsor=sample(sponsors,member,[{...sponsorship(10),bill_title:null}]);
+const noTitleReferral=sample(referrals,committee,[{...referral,bill_title:null,introduced_date:null}]);
 const invalid=[
+  ...['2000-06-20','2000-05-21','2001-06-21'].map(vote_day=>sample(detail,house.vote_id,[{...house,vote_day}])),
   sample(sponsors,member,[sponsorship(1),sponsorship(0)]),
   sample(sponsors,member,[sponsorship('1')]),
   sample(sponsors,member,[sponsorship(0)],{count:2}),
@@ -140,6 +149,14 @@ test('each list verifies only its inputs and reads exactly two ranges per page',
   assert.equal((await read(onBill)).rows[1].conflict_count,1);
   assert.deepEqual((await read(referred)).rows,[referral]);
   assert.equal(ranges.length,8);
+});
+test('keep uppercase House dates and evidence with missing bill details',async t=>{
+  const {read}=setup(t);
+  assert.deepEqual((await read(housePosition)).rows[0].roll,house);
+  assert.deepEqual((await read(houseDetail)).rows,[house]);
+  assert.equal((await read(houseBill)).rows[0].vote_date,house.vote_date);
+  assert.equal((await read(noTitleSponsor)).rows[0].sponsorship_withdrawn_date,'2025-05-01');
+  assert.equal((await read(noTitleReferral)).rows[0].bill_id,measure);
 });
 test('preserve numeric order, BIGINT identities, withdrawals and explicit zero',async t=>{
   const {read}=setup(t);

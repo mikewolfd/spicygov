@@ -34,10 +34,6 @@ def bind(db, sources, paths):
                    WHERE r.vote_id IS NULL OR r.vote_date IS DISTINCT FROM m.vote_date OR r.chamber IS DISTINCT FROM m.chamber
                    OR r.roll_number IS DISTINCT FROM m.roll_number""").fetchall()[0][0]:
         raise ValueError('Position does not match a single consistent roll')
-    for table in ('bill_committees','bill_cosponsors','roll_call_votes'):
-        if db.execute(f"""SELECT count(*) FROM {table} ANTI JOIN congress_bills USING (bill_id)
-                           WHERE nullif(trim(bill_id),'') IS NOT NULL""").fetchall()[0][0]:
-            raise ValueError('Missing selected bill for '+table)
 
 def snapshots(db):
     db.execute("""CREATE TEMP TABLE rolls AS
@@ -65,10 +61,10 @@ ORDER = 'r.vote_day::date DESC NULLS LAST, r.stamp DESC NULLS LAST, r.roll_numbe
 LISTS = {
  'member_votes.bioguide_id':('members','member_votes','m JOIN rolls r USING(vote_id)',
    'struct_pack(bioguide_id:=m.bioguide_id,member_key:=m.member_key,vote_id:=m.vote_id,position:=m.position,vote_date:=m.vote_date,roll:=r.info)',ORDER+',m.member_key'),
- 'bill_cosponsors.bioguide_id':('members','bill_cosponsors','m JOIN congress_bills b USING(bill_id)',
+ 'bill_cosponsors.bioguide_id':('members','bill_cosponsors','m LEFT JOIN congress_bills b USING(bill_id)',
    'struct_pack(bioguide_id:=m.bioguide_id,bill_id:=m.bill_id,cosponsor_index:=m.cosponsor_index,sponsorship_date:=m.sponsorship_date,sponsorship_withdrawn_date:=m.sponsorship_withdrawn_date,bill_title:=b.title)',
    "nullif(m.sponsorship_date,'')::date DESC NULLS LAST,m.bill_id,m.cosponsor_index"),
- 'bill_committees.system_code':('committees','bill_committees','m JOIN congress_bills b USING(bill_id)',
+ 'bill_committees.system_code':('committees','bill_committees','m LEFT JOIN congress_bills b USING(bill_id)',
    'struct_pack(system_code:=m.system_code,bill_id:=m.bill_id,chamber:=m.chamber,bill_title:=b.title,introduced_date:=b.introduced_date)',
    "nullif(b.introduced_date,'')::date DESC NULLS LAST,m.bill_id"),
  'roll_call_votes.bill_id':('congress_bills','rolls','r','r.info',ORDER),
@@ -86,11 +82,19 @@ def pages(db, name, stats, sample=False):
     ids = db.execute(f"""SELECT {key},coalesce(n,0) FROM {parent}
       LEFT JOIN (SELECT {key},count(*) n FROM {child} GROUP BY 1) USING({key})
       {condition} ORDER BY to_json(['string:'||{key},'number:0'])::VARCHAR""").fetchall()
-    if not ids:
+    # The last bill may disappear while rolls, referrals and cosponsorships still refer to it.
+    # The index writer can represent a verified empty bill directory.
+    if not ids and parent!='congress_bills':
         raise ValueError('Missing parent')
     stats.update(parents=len(ids), assigned=sum(n for _,n in ids), pages=sum(max(1,(n+9)//10) for _,n in ids))
     if not sample:
-        stats['unassigned']=db.execute(f'SELECT count(*) FROM {child} ANTI JOIN {parent} USING ({key})').fetchall()[0][0]
+        unassigned, blank = db.execute(f"""SELECT count(*), count(*) FILTER (WHERE nullif(trim({key}),'') IS NULL)
+            FROM {child} ANTI JOIN {parent} USING ({key})""").fetchone()
+        stats.update(unassigned=unassigned, blank_keys=blank, missing_parents=unassigned-blank)
+        # Bill IDs are required child keys here. Missing titles do not unassign these rows.
+        if child in ('bill_cosponsors','bill_committees'):
+            stats['missing_bills']=db.execute(f"""SELECT count(*) FROM {child}
+                ANTI JOIN congress_bills USING (bill_id)""").fetchone()[0]
         if stats['assigned']+stats['unassigned']!=db.execute('SELECT count(*) FROM '+child).fetchall()[0][0]:
             raise ValueError('Unaccounted source rows')
     # End every chunk on a parent boundary. Materialize at most one chunk of repeated titles.
