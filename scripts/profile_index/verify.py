@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["duckdb==2.0.1", "pyarrow==23.0.0"]
+# dependencies = ["duckdb==2.0.1", "pyarrow==23.0.0", "numpy==2.4.1"]
 # ///
 """Compare a v6 table against every row of its externally pinned local Parquet inputs.
 

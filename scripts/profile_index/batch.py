@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["duckdb==2.0.1", "pyarrow==23.0.0"]
+# dependencies = ["duckdb==2.0.1", "pyarrow==23.0.0", "numpy==2.4.1"]
 # ///
 """Build and independently verify selected profile tables from local public files."""
 import argparse
