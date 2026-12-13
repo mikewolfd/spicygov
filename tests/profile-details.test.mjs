@@ -82,3 +82,10 @@ test('selected obligations, overall obligations and registrations are reported s
   const long='Recommendation '.repeat(60).trim();
   assert.equal(details('gao_recommendations',{recommendation:long}).Recommendation,long);
 });
+
+test('lobbying issues preserve the whole filing, the reporting period and dollar estimates',()=>{
+  const result=details('lobbying_issue_financial_observations',{expenses:'3520000.000000',period_start:'2025-01-01',period_end:'2025-03-31'});
+  assert.equal(result.Period,'2025-01-01 – 2025-03-31');
+  assert.match(result['Estimated filing expenses'],/^\$3,520,000/);
+  assert.equal(details('lobbying_issue_financial_observations',{period_start:'2025-01-01'})['Period start'],'2025-01-01');
+});

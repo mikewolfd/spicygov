@@ -24,6 +24,15 @@ export function surveyValue(raw: unknown, status: unknown, income: boolean, marg
 // Prefer the decision, value, or time period over ingestion order. Only rank
 // columns from this row. For example, a panel member is not an opinion author.
 const priority = new Map(Object.entries({
+  cbo_eval_actuals: 'actual_value_billions gdp_billions actuals_pct_gdp excluded_from_error_analysis',
+  cbo_eval_baselines: 'projected_value_billions projected_year_number spring_flag winter_flag',
+  cbo_eval_baseline_changes: 'change_value_billions change_category',
+  fec_committees: 'committee_type_full designation_full party_full state treasurer_name last_file_date',
+  fec_committee_history: 'connected_organization_name state treasurer_name committee_type party filing_frequency',
+  fec_legal_events: 'event_type event_date_raw date_precision description respondent_name actor_name',
+  fec_legal_matters: 'matter_type status description current_state_status',
+  fec_audit_findings: 'finding_status category_name primary_category_name disposition amount_raw currency',
+  federal_register_documents: 'action effective_on comments_close_on signing_date significant',
   congress_sessions: 'begins adjourned adjournment_status disagreement_kind correction_reason',
   court_dockets: 'court docket_number date_filed date_terminated nature_of_suit jurisdiction_type',
   court_opinions: 'opinion_type author_str per_curiam author_id page_count cluster_id',
@@ -53,6 +62,10 @@ const priority = new Map(Object.entries({
 }).map(([id,fields])=>[id,fields.split(' ')]));
 
 const labels = new Map(Object.entries({
+  actual_value_billions:'Actual (billion USD)', gdp_billions:'GDP (billion USD)', actuals_pct_gdp:'Share of GDP (%)',
+  projected_value_billions:'Forecast (billion USD)',change_value_billions:'Forecast change (billion USD)',
+  committee_type_full:'Committee type', party_full:'Party', designation_full:'Designation',
+  event_date_raw:'Event date', native_identifier:'Section identifier',
   value_raw:'Reported value', amount_raw:'Reported amount', income_amount:'Reported income',
   office_state:'State', office_district:'District', redacted:'Redacted', date_filed:'Filed',
   date_filed_is_approximate:'Approximate filing date', author_str:'Author as listed',
@@ -111,10 +124,11 @@ function generalDetails(table:Dataset,row:Row):Detail[] {
     !/^(system_code|committee_system_code|captured_at|processed_at|capture_id|snapshot_id|source_record_id|collection_id|definition_set_id|source_generation|ingest_source)$/.test(k))
     .sort((a,b)=>rank(a)-rank(b)).flatMap(k=>{
       const value = scalar(row[k]);
-      if (!value || value.length>220 || opaqueIdentifier(value) || /^https?:\/\//i.test(value)) return [];
+      const narrative=['action','description','title'].includes(k);
+      if (!value || value.length>(narrative ? 4096 : 220) || (k!=='native_identifier' && opaqueIdentifier(value)) || /^https?:\/\//i.test(value)) return [];
       if (k==='state' && scalar(row.state_display)) return [];
       const label = labels.get(k) ?? pretty(k).replace(/ id$/, ' ID').replace(/ usd$/, ' (USD)');
-      return [{label,value}];
+      return [{label,value:['event_type','matter_type','finding_status','current_state_status'].includes(k) ? pretty(value) : value}];
     });
 }
 
@@ -240,10 +254,11 @@ export function profileDetails(table:Dataset,row:Row):Detail[] {
     }
     case 'lobbying_issue_financial_observations':
       add('Issue code',row.issue_code);
-      add('Period',range(row.period_start,row.period_end));
+      if (row.period_start && !row.period_end) add('Period start',row.period_start);
+      else add('Period',range(row.period_start,row.period_end));
       add('Scope','Amounts cover the whole filing. Issues can overlap, so totals cannot be added across issues.');
-      add('Filing income',row.income);
-      add('Filing expenses',row.expenses);
+      add('Estimated filing income',money(row.income));
+      add('Estimated filing expenses',money(row.expenses));
       break;
     case 'gao_recommendations':
       add('Recommendation',row.recommendation);

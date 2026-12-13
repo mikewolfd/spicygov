@@ -1,3 +1,5 @@
+import {profileDetails} from '../../lib/profile-details';
+import { VoteDetails, voteInfo } from './vote';
 import { useState } from 'react';
 import { ArrowUpRight, BookOpen, Check, Link2 } from 'lucide-react';
 import { count, pretty, publicationDate, tableMetadataMessage, type Dataset, type Filter, type Row } from '../../lib/catalog';
@@ -12,7 +14,7 @@ import {displayFilter,legacyCboTable} from '../../lib/profile-key-rules';
 import { profileForRow, profileRoute } from '../../lib/profile-keys';
 import type { ProfileViewProps } from '../../lib/profile-types';
 import { ScoreProvider, ScorecardSummary } from './scorecard-results';
-import { opaqueIdentifier, chamber, committeeRole, joined, ProfileLink, RecordLink, recordTitle, registrationSummary, relatedHref, technicalKey, text } from './record-links';
+import { opaqueIdentifier, chamber, committeeRole, joined, ProfileLink, RecordLink, recordTitle, relatedHref, technicalKey, text } from './record-links';
 
 function publicationLabel(date: unknown) {
   return (validDate(date) ? 'Published ' : '') + publicationDate(date);
@@ -204,7 +206,7 @@ function Connections(props: ProfileViewProps) {
               href={makeHref({id:active.table.id,view:'records',cursor:0,filters:active.filters})}>
               View matching source records</ProfileLink>
           </p>}
-          <ul>{page.rows.map((row,i) => <RecordLink key={i} row={row} table={active.table} linkable={unverified ? false : links?.[i]} origin={props.table?.id} collection={collection} onNavigate={onNavigate}/>)}</ul>
+          <ul>{page.rows.map((row,i) => <RecordLink key={i} row={row} table={active.table} dashboard={page.dashboard} linkable={unverified ? false : links?.[i]} origin={props.table?.id} collection={collection} onNavigate={onNavigate}/>)}</ul>
           {!page.rows.length && <p role="status">{!page.done ? 'No matches in this part of the publication.' :
             page.hasPrevious ? 'No matches on this last page.' : 'No matching records in this publication.'}</p>}
           {(page.hasPrevious || !page.done) && <div className="profile-pages">
@@ -230,10 +232,7 @@ function Evidence({table, keys, detail, onNavigate}: {table: Dataset; keys: Filt
   </details>;
 }
 
-function facts(table: Dataset, row: Row): Row {
-  if (table.id === 'sam_entities') return {
-    name: row.legal_business_name, state: row.state, registration: registrationSummary(row),
-  };
+function facts(table: Dataset, row: Row): Row | undefined {
   if (table.id === 'committee_assignments') return {
     committee: row.committee_name, chamber: row.chamber, position: committeeRole(row),
   };
@@ -247,24 +246,9 @@ function facts(table: Dataset, row: Row): Row {
   if (table.id === 'committee_meetings') return {
     status: row.meeting_status, date: row.meeting_date, location: row.location_building, type: row.meeting_type,
   };
-  if (table.id === 'lobbying_filings') return {
-    client_id: text(row.client_name).trim() ? undefined : row.client_id,
-    registrant_id: text(row.registrant_name).trim() ? undefined : row.registrant_id,
-    reported_income: row.income, reported_expenses: row.expenses, posted: row.dt_posted,
-  };
-  if (table.id === 'roll_call_votes') return {
-    result: row.result, date: row.vote_date || row.vote_day, question: row.vote_question_text || row.question,
-    description: row.vote_desc, ...(row.conflict_count ? {reported_conflicts:row.conflict_count} : {}),
-  };
   if (table.id === 'member_votes') return {
     position: row.position, date: row.vote_date, state: row.state, party: row.party,
   };
-  // The source record retains tracking fields. Lead with the available facts even
-  // when the physical schema starts with identifiers and capture metadata.
-  return Object.fromEntries(Object.entries(row).filter(([name]) =>
-    !technicalKey(name) && !/_(key|index|json|url|path|sha)$/.test(name) &&
-    !['system_code','committee_system_code','captured_at','processed_at','capture_id','snapshot_id','source_record_id'].includes(name))
-    .sort(([a],[b]) => Number(a.endsWith('_id')) - Number(b.endsWith('_id'))));
 }
 
 // A narrow prepared row may describe a measurement without containing its value.
@@ -278,7 +262,13 @@ const missingOutcomes:Record<string,[string,string]> = {
 };
 
 function ProfileFacts({table,row,heading}: {table: Dataset; row: Row; heading: string}) {
-  const items = Object.entries(facts(table,row)).filter(([k,v]) => v != null && v !== heading && v !== '' &&
+  const custom=facts(table,row);
+  if (!custom) {
+    const details=profileDetails(table,row).filter(f=>f.value!==heading).slice(0,6);
+    return details.length ? <dl className="profile-facts">{details.map(({label,value})=>
+      <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl> : null;
+  }
+  const items = Object.entries(custom).filter(([k,v]) => v != null && v !== heading && v !== '' &&
     !table.recordIdentity?.columns.includes(k) && typeof v !== 'object' && String(v).length <= 220 &&
     (!/(?:_id|_code)$/.test(k) || !opaqueIdentifier(String(v)))).slice(0,6);
   if (!items.length) return null;
@@ -311,8 +301,11 @@ export function ProfileView(props: ProfileViewProps) {
   const session = row && !grouped && table.id === 'congress_sessions' && row.congress != null && row.session != null;
   const datedStatus = !grouped && row && ((table.id === 'members' && row.roster === 'current') ||
     (table.id === 'committees' && row.is_current != null));
-  const heading = session ? 'Congress ' + text(row.congress) + ' · Session ' + text(row.session) :
-    row && !grouped ? recordTitle(table,row) : table.label;
+  const vote=row && !grouped && (table.id==='roll_call_votes' || table.id==='member_votes') ? voteInfo(row,props.roll) : undefined;
+  const subjects=['Budget item','Judge','Subject','Recipient','Primary names on list','Ballot entry','Office','Statement line','Item','Docket','Publisher','Bill','Component'];
+  const contextTitle=subjects.map(label=>props.contextFacts?.find(f=>f.label===label)?.value).find(Boolean);
+  const heading = contextTitle || (vote && table.id==='roll_call_votes' ? vote.action : session ? 'Congress ' + text(row.congress) + ' · Session ' + text(row.session) :
+    row && !grouped ? recordTitle(table,row) : table.label);
   const resolved = legacy && row && profileForRow(table,row);
   const exact = resolved && resolved.kind === 'profile' ? resolved : route;
   const byline = session ? [] : exact.filters.flatMap(f => {
@@ -322,7 +315,7 @@ export function ProfileView(props: ProfileViewProps) {
       return label === f.value || heading === label || heading.startsWith(label + ' to ') ? [] : [label];
     }
     const citation = measureReference(f);
-    if (citation) return [citation];
+    if (citation) return heading===citation ? [] : [citation];
     if (!grouped && ['event_id','system_code','bioguide_id','amendment_id','source_record_id'].includes(f.column)) return [];
     const label = pretty(f.column).replace(/ id$/, ' ID') + ' ' + displayFilter(f);
     return heading.toLowerCase().includes(label.toLowerCase()) ? [] : [label];
@@ -347,9 +340,16 @@ export function ProfileView(props: ProfileViewProps) {
         <CboObservation table={table} row={row}/> :
       <><h1 className={heading.length > 80 ? "profile-long-title" : undefined}>{heading}</h1>
         {byline.length > 0 && <p className="profile-byline">{byline.join(' · ')}</p>}
-        {row && !grouped && <ProfileFacts table={table} row={row} heading={heading}/>}
+        {row && !grouped && !props.contextFacts?.length && table.id!=='roll_call_votes' && <ProfileFacts table={table} row={row} heading={heading}/>}
       </>}
-    {row && !grouped && outcome && !Object.hasOwn(row,outcome[0]) && table.columns.some(c=>c.name===outcome[0]) &&
+    {row && vote && <>
+      {table.id==='member_votes' && vote.action!==vote.reference && <h2>{vote.action}</h2>}
+      <VoteDetails collection={props.collection} row={row} roll={props.roll} onNavigate={onNavigate} showReference={false}/>
+    </>}
+    {props.supplementError && <p role="status">{props.supplementError}</p>}
+    {!!props.contextFacts?.length && <dl className="profile-facts">{props.contextFacts.filter(f=>isScore || f.value!==heading).map(({label,value},i)=>
+      <div key={i}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
+    {row && !grouped && !props.contextFacts?.length && outcome && !Object.hasOwn(row,outcome[0]) && table.columns.some(c=>c.name===outcome[0]) &&
       <p className="profile-muted"><ProfileLink href={detail} onNavigate={onNavigate}>{outcome[1]} in the full record</ProfileLink></p>}
     {datedStatus && <p className="profile-muted">{publicationLabel(table.published)}</p>}
     {tableMetadataMessage(table.metadataState) && <p className="profile-muted">{tableMetadataMessage(table.metadataState)}</p>}

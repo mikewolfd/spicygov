@@ -75,3 +75,9 @@ test('unverified calendar versions, unsupported filters, invalid terms and stale
     {term_start:'2015-01-06T00:00:00Z'}, {term_end:ernst.term_start}, {term_end:'2012-01-01'}])
     refused(collection.tables,patch);
 });
+
+test('newer roster data with a verified compatible schema can still use the exact session calendar',()=>{
+  const refreshed={...terms,metadataState:'older-publication',columns:[...terms.columns,
+    ...['term_start','term_end','term_type'].map(name=>({name,type:'VARCHAR'}))]};
+  assert.deepEqual(numbers(serviceCongresses({tables:[refreshed,sessions]},ernst)),[114,115,116]);
+});

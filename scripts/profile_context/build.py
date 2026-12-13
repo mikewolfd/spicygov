@@ -37,7 +37,7 @@ def bind(db, table, files):
     return digest("".join(hashes).encode())
 
 
-def prepare(db, rule, table):
+def prepare(db, rule, table, *, same_record=False):
     keys = table["recordIdentity"]["columns"]
     source = table["id"]
     if not keys or any(not re.fullmatch("[a-z0-9_]+", k) for k in keys):
@@ -58,8 +58,8 @@ def prepare(db, rule, table):
     db.execute(f"""CREATE OR REPLACE TEMP TABLE matched AS
         WITH details AS (SELECT {selected_keys}, list_filter([{facts}],lambda f:f.value IS NOT NULL) AS facts
                          FROM {rule.joins})
-        SELECT CASE WHEN ({valid}) AND len(facts) BETWEEN 1 AND 16 AND
-                 list_bool_and(list_transform(facts,lambda f:strlen(f.value)<=4096))
+        SELECT CASE WHEN ({valid}) AND len(facts) BETWEEN {0 if same_record else 1} AND 16 AND
+                 (len(facts)=0 OR list_bool_and(list_transform(facts,lambda f:strlen(f.value)<=4096)))
                  THEN {key} ELSE error('Invalid dashboard facts or key') END AS key,
                json_object('facts',facts)::varchar AS payload
         FROM details""")
@@ -100,7 +100,7 @@ def build(catalog, paths, output, selected=None):
                         stamps.update({Path(p): Path(p).stat() for p in paths[name]})
                         dependencies[name] = bind(db, tables[name], paths[name])
                 deps = {name: dependencies[name] for name in sorted(names)}
-                keys = prepare(db, rule, tables[source])
+                keys = prepare(db, rule, tables[source], same_record=names == {source})
                 targets = [source]
                 if source == "scorecard_action_comparisons":
                     # Reuse the exact comparison key on item results. Absent comparisons
@@ -132,5 +132,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ("catalog", "paths", "output"):
         parser.add_argument(arg, type=Path)
+    parser.add_argument('--with-fields', action='store_true', help='Include the additional same-record fields')
     args = parser.parse_args()
-    print(json.dumps(build(json.loads(args.catalog.read_bytes()), json.loads(args.paths.read_bytes()), args.output)))
+    selected = None
+    if args.with_fields:
+        fields = runpy.run_path(str(HERE / 'fields.py'))
+        selected = [*rules(), *fields['additional_fields'](), *fields['linked_fields']()]
+    print(json.dumps(build(json.loads(args.catalog.read_bytes()), json.loads(args.paths.read_bytes()), args.output, selected)))

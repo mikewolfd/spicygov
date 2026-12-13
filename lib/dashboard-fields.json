@@ -1,0 +1,157 @@
+{
+  "census_acs_congressional_district_observations": [
+    "unit",
+    "estimate_raw",
+    "margin_raw",
+    "estimate_status",
+    "margin_status",
+    "dataset",
+    "estimate"
+  ],
+  "cms_medicaid_drug_spending": [
+    "total_spending_usd",
+    "claims",
+    "value_statuses_json",
+    "outlier_flag_raw",
+    "aggregation_level"
+  ],
+  "cms_part_b_drug_spending": [
+    "total_spending_usd",
+    "claims",
+    "value_statuses_json",
+    "outlier_flag_raw"
+  ],
+  "cms_part_d_drug_spending": [
+    "total_spending_usd",
+    "claims",
+    "value_statuses_json",
+    "outlier_flag_raw",
+    "aggregation_level"
+  ],
+  "fec_outside_spending_profiles": [
+    "candidate_name",
+    "support_oppose",
+    "period_start",
+    "period_end",
+    "amount_basis",
+    "election_basis",
+    "total",
+    "coverage_note",
+    "reported_spender_count",
+    "unknown_spender_rows"
+  ],
+  "lobbying_quarterly_profiles": [
+    "filing_year",
+    "period_start",
+    "period_end",
+    "selection_status",
+    "selection_reason",
+    "income",
+    "income_status",
+    "expenses",
+    "expenses_status",
+    "expenses_method",
+    "coverage_status",
+    "amount_basis",
+    "amendment_count"
+  ],
+  "sec_reported_facts": [
+    "value_text",
+    "value_status",
+    "period_kind",
+    "period_start",
+    "period_end",
+    "form",
+    "is_amendment",
+    "filed_date",
+    "fiscal_period"
+  ],
+  "gao_recommendations": [
+    "recommendation",
+    "agency",
+    "status_as_of",
+    "priority"
+  ],
+  "usaspending_awards": [
+    "selected_fy_obligations",
+    "publisher_overall_award_obligated_amount",
+    "publisher_overall_award_outlayed_amount",
+    "first_selected_action_date",
+    "last_selected_action_date"
+  ],
+  "cbo_eval_actuals": [
+    "actual_value_billions",
+    "gdp_billions",
+    "actuals_pct_gdp",
+    "excluded_from_error_analysis"
+  ],
+  "cbo_eval_baselines": [
+    "projected_value_billions"
+  ],
+  "cbo_eval_baseline_changes": [
+    "change_value_billions"
+  ],
+  "lobbying_issue_financial_observations": [
+    "period_start",
+    "period_end",
+    "income",
+    "expenses",
+    "amount_basis"
+  ],
+  "fec_committees": [
+    "committee_type_full",
+    "party_full",
+    "designation_full",
+    "state",
+    "treasurer_name",
+    "first_file_date",
+    "last_file_date"
+  ],
+  "fec_committee_history": [
+    "connected_organization_name",
+    "committee_type",
+    "party",
+    "state",
+    "treasurer_name",
+    "filing_frequency"
+  ],
+  "fec_legal_events": [
+    "event_type",
+    "event_date_raw",
+    "date_precision",
+    "description",
+    "respondent_name",
+    "actor_name",
+    "amount_raw",
+    "currency",
+    "amount_status"
+  ],
+  "fec_legal_matters": [
+    "matter_type",
+    "title",
+    "description",
+    "status",
+    "current_state_status"
+  ],
+  "fec_audit_findings": [
+    "finding_kind",
+    "finding_status",
+    "category_name",
+    "primary_category_name",
+    "disposition",
+    "amount_raw",
+    "currency",
+    "amount_status"
+  ],
+  "federal_register_documents": [
+    "title",
+    "action",
+    "comments_close_on",
+    "effective_on",
+    "signing_date",
+    "significant"
+  ],
+  "uscode_edition_sections": [
+    "native_identifier"
+  ]
+}

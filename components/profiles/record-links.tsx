@@ -1,3 +1,7 @@
+import { technicalKey, opaqueIdentifier, registrationSummary } from '../../lib/profile-details';
+export { technicalKey, opaqueIdentifier, registrationSummary };
+import { serviceCongresses } from '../../lib/profile-calendar';
+import { VoteDetails, voteInfo } from './vote';
 import { scorecardItemTitle } from '../../lib/scorecard-results';
 import { ProfileLink } from './profile-link';
 import { ScorecardRow, resultTables } from './scorecard-results';
@@ -28,20 +32,6 @@ export function committeeRole(row: Row) {
   return joined(note, position && basis ? position + ' (' + basis + ')' : position);
 }
 
-export function registrationSummary(row: Row) {
-  return joined(row.registration_status ? 'Reported status ' + row.registration_status : '',
-    row.registration_date ? 'Registered ' + row.registration_date : '',
-    row.registration_expiration_date ? 'Expiration ' + row.registration_expiration_date : '');
-}
-
-export function opaqueIdentifier(value:string) {
-  return /sha256:|%[0-9a-f]{2}|[a-f0-9]{32}|\b[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/i.test(value);
-}
-
-export function technicalKey(column: string) {
-  return /(?:^|_)(?:sha256|hash|digest|checksum|uuid)$/.test(column) || column === 'publisher_member_key';
-}
-
 const firstLabel = (...items: unknown[]) =>
   items.find((v): v is string => typeof v === 'string' && !!v.trim())?.trim() ?? '';
 
@@ -65,6 +55,9 @@ export function recordTitle(table: Dataset, row: Row) {
       title = [row.prefix,row.first,row.last].filter(Boolean).join(' '); break;
     case 'administration_policy_bill_links':
       title = billNumber(row.bill_id) || firstLabel(row.bill); break;
+    case 'fec_audit_findings': title=firstLabel(row.category_name,row.primary_category_name); break;
+    case 'fec_legal_events': title=joined(pretty(firstLabel(row.event_type)),row.event_date_raw); break;
+    case 'uscode_edition_sections': title=firstLabel(row.native_identifier) ? 'Section '+text(row.native_identifier) : ''; break;
     case 'gao_recommendations':
       title = joined(row.publication_title,row.status); break;
     case 'fjc_judges': title = [row.first_name, row.last_name].filter(Boolean).join(' '); break;
@@ -120,16 +113,21 @@ export function recordTitle(table: Dataset, row: Row) {
   return joined(table.label,...context);
 }
 
-export function RecordLink({table, row, collection, onNavigate, origin, linkable = true}: {
-  table: Dataset; row: Row; collection: Collection; onNavigate: NavigateProfile; origin?: string; linkable?: boolean;
+export function RecordLink({table, row, collection, onNavigate, origin, dashboard = false, linkable = true}: {
+  table: Dataset; row: Row; collection: Collection; onNavigate: NavigateProfile; origin?: string; dashboard?: boolean; linkable?: boolean;
 }) {
   const local = linkable && profileForRow(table, row);
   const evidence = local && local.kind === 'profile' ? local.href : undefined;
   if (resultTables.has(table.id)) return <ScorecardRow origin={origin} table={table} row={row} collection={collection} evidence={evidence} onNavigate={onNavigate}/>;
+  const service=evidence && table.id==='member_terms' ? serviceCongresses(collection,row) : undefined;
+  const isVote=table.id==='roll_call_votes' || (table.id==='member_votes' && origin!=='roll_call_votes');
+  const roll=dashboard && evidence && isVote ? (table.id==='member_votes' ? row.roll as Row : row) : undefined;
+  const billTitle=dashboard && evidence ? firstLabel(row.bill_title) : '';
   let title = '', subtitle = '', action = '';
   let subject: string | undefined;
   let measure: string | undefined;
   function reference(parent: string, field: string) {
+    if (dashboard && parent==='congress_bills' && !billTitle) return;
     return evidence && relatedHref(collection, table, row, parent, field);
   }
   switch (table.id) {
@@ -143,7 +141,7 @@ export function RecordLink({table, row, collection, onNavigate, origin, linkable
       break;
     case 'bill_cosponsors': {
       const fromBill = origin === 'congress_bills';
-      title = fromBill ? firstLabel(row.full_name,row.bioguide_id) : billNumber(row.bill_id);
+      title = fromBill ? firstLabel(row.full_name,row.bioguide_id) : joined(billNumber(row.bill_id),billTitle);
       subject = fromBill ? reference('members','bioguide_id') : reference('congress_bills','bill_id');
       action = 'View cosponsorship';
       subtitle = joined(row.sponsorship_date, row.sponsorship_withdrawn_date ? 'Withdrawn ' + row.sponsorship_withdrawn_date : '');
@@ -164,10 +162,10 @@ export function RecordLink({table, row, collection, onNavigate, origin, linkable
       break;
     case 'bill_committees': {
       const fromCommittee = origin === 'committees';
-      title = fromCommittee ? billNumber(row.bill_id) : firstLabel(row.name,row.system_code);
+      title = fromCommittee ? joined(billNumber(row.bill_id),billTitle) : firstLabel(row.name,row.system_code);
       subject = fromCommittee ? reference('congress_bills','bill_id') : reference('committees','system_code');
       action = 'View referral';
-      subtitle = text(row.chamber);
+      subtitle = joined(row.chamber, fromCommittee && row.introduced_date ? 'Introduced '+row.introduced_date : '');
       break;
     }
     case 'committees':
@@ -187,13 +185,13 @@ export function RecordLink({table, row, collection, onNavigate, origin, linkable
     }
     case 'member_votes': {
       const fromRoll = origin === 'roll_call_votes';
-      title = fromRoll ? firstLabel(row.member_name,row.bioguide_id,row.member_key) : joined(row.position,row.vote_id);
+      title = fromRoll ? firstLabel(row.member_name,row.bioguide_id,row.member_key) : joined(row.position,voteInfo(row,roll).action);
       subject = fromRoll ? reference('members','bioguide_id') : reference('roll_call_votes','vote_id');
       action = 'View member vote';
-      subtitle = joined(fromRoll ? row.position : '', row.vote_date);
+      subtitle = fromRoll ? joined(row.position,row.vote_date) : '';
       break;
     }
-    case 'roll_call_votes': subtitle = joined(row.result,row.vote_date,row.vote_id); break;
+    case 'roll_call_votes': title = voteInfo(row,roll).action; break;
     case 'scorecard_members': subtitle = joined(row.chamber_text,row.state,row.party); break;
     case 'scorecard_items': subtitle = joined(row.item_kind_text,row.chamber_text,row.item_date_text,
       row.publisher_position_text ? 'Publisher position ' + row.publisher_position_text : ''); break;
@@ -217,6 +215,10 @@ export function RecordLink({table, row, collection, onNavigate, origin, linkable
   const href = subject || evidence;
   return <li>
     {href ? <ProfileLink href={href} onNavigate={onNavigate}>{title}</ProfileLink> : title}
+    {isVote && <VoteDetails collection={collection} row={row} roll={roll} onNavigate={onNavigate}/>}
+    {service && service.links.length>0 && <p>{service.links.map(({href,label},i)=>
+      <span key={href}>{i>0 && ' · '}<ProfileLink href={href} onNavigate={onNavigate}>{label}</ProfileLink></span>)}</p>}
+    {service?.note && <p className="profile-muted">{service.note}</p>}
     {subtitle && <p>{subtitle}</p>}
     {subject && evidence && <p><ProfileLink href={evidence} onNavigate={onNavigate}>{action}</ProfileLink></p>}
     {measure && <p><ProfileLink href={measure} onNavigate={onNavigate}>View {billNumber(row.amended_bill_id)}</ProfileLink></p>}

@@ -9,7 +9,12 @@ const plural = new Intl.PluralRules('en',{type:'ordinal'});
 const suffix:Record<string,string> = {one:'st',two:'nd',few:'rd'};
 
 function current(table: Dataset | undefined, first: string, second: string): table is Dataset {
-  return table?.metadataState==='current' && profileDisposition(table).kind==='record' &&
+  // A refreshed roster can be published ahead of its compatible descriptions.
+  // The calendar itself must still be current and match the complete digest.
+  return !!table && (table.metadataState==='current' || (table.id==='member_terms' &&
+    table.metadataState==='older-publication' && ['term_type','term_start','term_end'].every(name=>
+      table.columns.some(c=>c.name===name && c.type==='VARCHAR')))) &&
+    profileDisposition(table).kind==='record' &&
     table.recordIdentity?.columns.length===2 && table.recordIdentity.columns[0]===first &&
     table.recordIdentity.columns[1]===second;
 }

@@ -1,3 +1,5 @@
+import { dashboardListId, readDashboardPage } from '../lib/prepared-lists';
+import { useDashboardContext } from './profiles/dashboard-context';
 import { useEffect, useRef, useState } from 'react';
 import { PublicationChanged } from '../lib/prepared-objects';
 import { currentSources, readPreparedPage } from '../lib/prepared-tables';
@@ -7,7 +9,8 @@ import type { ProfilePageProps, SectionPage } from '../lib/profile-types';
 import type { Dataset } from '../lib/catalog';
 
 // A prepared cursor is a page number. A worker cursor is a physical row offset.
-type Position = {cursor: number; previous: number[]; pinned?: Dataset; prepared?: {count:number; etag:string}};
+type Position = {cursor: number; previous: number[]; pinned?: Dataset; dashboardCount?: number; prepared?: {count:number; etag:string}};
+const listPin=import.meta.env?.VITE_DASHBOARD_LISTS;
 const start: Position = {cursor: 0, previous: []};
 
 function withVersion(table: Dataset, etag: string): Dataset {
@@ -35,7 +38,10 @@ export function ProfilePage(props: ProfilePageProps) {
   const relatedVersion = target && expected !== undefined ? props.preparedTable?.etags?.[target.table.id] : undefined;
   const parentVersion = table && relatedVersion ? props.preparedTable?.etags?.[table.id] : undefined;
   const indexed = props.preparedTable?.indexedSource;
-  const identity = JSON.stringify([indexed?.members.map(m => m.etag), manifest, expected, parentVersion, relatedVersion, previewVersion, 'href' in route && route.href, table?.artifactDigest, target && sectionBinding(target)]);
+  const list = listPin && table && target && route.kind==='profile' && dashboardListId(table,target);
+  const binding = list && JSON.stringify([listPin,list,sectionBinding(target!),table?.artifactDigest]);
+  const supplement=useDashboardContext(props,ready,listPin);
+  const identity = JSON.stringify([binding,indexed?.members.map(m => m.etag), manifest, expected, parentVersion, relatedVersion, previewVersion, 'href' in route && route.href, table?.artifactDigest, target && sectionBinding(target)]);
   // Invalidate only the result and cursor. Keep the section controls mounted for keyboard users.
   const [requestPosition, setPosition] = useState({identity, position: start});
   const position = requestPosition.identity === identity ? requestPosition.position : start;
@@ -66,7 +72,35 @@ export function ProfilePage(props: ProfilePageProps) {
     show(empty);
     const read = async () => {
       let scan = position;
-      if (manifest && !position.pinned) {
+      if (binding && table && !position.pinned && !position.prepared && route.kind==='profile') {
+        // History stores no rows, scanner offsets or trusted counts. Recheck the
+        // requested page against this release, parent, section and live sources.
+        const saved=window.history.state?.profileSection;
+        const resume=position===start && saved?.href===route.href && saved?.id===target.id &&
+          saved?.binding===binding && Number.isSafeInteger(saved.page) && saved.page>0 &&
+          Number.isSafeInteger(saved.count) && saved.page*10<saved.count && saved.count<=target.table.rows;
+        const cursor=resume ? saved.page : position.cursor;
+        const value=target.filters[0].value;
+        const timeout=AbortSignal.any([signal,AbortSignal.timeout(1500)]);
+        const expired=new Promise<undefined>(resolve=>timeout.addEventListener('abort',()=>resolve(undefined),{once:true}));
+        const hit=await Promise.race([expired,readDashboardPage(collection,table,target,value,cursor,listPin,timeout)]);
+        if (signal.aborted) return;
+        const remember=(page?:number,count?:number)=>{
+          const profileSection={href:route.href,generation:table.artifactDigest,id:target.id,binding,page,count};
+          window.history.replaceState({...window.history.state,profileSection},'');
+        };
+        if (hit && (resume ? saved.count===hit.count : position.dashboardCount===undefined || position.dashboardCount===hit.count)
+            && (expected===undefined || expected===hit.count)) {
+          if (!hit.done) next.current={cursor:cursor+1,previous:[],dashboardCount:hit.count};
+          remember(cursor,hit.count);
+          return finish({...empty,...hit,status:'ready',dashboard:true,hasPrevious:cursor>0,
+            linkable:hit.rows.map(()=>true)});
+        }
+        remember();
+        scan=start;
+        empty={...empty,hasPrevious:false,restarted:true};
+        show(empty);
+      } else if (manifest && !position.pinned) {
         const timeout = AbortSignal.any([signal, AbortSignal.timeout(1500)]);
         const expired = new Promise<undefined>(resolve =>
           timeout.addEventListener('abort', () => resolve(undefined), {once:true}));
@@ -127,10 +161,14 @@ export function ProfilePage(props: ProfilePageProps) {
     }
   }
 
-  return <ProfileView {...props} sections={sections} page={page} onSelect={chooseSection}
+  return <ProfileView {...props} {...supplement} sections={sections} page={page} onSelect={chooseSection}
     onStopSection={() => cancel.current()} onRetrySection={() => move({...position})}
     onNext={() => {if (next.current) move(next.current);}}
     onPrevious={() => {
+      if (page?.dashboard && page.offset && page.count) {
+        move({cursor:page.offset/10-1,previous:[],dashboardCount:page.count});
+        return;
+      }
       const previous = position.previous.at(-1);
       if (previous !== undefined) move({cursor: previous, previous: position.previous.slice(0,-1),
         pinned: position.pinned, prepared: position.prepared});

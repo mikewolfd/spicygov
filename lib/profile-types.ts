@@ -37,12 +37,16 @@ export type SectionPage = {
   count?: number;
   offset?: number;
   linkable?: boolean[];
+  dashboard?: boolean;
   restarted?: boolean;
   error?: string;
   progress: number;
   hasPrevious: boolean;
 };
 export type ProfileViewProps = ProfilePageProps & {
+  roll?: Row;
+  contextFacts?: {label:string;value:string}[];
+  supplementError?: string;
   sections: ProfileSection[];
   page?: SectionPage;
   onSelect: (id: string) => void;

@@ -27,6 +27,10 @@ export function references(collection: Collection, table: Dataset, row: Row, cur
   const results = new Map<string,Reference>();
   function add(route: ProfileRoute | undefined, label: string, role: string, name = '') {
     if (!route || !('href' in route) || route.href === current || results.has(route.href)) return;
+    // The roll summary alone can link a verified, undisputed measure.
+    if (table.id==='roll_call_votes' && route.id==='congress_bills') return;
+    // The FEC workbook can assign the same ID and cycle to different people.
+    if (table.id==='fec_election_results' && route.id==='fec_candidate_history') return;
     // Labels describe a qualified destination. They never participate in matching.
     const citation = route.filters.length === 1 && measureReference(route.filters[0]);
     const key = route.filters.filter(f => !technicalKey(f.column) && !opaqueIdentifier(f.value)).map(displayFilter).join(' · ');

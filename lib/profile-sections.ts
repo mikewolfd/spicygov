@@ -113,6 +113,8 @@ export function profileSections(collection: Collection, route: ProfileRoute, row
     isIncomingJoin(join,source.id) && join.completeKey?.parent === true && complete(join.parent_columns) &&
     join.child_columns.length === key.size && new Set(join.child_columns).size === key.size);
   for (const join of incoming) {
+    // A workbook ID and cycle can point at a different person.
+    if (source.id==='fec_candidate_history' && join.child==='fec_election_results') continue;
     const table = byId.get(join.child);
     if (!table || supportingSection(table)) continue;
     const filters = connectionFilters(join, source.id, row);
