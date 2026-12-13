@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {build} from 'esbuild';
+import missingTargets from '../lib/profile-missing-targets.json' with { type: 'json' };
 
 const {outputFiles} = await build({
   entryPoints:['lib/profile-links.ts'],bundle:true,format:'esm',platform:'node',write:false,
@@ -86,5 +87,30 @@ test('UEIs and candidate IDs open groups, while complete registrations and cycle
     assert.deepEqual(links.field(row,companion),links.record(row));
     assert.equal(links.field({...row,[field]:'  '},field),undefined);
     assert.deepEqual(profileLinks(collection,source).field({reported:'000100'},'reported'),group);
+  }
+});
+
+test('suppress known missing targets only for the matching snapshot and keep exact assignments available', t => {
+  t.mock.method(globalThis,'fetch',() => assert.fail('Unexpected request'));
+  const assignments = dataset('committee_assignments',{congress:'VARCHAR',system_code:'VARCHAR',bioguide_id:'VARCHAR'});
+  const row = {congress:'119',system_code:'ssaf00',bioguide_id:'E000295'};
+  for (const {table,column,sha256,keys} of missingTargets) {
+    const target = {...dataset(table,{[column]:'VARCHAR'}),members:[{sha256}]};
+    const join = link(assignments,target,[column]);
+    const links = (override = {}) => profileLinks({tables:[assignments,{...target,...override}],joins:[join]},assignments);
+    assert.equal(links().reference(join,row).id,table);
+    for (const key of keys) {
+      const absent = {...row,[column]:key};
+      assert.equal(links().reference(join,absent),undefined);
+      assert.equal(links().record(absent).id,assignments.id);
+      assert.deepEqual(links().field(absent,column),links().record(absent));
+      for (const snapshot of [{members:[{sha256:'sha256:'+'0'.repeat(64)}]}, {members:[{sha256},{}]}, {members:[]}, {memberCount:2}]) {
+        assert.equal(links(snapshot).reference(join,absent).id,table);
+      }
+      const alternate = {...dataset(table,{alternate:'VARCHAR'}),members:[{sha256}]};
+      const other = link(assignments,alternate,[column]);
+      const changed = profileLinks({tables:[assignments,alternate],joins:[other]},assignments);
+      assert.equal(changed.reference(other,absent).id,table);
+    }
   }
 });
