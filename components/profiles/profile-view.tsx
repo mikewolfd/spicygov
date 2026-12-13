@@ -1,6 +1,6 @@
 import {profileDetails} from '../../lib/profile-details';
 import { VoteDetails, voteInfo } from './vote';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, BookOpen, Check, Link2 } from 'lucide-react';
 import { count, pretty, publicationDate, tableMetadataMessage, type Dataset, type Filter, type Row } from '../../lib/catalog';
 import { validDate } from '../../lib/metadata';
@@ -160,6 +160,21 @@ const scanMessages = {
 function Connections(props: ProfileViewProps) {
   const {sections, page, onSelect, onStopSection, onPrevious, onNext, onRetrySection, collection, onNavigate} = props;
   const active = sections.find(s => s.id === page?.id);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const paging = useRef<string | undefined>(undefined);
+  function turnPage(move: () => void) {
+    paging.current = page?.id;
+    move();
+  }
+  // Paging unmounts the button while loading. Leave initial reads and section choices alone.
+  useLayoutEffect(() => {
+    if (!paging.current || page?.status === 'loading') return;
+    if (page?.status === 'ready' && page.id === paging.current) {
+      heading.current?.focus({preventScroll:true});
+      heading.current?.scrollIntoView({block:'start'});
+    }
+    paging.current = undefined;
+  }, [page]);
   if (!sections.length) return null;
   const reload = requiresCatalogReload(page?.error);
   const showChoices = props.route.kind !== 'collection' && !(props.preparedTable && reload);
@@ -196,7 +211,7 @@ function Connections(props: ProfileViewProps) {
       <div className="profile-choices">{choices.slice(visible)}</div>
     </details>}
     {active && page ? <div className="profile-section">
-      <h2>{props.route.kind === 'collection' ? (active.table.id === 'sam_entities' ? 'Registrations' : 'Election cycles') : active.label}</h2>
+      <h2 ref={heading} tabIndex={-1}>{props.route.kind === 'collection' ? (active.table.id === 'sam_entities' ? 'Registrations' : 'Election cycles') : active.label}</h2>
       <p className="profile-muted">{page.count === undefined && 'In publication order · '}{publicationLabel(active.table.published)}</p>
       {props.route.kind !== 'collection' && tableMetadataMessage(active.table.metadataState) && <p className="profile-muted">{tableMetadataMessage(active.table.metadataState)}</p>}
       {page.fallback && !reload && <p role="status">{scanMessages[page.fallback]}</p>}
@@ -218,8 +233,8 @@ function Connections(props: ProfileViewProps) {
           {!page.rows.length && <p role="status">{!page.done ? 'No matches in this part of the publication.' :
             page.hasPrevious ? 'No matches on this last page.' : 'No matching records in this publication.'}</p>}
           {(page.hasPrevious || !page.done) && <div className="profile-pages">
-            {page.hasPrevious && <button className="profile-btn" onClick={onPrevious}>Previous</button>}
-            {!page.done && <button className="profile-btn" onClick={onNext}>{page.rows.length ? 'Next' : 'Continue checking'}</button>}
+            {page.hasPrevious && <button className="profile-btn" onClick={() => turnPage(onPrevious)}>Previous</button>}
+            {!page.done && <button className="profile-btn" onClick={() => turnPage(onNext)}>{page.rows.length ? 'Next' : 'Continue checking'}</button>}
           </div>}
         </>}
     </div> : props.previews ? <Overview {...props}/> : null}

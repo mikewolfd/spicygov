@@ -128,7 +128,7 @@ test('renew the catalog on a stale section and retry ordinary read errors', () =
 test('keep secondary connections discoverable and show the selected records outside the disclosure', () => {
   const sections = Array.from({length:8}, (_,i)=>({...service,id:'s'+i,label:'Choice '+i}));
   const html = render({sections,page:{...page,id:'s7'}});
-  assert.match(html,/Choice 5.*<summary>More connections \(2\)<\/summary>.*Choice 6.*Choice 7.*<\/details>.*<h2>Choice 7<\/h2>/);
+  assert.match(html,/Choice 5.*<summary>More connections \(2\)<\/summary>.*Choice 6.*Choice 7.*<\/details>.*<h2 tabindex="-1">Choice 7<\/h2>/);
 });
 
 test('a prepared overview shows publication counts, labels previews and preserves observed zero', () => {
