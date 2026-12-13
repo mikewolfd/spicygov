@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { ArrowUpRight, BookOpen, Check, Link2 } from 'lucide-react';
 import { count, pretty, publicationDate, tableMetadataMessage, type Dataset, type Filter, type Row } from '../../lib/catalog';
 import { validDate } from '../../lib/metadata';
+import { dashboardListId } from '../../lib/prepared-lists';
 import { isPreparedList } from '../../lib/prepared-tables';
 import { requiresCatalogReload } from '../../lib/reader';
 import { makeHref } from '../../lib/explorer-location';
@@ -150,20 +151,27 @@ function visibleLinks(table: Dataset, rows: Row[]) {
   return keys.map(key => key === undefined || counts.get(key) === 1);
 }
 
+const scanMessages = {
+  list: 'The prepared list was unavailable. Checking source records in publication order.',
+  page: 'The requested page was unavailable. Checking from the first record.',
+  saved: 'The saved page was unavailable. Checking from the first record.',
+};
+
 function Connections(props: ProfileViewProps) {
   const {sections, page, onSelect, onStopSection, onPrevious, onNext, onRetrySection, collection, onNavigate} = props;
   const active = sections.find(s => s.id === page?.id);
   if (!sections.length) return null;
   const reload = requiresCatalogReload(page?.error);
   const showChoices = props.route.kind !== 'collection' && !(props.preparedTable && reload);
-  const links = active && page && (page.linkable ?? visibleLinks(active.table,page.rows));
   // A worker window cannot rule out another occurrence outside that window.
   // Filtering by a non-key field can also hide a duplicate under a different parent.
   // Reverse-only and conditional joins have filters even when no prepared index applies.
-  const unverified = active && page && !page.linkable && props.tableManifest &&
-    active.filters.some(f => isPreparedList(props.route,active.table.id + '.' + f.column)) &&
+  const unverified = active && page && !page.linkable &&
+    ((props.route.kind === 'profile' && props.table && dashboardListId(props.table,active)) ||
+      (props.tableManifest && active.filters.some(f => isPreparedList(props.route,active.table.id + '.' + f.column)))) &&
     (!page.done || page.hasPrevious || active.filters.length !== 1 ||
       !active.table.recordIdentity?.columns.includes(active.filters[0].column));
+  const links = active && page && !unverified ? page.linkable ?? visibleLinks(active.table,page.rows) : [];
   const hasTotal = (section: typeof sections[number]) => Number(!section.unavailable && !!section.preparedIndex &&
     props.preparedTable?.counts[section.preparedIndex] !== undefined);
   const ordered = props.preparedTable ? [...sections].sort((a,b) => hasTotal(b) - hasTotal(a)) : sections;
@@ -191,7 +199,7 @@ function Connections(props: ProfileViewProps) {
       <h2>{props.route.kind === 'collection' ? (active.table.id === 'sam_entities' ? 'Registrations' : 'Election cycles') : active.label}</h2>
       <p className="profile-muted">{page.count === undefined && 'In publication order · '}{publicationLabel(active.table.published)}</p>
       {props.route.kind !== 'collection' && tableMetadataMessage(active.table.metadataState) && <p className="profile-muted">{tableMetadataMessage(active.table.metadataState)}</p>}
-      {page.restarted && !reload && <p role="status">The saved page was unavailable. Checking from the first record.</p>}
+      {page.fallback && !reload && <p role="status">{scanMessages[page.fallback]}</p>}
       {page.count !== undefined && page.offset !== undefined && page.rows.length > 0 && <p className="profile-muted">
         {count(page.offset + 1)}–{count(page.offset + page.rows.length)} of {count(page.count)} {page.count === 1 ? 'record' : 'records'}
       </p>}
@@ -206,7 +214,7 @@ function Connections(props: ProfileViewProps) {
               href={makeHref({id:active.table.id,view:'records',cursor:0,filters:active.filters})}>
               View matching source records</ProfileLink>
           </p>}
-          <ul>{page.rows.map((row,i) => <RecordLink key={i} row={row} table={active.table} dashboard={page.dashboard} linkable={unverified ? false : links?.[i]} origin={props.table?.id} collection={collection} onNavigate={onNavigate}/>)}</ul>
+          <ul>{page.rows.map((row,i) => <RecordLink key={i} row={row} table={active.table} dashboard={page.dashboard} linkable={links[i] ?? false} origin={props.table?.id} collection={collection} onNavigate={onNavigate}/>)}</ul>
           {!page.rows.length && <p role="status">{!page.done ? 'No matches in this part of the publication.' :
             page.hasPrevious ? 'No matches on this last page.' : 'No matching records in this publication.'}</p>}
           {(page.hasPrevious || !page.done) && <div className="profile-pages">
