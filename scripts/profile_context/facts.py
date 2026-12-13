@@ -59,7 +59,9 @@ def judicial():
             JOIN fjc_judges j USING(snapshot_id,nid)
             JOIN fjc_courts c USING(snapshot_id,court_label_id) {snapshot}""", {
                 "Judge": judge, "Court": "c.court_name_raw", "Court type": "c.court_type_raw",
-                "Appointing president": "a.appointing_president_raw", "Nominated": "a.nomination_date",
+                "Appointing president": "a.appointing_president_raw",
+                "Recess appointment": "a.recess_appointment_date",
+                "Reappointing president": "a.reappointing_president_raw", "Nominated": "a.nomination_date",
                 "Confirmed": "a.confirmation_date", "Senate vote": "a.ayes_nays_raw",
                 "Commissioned": "a.commission_date", "Senior status": "t.senior_status_date",
                 "Service ended": "t.termination_date", "Reason": "t.termination_reason_raw",
@@ -151,10 +153,9 @@ def rules():
         "Publisher release date": "s.publisher_release_date", "Observed": "left(s.observed_at::varchar,10)",
         "Reporting": "replace(o.reporting_status,'_',' ')",
     })
+    # The worksheet can reuse a candidate ID for different people in the same district and cycle.
     yield Facts("fec_election_results", """fec_election_results e JOIN fec_election_workbook_rows w
-        USING(source_sha256,source_sheet,source_row,source_cycle)
-        LEFT JOIN fec_candidate_history h ON e.candidate_id_status='source_id' AND trim(e.candidate_id)<>''
-            AND e.candidate_id=h.candidate_id AND e.source_cycle=h.cycle""", {
+        USING(source_sha256,source_sheet,source_row,source_cycle)""", {
         "Election": "concat_ws(' · ',e.source_cycle,e.office,e.state,e.district)",
         "Entry type": "replace(e.row_kind,'_',' ')", "Ballot entry": "concat_ws(' · ',e.candidate_name,e.party)",
         "Stage and round": "concat_ws(' · ',e.stage,e.round)", "Vote basis": "replace(e.vote_basis,'_',' ')",
@@ -162,8 +163,7 @@ def rules():
         "Primary winner mark": "CASE WHEN e.primary_winner_raw='W' THEN 'Winner (W)' ELSE e.primary_winner_raw END",
         "General winner mark": "CASE WHEN e.general_winner_raw='W' THEN 'Winner (W)' ELSE e.general_winner_raw END",
         "Election notes": "e.footnotes",
-        "FEC candidate record for this cycle": "concat_ws(' · ',h.name,h.office_state,h.office_district)",
-        "Candidate record election year": "h.election_year",
+        "Candidate ID in worksheet": "CASE WHEN e.candidate_id_status='source_id' THEN e.candidate_id END",
         "Worksheet": "concat_ws(' · ',w.source_sheet,'row ' || w.source_row,'column ' || e.source_column)",
     })
     yield from summaries()

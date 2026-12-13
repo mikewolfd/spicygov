@@ -79,28 +79,64 @@ class DashboardContext(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Wrong publication"):
             self.build()
 
-    def test_election_requires_source_status_and_cycle(self):
+    def matched_facts(self, db, source, key, values):
+        self.add(source, [{key: value} for value in values], [key])
+        producer["prepare"](db, rules[source], self.tables[source])
+        rows = db.sql("SELECT payload FROM matched ORDER BY key").fetchall()
+        return [{f["label"]: f["value"] for f in json.loads(row)["facts"]} for row, in rows]
+
+    def test_election_worksheet_id_does_not_establish_candidate_identity(self):
         with duckdb.connect() as db:
-            db.execute("""CREATE VIEW fec_election_results AS SELECT * FROM
-                (VALUES ('a','source_id'), ('b','not_resolved')) e(record_id,candidate_id_status)
-                CROSS JOIN (SELECT 'h' source_sha256,'sheet' source_sheet,3 source_row,2020 source_cycle,
-                'A' source_column,'ID' candidate_id,'Candidate' candidate_name,'party' party,
+            db.execute("""CREATE VIEW fec_election_results AS SELECT * FROM (VALUES
+                ('a',3349,'TN','04','Reynolds, Steven','D','89141','H6TN05314','source_id'),
+                ('b',1077,'IL','05','Kolber, Vince','R','86222','H6IL05168','source_id'),
+                ('c',42,'TX','01','Write-in',NULL,'0','n/a','not_resolved'))
+                e(record_id,source_row,state,district,candidate_name,party,votes_raw,candidate_id,candidate_id_status)
+                CROSS JOIN (SELECT 'h' source_sha256,'2016 US House Results by State' source_sheet,
+                2016 source_cycle,'P' source_column,'house' office,'exact' votes_status,
                 'general' stage,'reported' round,'ballot_line' vote_basis,'candidate' row_kind,
-                'house' office,'TX' state,'1' district,'0' votes_raw,'exact' votes_status,
                 NULL primary_winner_raw,NULL general_winner_raw,NULL footnotes)""")
-            db.execute("""CREATE VIEW fec_election_workbook_rows AS SELECT 'h' source_sha256,
-                'sheet' source_sheet,3 source_row,2020 source_cycle""")
-            db.execute("""CREATE VIEW fec_candidate_history AS SELECT * FROM
-                (VALUES ('ID',2020,2020,'In cycle','TX','1'),('ID',2022,2022,'Other','TX','1'))
+            db.execute("""CREATE VIEW fec_election_workbook_rows AS SELECT
+                source_sha256,source_sheet,source_row,source_cycle FROM fec_election_results""")
+            db.execute("""CREATE VIEW fec_candidate_history AS SELECT * FROM (VALUES
+                ('H6TN05314',2016,2016,'BALL, JODY','TN','05'),
+                ('H6IL05168',2016,2016,'GRIMSLEY, WARREN GRIZZ','IL','05'))
                 h(candidate_id,cycle,election_year,name,office_state,office_district)""")
-            rule = rules["fec_election_results"]
-            self.add(rule.source, [dict(record_id="a"), dict(record_id="b")], ["record_id"])
-            producer["prepare"](db, rule, self.tables[rule.source])
-            a, b = db.sql("SELECT payload FROM matched ORDER BY key").fetchall()
-            self.assertIn("In cycle", a[0])
-            self.assertNotIn("Other", a[0])
-            self.assertNotIn("In cycle", b[0])
-            self.assertIn("0 · exact", b[0])
+            a, b, c = self.matched_facts(db, "fec_election_results", "record_id", ["a", "b", "c"])
+            self.assertNotIn("BALL, JODY", str(a))
+            self.assertNotIn("GRIMSLEY, WARREN GRIZZ", str(b))
+            self.assertNotIn("fec_candidate_history", rules["fec_election_results"].joins)
+            self.assertEqual(a["Ballot entry"], "Reynolds, Steven · D")
+            self.assertEqual(a["Votes"], "89141 · exact")
+            self.assertEqual(a["Worksheet"], "2016 US House Results by State · row 3349 · column P")
+            self.assertEqual(a["Candidate ID in worksheet"], "H6TN05314")
+            self.assertEqual(b["Ballot entry"], "Kolber, Vince · R")
+            self.assertEqual(b["Candidate ID in worksheet"], "H6IL05168")
+            self.assertNotIn("Candidate ID in worksheet", c)
+            self.assertEqual(c["Votes"], "0 · exact")
+
+    def test_recess_appointment_and_reappointment_are_distinct(self):
+        with duckdb.connect() as db:
+            db.execute("""CREATE VIEW fjc_appointments AS SELECT 's' snapshot_id, '1391276' nid,
+                1 service_ordinal,'fjc:1391276:service:1' appointment_id,'c' court_label_id,
+                'William J. Clinton' appointing_president_raw, DATE '2000-12-27' recess_appointment_date,
+                'George W. Bush' reappointing_president_raw, DATE '2001-05-09' nomination_date,
+                DATE '2001-07-20' confirmation_date,'93/1' ayes_nays_raw,DATE '2001-07-25' commission_date""")
+            db.execute("""CREATE VIEW fjc_service_terms AS SELECT snapshot_id,nid,service_ordinal,
+                appointment_id,court_label_id,NULL senior_status_date,NULL termination_date,
+                NULL termination_reason_raw FROM fjc_appointments""")
+            db.execute("""CREATE VIEW fjc_judges AS SELECT 's' snapshot_id,'1391276' nid,
+                'Roger' first_name,'L.' middle_name_raw,'Gregory' last_name,NULL suffix_raw""")
+            db.execute("""CREATE VIEW fjc_courts AS SELECT 's' snapshot_id,'c' court_label_id,
+                'Fourth Circuit' court_name_raw,'U.S. Court of Appeals' court_type_raw""")
+            db.execute("CREATE VIEW fjc_snapshots AS SELECT 's' snapshot_id,'2026-11-13' observed_at")
+            for source in ("fjc_appointments", "fjc_service_terms"):
+                with self.subTest(source=source):
+                    facts, = self.matched_facts(db, source, "appointment_id", ["fjc:1391276:service:1"])
+                    self.assertEqual(facts["Appointing president"], "William J. Clinton")
+                    self.assertEqual(facts["Recess appointment"], "2000-12-27")
+                    self.assertEqual(facts["Reappointing president"], "George W. Bush")
+                    self.assertEqual(facts["Nominated"], "2001-05-09")
 
     def test_no_directory_inference(self):
         self.assertNotIn("committee_assignments", rules)
