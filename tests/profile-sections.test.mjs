@@ -109,6 +109,35 @@ const profile = (source,values) => ({kind:'profile',id:source.id,href:'/?',filte
 const incoming = (source,child,columns) => ({...join,parent:source.id,child:child.id,
   parent_columns:source.recordIdentity.columns,child_columns:columns});
 
+test('section previews request the subject and its source identity without full documents or nested payloads',async () => {
+  // Put bulky fields before the label to catch regressions to the default first six columns.
+  const cases = [
+    ['committee_meetings',['congress','chamber','event_id'],['title','meeting_date','meeting_type']],
+    ['bill_publisher_summaries',['bill_id','summary_version_code','action_date','update_date'],['action_desc']],
+    ['scorecard_items',['scorecard_id','item_id'],['title','item_kind_text','item_date_text','chamber_text']],
+    ['scorecard_members',['scorecard_id','publisher_member_key'],['member_name','chamber_text','state','party']],
+    ['scorecard_metrics',['scorecard_id','metric_id'],['name','chamber_text']],
+    ['bill_committees',['bill_id','system_code'],['name','chamber']],
+    ['committee_assignments',['congress','system_code','bioguide_id'],
+      ['committee_name','name_first','name_last','position','position_basis','entry_label','chamber']],
+    ['member_votes',['vote_id','member_key'],['vote_date','position','chamber','roll_number','member_name','bioguide_id']],
+    ['bill_cosponsors',['bill_id','cosponsor_index'],['full_name','bioguide_id','sponsorship_date','sponsorship_withdrawn_date']],
+    ['lobbying_activities',['filing_uuid','activity_index'],['general_issue_code','general_issue_code_display']],
+    ['amendments',['amendment_id','update_date','source_revision_sha256'],
+      ['purpose','submitted_date','sponsor_bioguide_id','amended_bill_id','amended_amendment_id']],
+    ['roll_call_votes',['vote_id'],['vote_date','question','result','bill_id','vote_title','vote_desc',
+      'vote_question_text','vote_day','conflict_count','chamber','roll_number']],
+  ];
+  for (const [id,keys,labels] of cases) {
+    const table = dataset(id,keys,['documents','summary_html','identifiers','description','references',...labels]);
+    const filters = [{column:keys[0],value:'example'}];
+    const request = await sectionRequest({id,table,filters},0);
+    assert.deepEqual(request.columns,[...keys,...labels],id);
+    assert.equal(request.limit,10);
+    assert.equal(request.maxScanRows,250000);
+  }
+});
+
 test('match all typed key parts and preserve conditional child filters',async () => {
   const history = dataset('fec_candidate_history',['candidate_id','cycle'],[],{cycle:'INTEGER'});
   const financial = dataset('fec_financial_profiles',['entity_kind','entity_id','source_cycle'],[],{source_cycle:'INTEGER'});
