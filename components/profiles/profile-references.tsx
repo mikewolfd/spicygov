@@ -1,3 +1,4 @@
+import {ReferencePreview} from './reference-preview';
 import {connectionLabel, pretty, type Collection, type Dataset, type Filter, type Row} from '../../lib/catalog';
 import {forwardLinks, readNavigationSource} from '../../lib/navigation';
 import {profileRoute, profileScopes, type ProfileRoute} from '../../lib/profile-keys';
@@ -7,7 +8,7 @@ import type {NavigateProfile} from '../../lib/profile-types';
 import {opaqueIdentifier, ProfileLink, technicalKey, text} from './record-links';
 import {billLabel, isBillId} from '../../lib/measure-label';
 
-type Reference = {href: string; label: string; role: string};
+type Reference = {href: string; label: string; role: string; preview?: string};
 
 export function measureReference({column,value}: Filter) {
   if (column === 'bill_id' && isBillId(value)) return billLabel(value);
@@ -34,7 +35,8 @@ export function references(collection: Collection, table: Dataset, row: Row, cur
     // Labels describe a qualified destination. They never participate in matching.
     const citation = route.filters.length === 1 && measureReference(route.filters[0]);
     const key = route.filters.filter(f => !technicalKey(f.column) && !opaqueIdentifier(f.value)).map(displayFilter).join(' · ');
-    results.set(route.href, {href:route.href, label:name || citation || (key ? label + ' · ' + key : label), role});
+    results.set(route.href, {href:route.href, label:name || citation || (key ? label + ' · ' + key : label), role,
+      preview:route.kind==='profile' ? route.id : undefined});
   }
   for (const column of profileScopes(table)) {
     const value = row[column];
@@ -83,9 +85,10 @@ export function ProfileReferences({collection,table,row,current,onNavigate}:{
 }) {
   const items = references(collection,table,row,current);
   if (!items.length) return null;
-  const render = ({href,label,role}:Reference) => <li key={href}>
+  const render = ({href,label,role,preview}:Reference) => <li key={current + href}>
     <ProfileLink href={href} onNavigate={onNavigate}>{label}</ProfileLink>
     {role && role !== label && <p className="profile-muted">{role}</p>}
+    {preview && <ReferencePreview collection={collection} id={preview} href={href} label={label}/>}
   </li>;
   return <section className="profile-refs" aria-label="Linked records">
     <h2>Linked records</h2>
