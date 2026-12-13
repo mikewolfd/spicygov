@@ -325,13 +325,18 @@ export function ProfileView(props: ProfileViewProps) {
   const datedStatus = !grouped && row && ((table.id === 'members' && row.roster === 'current') ||
     (table.id === 'committees' && row.is_current != null));
   const vote=row && !grouped && (table.id==='roll_call_votes' || table.id==='member_votes') ? voteInfo(row,props.roll) : undefined;
-  const subjects=['Budget item','Judge','Subject','Recipient','Primary names on list','Ballot entry','Office','Statement line','Item','Docket','Publisher','Bill','Component'];
-  const contextTitle=subjects.map(label=>props.contextFacts?.find(f=>f.label===label)?.value).find(Boolean);
-  const heading = contextTitle || (vote && table.id==='roll_call_votes' ? vote.action : session ? 'Congress ' + text(row.congress) + ' · Session ' + text(row.session) :
+  const subjects=['Budget item','Judge','Subject','Recipient','Primary names on list','Ballot entry','Election','Office','Appropriation','Allowance','Statement line','Item','Docket','Publisher','Bill','Component'];
+  const contextTitle=subjects.map(label=>props.contextFacts?.find(f=>f.label===label)?.value)
+    .find(value=>value && !/^(n\/?a|not available)( · |$)/i.test(value));
+  const compared=props.contextFacts && ['scorecard_member_item_results','scorecard_action_comparisons'].includes(table.id);
+  const fact=(label:string)=>props.contextFacts?.find(f=>f.label===label)?.value;
+  const comparisonTitle=compared ? joined(fact('Member'),fact('Item')) : '';
+  const contextFacts=props.contextFacts?.filter(f=>!comparisonTitle || !['Member','Item','Scorecard'].includes(f.label));
+  const heading = comparisonTitle || contextTitle || (vote && table.id==='roll_call_votes' ? vote.action : session ? 'Congress ' + text(row.congress) + ' · Session ' + text(row.session) :
     row && !grouped ? recordTitle(table,row) : table.label);
   const resolved = legacy && row && profileForRow(table,row);
   const exact = resolved && resolved.kind === 'profile' ? resolved : route;
-  const byline = session ? [] : exact.filters.flatMap(f => {
+  const byline = comparisonTitle && fact('Scorecard') ? [fact('Scorecard')] : session || props.contextFacts?.length ? [] : exact.filters.flatMap(f => {
     if (technicalKey(f.column) || opaqueIdentifier(f.value) || /_(index|key)$/.test(f.column)) return [];
     if (!grouped && table.id === 'amendments' && f.column === 'amendment_id') {
       const label = amendmentLabel(f.value);
@@ -353,7 +358,7 @@ export function ProfileView(props: ProfileViewProps) {
       {!grouped && <ProfileLink href={detail} onNavigate={onNavigate}>View record <ArrowUpRight size={15}/></ProfileLink>}
       <CopyLink href={exact.href}/>
     </div>
-    {row && !grouped && isScore ? <ScorecardSummary table={table} row={row}/> :
+    {row && !grouped && isScore && !comparisonTitle ? <ScorecardSummary table={table} row={row}/> :
       row && !grouped && table.id === 'members' ? <MemberSummary {...props} row={row}/> :
       row && !grouped && table.id === 'congress_bills' ? <BillSummary {...props} table={table} row={row}/> :
       row && !grouped && table.id === 'census_acs_county_observations' ? <CountySummary row={row}/> :
@@ -370,7 +375,7 @@ export function ProfileView(props: ProfileViewProps) {
       <VoteDetails collection={props.collection} row={row} roll={props.roll} onNavigate={onNavigate} showReference={false}/>
     </>}
     {props.supplementError && <p role="status">{props.supplementError}</p>}
-    {!!props.contextFacts?.length && <dl className="profile-facts">{props.contextFacts.filter(f=>isScore || f.value!==heading).map(({label,value},i)=>
+    {!!contextFacts?.length && <dl className="profile-facts">{contextFacts.filter(f=>f.value!==heading).map(({label,value},i)=>
       <div key={i}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
     {row && !grouped && !props.contextFacts?.length && outcome && !Object.hasOwn(row,outcome[0]) && table.columns.some(c=>c.name===outcome[0]) &&
       <p className="profile-muted"><ProfileLink href={detail} onNavigate={onNavigate}>{outcome[1]} in the full record</ProfileLink></p>}

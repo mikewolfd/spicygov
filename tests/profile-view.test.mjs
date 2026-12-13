@@ -680,3 +680,24 @@ test('an amendment description keeps its readable citation in the byline',()=>{
   const detail=render({table,row:item,route:mod.exports.profileForRow(table,item)});
   assert.match(detail,/<h1>Revise the reporting deadline<\/h1>.*profile-byline.*S\.Amdt\. 7057/);
 });
+
+test('election profile headings never promote a worksheet ID to a person',()=>{
+  const table=dataset('fec_election_results','record_id');
+  const row={record_id:'observation-1',source_cycle:2016,candidate_id:'H4NC11086'};
+  const props={table,row,route:mod.exports.profileForRow(table,row)};
+  const heading=extra=>render({...props,...extra}).match(/<h1[^>]*>(.*?)<\/h1>/)[1];
+  assert.doesNotMatch(heading({}),/H4NC11086/);
+  assert.equal(heading({contextFacts:[{label:'Ballot entry',value:'n/a'},{label:'Election',value:'2016 · Senate'}]}),'2016 · Senate');
+});
+
+test('matched action results distinguish the publisher credit from the official vote without an edition fetch',()=>{
+  const table=dataset('scorecard_member_item_results','result_id');
+  const row={result_id:'printed-cell',result_text:'W'};
+  const contextFacts=[['Member','Don Young'],['Item','Dodd-Frank'],['Scorecard','2015 Voting Record'],
+    ['Publisher credit','W'],['Official vote','Yea']].map(([label,value])=>({label,value}));
+  const html=render({table,row,contextFacts,route:mod.exports.profileForRow(table,row)});
+  assert.match(html,/Don Young · Dodd-Frank/);
+  assert.match(html,/Publisher credit<\/dt><dd>W/);
+  assert.match(html,/Official vote<\/dt><dd>Yea/);
+  assert.equal(html.match(/2015 Voting Record/g).length,1);
+});

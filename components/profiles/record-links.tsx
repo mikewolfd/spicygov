@@ -55,6 +55,10 @@ export function recordTitle(table: Dataset, row: Row) {
       title = [row.prefix,row.first,row.last].filter(Boolean).join(' '); break;
     case 'administration_policy_bill_links':
       title = billNumber(row.bill_id) || firstLabel(row.bill); break;
+    case 'fec_election_results':
+      // The same worksheet ID can describe different ballot entries.
+      title=joined(firstLabel(row.candidate_name) || table.label,row.source_cycle,row.office,row.state,row.stage);
+      break;
     case 'fec_audit_findings': title=firstLabel(row.category_name,row.primary_category_name); break;
     case 'fec_legal_events': title=joined(pretty(firstLabel(row.event_type)),row.event_date_raw); break;
     case 'uscode_edition_sections': title=firstLabel(row.native_identifier) ? 'Section '+text(row.native_identifier) : ''; break;

@@ -128,7 +128,7 @@ function generalDetails(table:Dataset,row:Row):Detail[] {
       if (!value || value.length>(narrative ? 4096 : 220) || (k!=='native_identifier' && opaqueIdentifier(value)) || /^https?:\/\//i.test(value)) return [];
       if (k==='state' && scalar(row.state_display)) return [];
       const label = labels.get(k) ?? pretty(k).replace(/ id$/, ' ID').replace(/ usd$/, ' (USD)');
-      return [{label,value:['event_type','matter_type','finding_status','current_state_status'].includes(k) ? pretty(value) : value}];
+      return [{label,value:['event_type','matter_type','finding_status','finding_kind','amount_status','current_state_status'].includes(k) ? pretty(value) : value}];
     });
 }
 
