@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { PublicationChanged } from '../lib/prepared-objects';
 import { currentSources, readPreparedPage } from '../lib/prepared-tables';
+import { ScoreProvider } from './profiles/scorecard-results';
 import { ProfileView } from './profiles/profile-view';
 import { profileSections, sectionBinding, sectionRequest } from '../lib/profile-sections';
 import type { ProfilePageProps, SectionPage } from '../lib/profile-types';
@@ -24,8 +25,9 @@ export function ProfilePage(props: ProfilePageProps) {
     const saved = window.history.state?.profileSection;
     return saved?.href === route.href && saved?.generation === table?.artifactDigest ? saved.id : undefined;
   });
-  // Record pages read a related table only after the reader selects it.
-  const active = route.kind === 'collection' ? sections[0] : sections.find(s => s.id === selected);
+  // Opening a publisher's member entry should show the scores immediately.
+  const defaultSection = table?.id === 'scorecard_members' ? 'scorecard_member_ratings' : undefined;
+  const active = route.kind === 'collection' ? sections[0] : sections.find(s => s.id === (selected ?? defaultSection));
   const target = active?.unavailable ? undefined : active;
   const previewVersion = target && props.previews?.[target.id]?.etag;
   const expected = target?.preparedIndex ? props.preparedTable?.counts[target.preparedIndex] : undefined;
@@ -126,12 +128,13 @@ export function ProfilePage(props: ProfilePageProps) {
     }
   }
 
-  return <ProfileView {...props} sections={sections} page={page} onSelect={chooseSection}
+  return <ScoreProvider collection={collection} table={ready ? table?.id : undefined} row={row} section={target?.table.id}>
+    <ProfileView {...props} sections={sections} page={page} onSelect={chooseSection}
     onStopSection={() => cancel.current()} onRetrySection={() => move({...position})}
     onNext={() => {if (next.current) move(next.current);}}
     onPrevious={() => {
       const previous = position.previous.at(-1);
       if (previous !== undefined) move({cursor: previous, previous: position.previous.slice(0,-1),
         pinned: position.pinned, prepared: position.prepared});
-    }}/>;
+    }}/></ScoreProvider>;
 }

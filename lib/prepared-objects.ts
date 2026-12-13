@@ -23,7 +23,17 @@ export async function loadBytes(id: string, signal?: AbortSignal, folder: 'prepa
 }
 
 export async function boundedBody(response: Response, limit: number) {
-  if (!response.body || !size(limit) || limit > maxBytes) return;
+  if (!size(limit) || limit > maxBytes) return;
+  return readBounded(response, limit);
+}
+
+// Scorecard files contain the results for a whole subject. Exact-profile limits stay separate.
+export function scorecardBody(response: Response) {
+  return readBounded(response, 2 * 1024 * 1024);
+}
+
+async function readBounded(response: Response, limit: number) {
+  if (!response.body) return;
   const stream = response.body.getReader();
   const bytes = new Uint8Array(limit);
   let length = 0;

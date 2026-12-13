@@ -1,0 +1,88 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {createHash} from 'node:crypto';
+import {build} from 'esbuild';
+import {createElement as h} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+
+const {outputFiles}=await build({stdin:{resolveDir:process.cwd(),contents:`
+  export * from './lib/scorecard-results';
+  export * from './components/profiles/scorecard-results';
+  export {recordTitle} from './components/profiles/record-links';`},
+  bundle:true,platform:'node',format:'cjs',external:['react','react/jsx-runtime'],write:false});
+const mod={exports:{}};
+new Function('require','module','exports',outputFiles[0].text)(createRequire(import.meta.url),mod,mod.exports);
+const {scoreVersions,loadScores,scoreRequest,ratingValue,Scores,ScorecardRow,recordTitle}=mod.exports;
+const ids=['scorecards','scorecard_members','scorecard_member_links','scorecard_member_ratings',
+  'scorecard_metrics','scorecard_items','scorecard_item_links'];
+const sha='sha256:'+'a'.repeat(64);
+const collection={tables:ids.map(id=>({id,metadataState:'current',members:[{sha256:sha}]})),joins:[]};
+const target={kind:'members',id:'E000295'};
+const source={scorecard_id:'aauw:118-final',publisher_member_key:'Senate:IOWA:Ernst%2C%20Joni:no-district'};
+const metric={metric_id:'Senate:118',name:'118th Score',primary:true,period:'118th Congress',
+  unit:'percent',value:'0',status:null,rank:null};
+const result={...source,publisher:'AAUW Action Fund',edition:'118th Congress',ratings:[metric]};
+const data={...target,rows:[result]};
+const row={...source,resolution_status:'resolved',bioguide_id:target.id};
+const sum=text=>createHash('sha256').update(text).digest('hex');
+
+test('load at most a manifest and one member file, only on selection, refuse stale or duplicate results',async t=>{
+  assert.equal(scoreRequest('members',row),undefined);
+  assert.deepEqual(scoreRequest('members',row,'scorecard_member_links'),target);
+  assert.deepEqual(scoreRequest('congress_bills',{bill_id:'119-hr-1'},'scorecard_item_links'),{kind:'bills',id:'119-hr-1'});
+  const files=new Map(), signal=new AbortController().signal;
+  const mock=t.mock.method(globalThis,'fetch',async url=>new Response(files.get(url)));
+  const put=value=>{const text=JSON.stringify(value),digest=sum(text);files.set('/scorecard-results/'+digest+'.json',text);return digest};
+  const pin=value=>put({version:1,sources:Object.fromEntries(ids.map(id=>[id,sha])),members:{E000295:put(value)},bills:{},votes:{},editions:{}});
+  const versions=scoreVersions(collection);
+  assert.deepEqual(await loadScores(pin(data),versions,target,signal),data);
+  assert.equal(mock.mock.callCount(),2);
+  for (const table of collection.tables){
+    const before=mock.mock.callCount();
+    table.members[0].sha256='sha256:'+'b'.repeat(64);
+    assert.equal(await loadScores(pin(data),scoreVersions(collection),target,signal),undefined);
+    assert.equal(mock.mock.callCount(),before+1);
+    table.members[0].sha256=sha;
+  }
+  for (const invalid of [{...data,id:'X'}, {...data,rows:[result,result]},
+    {...data,rows:[{...result,ratings:[metric,metric]}]}, {...data,rows:[{...result,ratings:[{...metric,value:0}]}]}])
+    assert.equal(await loadScores(pin(invalid),versions,target,signal),undefined);
+  assert.equal(await loadScores('a'.repeat(64),versions,target,signal),undefined);
+  const expired=AbortSignal.abort();
+  await assert.rejects(loadScores(pin(data),versions,target,expired),/abort/i);
+});
+
+const render=(data,row,id='scorecard_member_links')=>renderToStaticMarkup(h(Scores.Provider,{value:data},
+  h(ScorecardRow,{row,table:{id},collection,evidence:'/source'})));
+test('credit a zero only to the exact member and edition, preserve other grades, never imply a zero for missing data',()=>{
+  const html=render({...target,rows:[{...result,ratings:[metric,{...metric,metric_id:'old',primary:false,value:'14%'}]}]},row);
+  assert.match(html,/AAUW Action Fund.*0%.*Other published scores.*14%/);
+  assert.doesNotMatch(html,/14%%|Ernst%2C/);
+  assert.match(render({...target,rows:[{...result,ratings:[]}]},row),/without a published rating/);
+  for(const patch of [{resolution_status:'ambiguous'},{bioguide_id:'X'},{publisher_member_key:'X'},{scorecard_id:'X'}]){
+    const refused=render(data,{...row,...patch});
+    assert.match(refused,/href="\/source".*could not be verified/);
+    assert.doesNotMatch(refused,/0%/);
+  }
+  assert.equal(ratingValue('A+','grade'),'A+');
+  assert.equal(ratingValue('N/A','%'),'N/A');
+  assert.equal(ratingValue('0','points'),'0 points');
+});
+
+test('retain the publisher mark, distinguish cosponsorship from an official vote and unknown eligibility',()=>{
+  const sample={id:row.scorecard_id,kind:'editions',rows:[{members:[{...source,name:'Ernst, Joni'}],
+    items:[{item_id:'A',kind:'cosponsorship',title:'Paycheck Fairness Act'}],metrics:[metric]}]};
+  const html=render(sample,{...source,item_id:'A',metric_id:metric.metric_id,result_text:'✗',counts_toward_metric:null},'scorecard_member_item_results');
+  assert.match(html,/Ernst, Joni.*Paycheck Fairness Act.*cosponsorship.*Publisher result ✗/);
+  assert.doesNotMatch(html,/Nay|Official vote|Counts toward|Excluded/);
+});
+
+test('available names replace technical identifiers across unrelated subject areas',()=>{
+  for(const [id,record,heading] of [
+    ['cms_part_d_drug_spending',{brand_name:'Drug brand'},'Drug brand'],
+    ['court_dockets',{case_name:'Example case'},'Example case'],
+    ['fjc_judges',{first_name:'Jane',last_name:'Doe'},'Jane Doe'],
+    ['unclassified',{},'Details'],
+  ]) assert.equal(recordTitle({id,label:'Details',recordIdentity:{columns:['record_id']}},{record_id:sha,...record}),heading);
+});

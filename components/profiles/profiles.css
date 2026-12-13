@@ -1,3 +1,4 @@
+@import './scorecard-results.css';
 .topbar:has(.id-trigger) { gap: clamp(20px, 4vw, 76px); }
 .id-trigger, .profile-btn {
   display: inline-flex;

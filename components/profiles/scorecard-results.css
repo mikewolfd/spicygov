@@ -1,0 +1,5 @@
+.profile-score details { margin-top: 6px; font-weight: 400; }
+.profile-score summary { width: fit-content; color: var(--primary); cursor: pointer; }
+.profile-rating { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 14px; margin:6px 0; font-weight:400; }
+.profile-rating strong { color:var(--foreground); font-size:1.2em; }
+.profile-score-source { font-size: .87em; }

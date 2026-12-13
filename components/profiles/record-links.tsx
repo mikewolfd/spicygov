@@ -1,17 +1,11 @@
-import type { ReactNode } from 'react';
+import { ProfileLink } from './profile-link';
+import { ScorecardRow, resultTables } from './scorecard-results';
+export { ProfileLink } from './profile-link';
 import { display, pretty, type Collection, type Dataset, type Row } from '../../lib/catalog';
 import { amendmentLabel, billLabel, isBillId } from '../../lib/measure-label';
 import { profileLinks } from '../../lib/profile-links';
 import { profileForRow } from '../../lib/profile-keys';
 import type { NavigateProfile } from '../../lib/profile-types';
-
-export function ProfileLink({href, onNavigate, children}: {href: string; onNavigate: NavigateProfile; children: ReactNode}) {
-  return <a href={href} onClick={event => {
-    if (event.button || event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
-    event.preventDefault();
-    onNavigate(href);
-  }}>{children}</a>;
-}
 
 export function relatedHref(collection: Collection, table: Dataset, row: Row, parent: string, field: string) {
   const route = profileLinks(collection, table)?.field(row, field);
@@ -39,6 +33,10 @@ export function registrationSummary(row: Row) {
     row.registration_expiration_date ? 'Expiration ' + row.registration_expiration_date : '');
 }
 
+export function opaqueIdentifier(value:string) {
+  return /sha256:|%[0-9a-f]{2}|[a-f0-9]{32}|\b[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/i.test(value);
+}
+
 export function technicalKey(column: string) {
   return /(?:^|_)(?:sha256|hash|digest|checksum|uuid)$/.test(column) || column === 'publisher_member_key';
 }
@@ -62,6 +60,7 @@ function amendmentNumber(row: Row) {
 export function recordTitle(table: Dataset, row: Row) {
   let title = '';
   switch (table.id) {
+    case 'fjc_judges': title = [row.first_name, row.last_name].filter(Boolean).join(' '); break;
     case 'member_terms': title = joined(chamber(row.term_type), row.term_state, row.term_start); break;
     case 'amendments': title = firstLabel(row.purpose, row.description, amendmentNumber(row)); break;
     case 'bill_publisher_summaries': title = firstLabel(row.action_desc); break;
@@ -77,17 +76,26 @@ export function recordTitle(table: Dataset, row: Row) {
       break;
     }
     case 'lobbying_activities': title = firstLabel(row.general_issue_code_display, row.general_issue_code); break;
-    case 'scorecard_member_links':
-    case 'scorecard_item_links': title = joined(row.scorecard_id, row.item_id); break;
+
     case 'roll_call_votes': title = firstLabel(row.vote_title, row.vote_question_text, row.question, row.vote_desc); break;
     case 'member_votes': title = joined(row.member_name || row.bioguide_id, row.position); break;
     default:
       title = firstLabel(row.title, row.name, row.legal_business_name, row.committee_name, row.entity_name,
-        row.member_name, row.full_name, row.heading, row.purpose, row.action_text, row.document_title, row.label);
+        row.case_name, row.case_name_full, row.short_title, row.member_name, row.candidate_name, row.full_name,
+        row.heading, row.purpose, row.action_text, row.full_action_name, row.activity_name, row.document_title,
+        row.publisher_name_text, row.label, row.court_name_raw, row.appointment_title_raw, row.brand_name,
+        row.generic_name, row.drug_description, row.hcpcs_description, row.series_description);
+      if (!title && table.id.startsWith('fec_')) {
+        const period=firstLabel(row.transaction_date,row.report_period_start) || text(row.source_cycle??row.report_year);
+        const amount=row.amount_raw!=null ? [row.amount_raw,row.currency].filter(v=>v!=null).join(' ') : '';
+        const party=firstLabel(row.reporting_committee_id,row.candidate_id);
+        if (period || amount || party) title=joined(table.label,period,amount,party);
+      }
   }
   if (title) return title;
   const keys = table.recordIdentity?.columns ?? [];
-  const identifiers = keys.filter(key => !technicalKey(key) && row[key] != null && typeof row[key] !== 'object')
+  const identifiers = keys.filter(key => !technicalKey(key) && !/(?:^|_)(?:source_path|capture_id|snapshot_id|reference_id|source_record_id)$/.test(key) &&
+    row[key] != null && !opaqueIdentifier(String(row[key])) && typeof row[key] !== 'object')
     .map(key => pretty(key) + ' ' + text(row[key]));
   return joined(table.label, ...identifiers);
 }
@@ -97,6 +105,7 @@ export function RecordLink({table, row, collection, onNavigate, origin, linkable
 }) {
   const local = linkable && profileForRow(table, row);
   const evidence = local && local.kind === 'profile' ? local.href : undefined;
+  if (resultTables.has(table.id)) return <ScorecardRow table={table} row={row} collection={collection} evidence={evidence} onNavigate={onNavigate}/>;
   let title = '', subtitle = '', action = '';
   let subject: string | undefined;
   let measure: string | undefined;
@@ -166,10 +175,10 @@ export function RecordLink({table, row, collection, onNavigate, origin, linkable
     }
     case 'roll_call_votes': subtitle = joined(row.result,row.vote_date,row.vote_id); break;
     case 'scorecard_members': subtitle = joined(row.chamber_text,row.state,row.party); break;
-    case 'scorecard_items': subtitle = joined(row.item_kind_text,row.chamber_text,row.item_date_text); break;
+    case 'scorecard_items': subtitle = joined(row.item_kind_text,row.chamber_text,row.item_date_text,
+      row.publisher_position_text ? 'Publisher position ' + row.publisher_position_text : ''); break;
     case 'scorecard_metrics': subtitle = text(row.chamber_text); break;
-    case 'scorecard_item_links':
-    case 'scorecard_member_links': subtitle = text(row.resolution_status); break;
+
     case 'lobbying_activities': subtitle = firstLabel(row.general_issue_code_display) && text(row.general_issue_code); break;
     case 'house_activity_reports': subtitle = text(row.date_issued); break;
     case 'lobbying_filings':
