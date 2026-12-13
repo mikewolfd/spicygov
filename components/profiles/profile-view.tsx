@@ -15,7 +15,7 @@ import {displayFilter,legacyCboTable} from '../../lib/profile-key-rules';
 import { profileForRow, profileRoute } from '../../lib/profile-keys';
 import type { ProfileViewProps } from '../../lib/profile-types';
 import { ScoreProvider, Scores, ScorecardSummary } from './scorecard-results';
-import { scoreSections } from '../../lib/scorecard-editions';
+import { scoreSections } from '../../lib/scorecard-results';
 import { opaqueIdentifier, chamber, committeeRole, joined, ProfileLink, RecordLink, recordTitle, relatedHref, technicalKey, text } from './record-links';
 
 function publicationLabel(date: unknown) {
@@ -176,7 +176,9 @@ function Connections(props: ProfileViewProps) {
     }
     paging.current = undefined;
   }, [page]);
-  const scores = useContext(Scores);
+  // A list built from the release carries its own results, so the two always agree.
+  const context = useContext(Scores);
+  const scores = page?.scores ?? context;
   if (!sections.length) return null;
   const reload = requiresCatalogReload(page?.error);
   const showChoices = props.route.kind !== 'collection' && !(props.preparedTable && reload);
@@ -235,10 +237,10 @@ function Connections(props: ProfileViewProps) {
               href={makeHref({id:active.table.id,view:'records',cursor:0,filters:active.filters})}>
               View matching source records</ProfileLink>
           </p>}
-          {groups ? groups.map((group,n) => <details key={group.key} className="profile-group" open={n === 0}>
+          <Scores.Provider value={scores}>{groups ? groups.map((group,n) => <details key={group.key} className="profile-group" open={n === 0}>
             <summary>{group.title} ({count(group.items.length)})</summary>
             <ul>{group.items.map(i => record(page.rows[i],i))}</ul>
-          </details>) : <ul>{page.rows.map(record)}</ul>}
+          </details>) : <ul>{page.rows.map(record)}</ul>}</Scores.Provider>
           {!page.rows.length && <p role="status">{!page.done ? 'No matches in this part of the publication.' :
             page.hasPrevious ? 'No matches on this last page.' : 'No matching records in this publication.'}</p>}
           {(page.hasPrevious || !page.done) && <div className="profile-pages">

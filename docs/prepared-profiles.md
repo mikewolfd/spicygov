@@ -430,15 +430,22 @@ published file, so check the live Explorer key order for every indexed table.
 
 A member’s Scorecards section can show the publisher’s grades directly. Bills
 and votes can name the items that cite them and quote the publisher’s position
-on each item. The normal reader still selects each page and checks the
-relationship. The supplement adds display fields after selection. The member
-and bill overviews do not need it.
+on each item. Each member, bill and vote file holds that subject’s complete
+resolved list, so the section opens without scanning the link tables. Links to
+an older snapshot of their edition stay listed as stale, without results. A
+subject missing from a current manifest has no resolved links. Each edition
+carries the Congress it covers and how that was decided: a Congress the
+publisher states, or an edition year that no stated span or period
+contradicts. The page groups the list by Congress, newest first. If the
+supplement is stale or unavailable, the reader scans the links in pages of
+ten. The member and bill overviews do not need it.
 
 Use DuckDB 2.0.1 with a saved explorer catalog and its checksum-matched local
 Parquet files. Set WORK to a new private staging directory. The input directory
 can use table names or SHA-256 filenames. Keep the catalog and inputs outside
-the served tree. Review the build counts and excluded snapshot mismatches
-before selecting a manifest.
+the served tree. Review the build counts before selecting a manifest: editions placed by the
+publisher, by edition year and unplaced, and results and stale links per kind.
+The build refuses to finish unless every resolved link appears exactly once.
 
 ```sh
 python3 -B scripts/profile_index/scorecard_results.py "$WORK/current.json" "$INPUT" \
