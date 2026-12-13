@@ -49,6 +49,13 @@ export function searchRank(
   return words.every((word) => text.includes(word)) ? 10 : 0;
 }
 
+export function datasetRank(query: string, entry: SourceEntry): number {
+  const { table } = entry;
+  if (query.trim().toLowerCase() === table.id.toLowerCase()) return 110;
+  return searchRank(query, table.label, tablePublisherNames(entry).join(" "),
+    `${table.id} ${table.family} ${tableScope(entry) || ""} ${tableDescription(entry)}`);
+}
+
 export function collectionAvailability(
   item: CatalogCollection,
   tables: ReadonlySet<string>,

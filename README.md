@@ -4,6 +4,14 @@ Public government data, connected. Live at **https://spicygov.ai**.
 
 A static React application deployed to GitHub Pages. The browser reads Parquet directly from `https://data.spicygov.ai` in a Web Worker; no application server, credentials, or preview-service account is required.
 
+Each homepage [example](lib/briefing.ts) follows a question back to the original records. Select a citation to read the highlighted passage, expand its surrounding text, or open the original in a new tab. The page includes [reviewed excerpts](lib/example-citations.ts) so readers can check the evidence without waiting for an external site. Keep each excerpt and its page or section reference aligned with the linked edition. Label transcriptions and keep SpicyGov notes outside the source text.
+
+**Copy question and sources** copies the question, answer, citations, and follow-up for your AI chat. No setup is required. **Connect your AI** reveals the MCP server URL, setup guide, and WebMCP status without loading the catalog. **Explore data** opens the [table explorer](https://spicygov.ai/?table=congress_bills). Existing record and profile URLs still open directly.
+
+The homepage search goes to `/sources/`. Choose a dataset and open **Downloads** for public downloads. **Request a data source** opens a draft in the [public issue tracker](https://github.com/mikewolfd/spicygov/issues). Visitors review and submit it on GitHub.
+
+In browsers supporting WebMCP, the homepage registers read-only tools directly. `search_datasets` searches the published catalog, `get_dataset` returns column types, direct links between datasets and paged file links, and `preview_records` runs a bounded read in the explorer’s worker. Use every field in a connection together and check the matching records before citing them. A partial preview cannot establish that no matches exist. These tools load data on first use. Reload to refresh the publication. The explorer retains its own `read_explorer` and `open_dataset` tools.
+
 ## Development
 
 Requires Node.js 22.13 or newer.

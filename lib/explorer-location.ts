@@ -86,6 +86,16 @@ export type LocationState = {
   markField?: string;
 };
 export const initial: LocationState = { id: 'congress_bills', filters: [], cursor: 0, view: 'records' };
+export const explorerHref = makeHref(initial);
+
+// Shared records use table, while collection and profile links can omit it.
+// Preserve older links into the default table without routing campaign tags there.
+export function isExplorerLink(search: string): boolean {
+  const params = new URLSearchParams(search);
+  return ['table', 'view', 'where', 'at', 'sort', 'order', 'connection', 'detail', 'from',
+    'prev', 'bounded', 'mark', 'markField', 'mt'].some(key => params.has(key));
+}
+
 export function readLocation(search = window.location.search): LocationState {
   const p = new URLSearchParams(search);
   // Profiles use strict, catalog-dependent validation. Even malformed or

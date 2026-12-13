@@ -257,7 +257,7 @@ function Evidence({table, keys, detail, onNavigate}: {table: Dataset; keys: Filt
     {detail && <p>This overview shows selected fields. <ProfileLink href={detail}
       onNavigate={onNavigate}>Open the full record for all source references</ProfileLink></p>}
     {table.coverage && <p>{table.coverage}</p>}
-    {table.sources.map(source => <p key={source.id}>{source.url ? <a href={source.url}>{source.name} ↗</a> : source.name}</p>)}
+    {table.sources.map(source => <p key={source.id}>{source.url ? <a href={source.url} target="_blank" rel="noopener noreferrer">{source.name} ↗</a> : source.name}</p>)}
     {keys.map(f => <code key={f.column}>{pretty(f.column)} {displayFilter(f)}</code>)}
     {(table.artifactDigest || table.publicationIdentity) && <code>{table.artifactDigest || table.publicationIdentity}</code>}
     {table.connectionNotes.map(note => <p key={note}>{note}</p>)}
