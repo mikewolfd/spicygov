@@ -300,7 +300,7 @@ test('CBO observations retain the source value, period and dimensions in either 
   const selected = {source_record_id:id,variable:'tax',date:'FY2027',vintage:'2024-06',
     value_raw:'0.000',unit:'Billions of $',file_type:'annual_fy',category:'income',
     series_description:'Income tax receipts',estimate_type:'projected',section:'Tax returns',variable_note:'Adjusted'};
-  const overview = row => render({table,row,route,sections:[]}).split('Published ')[0];
+  const overview = row => render({table,row,route,sections:[]}).split('Sources and coverage')[0];
   const html = overview({commit_sha:'internal',value:1.23,metadata_json:'private metadata',...selected});
   assert.equal(html,overview(Object.fromEntries(Object.entries(selected).sort())));
   assert.match(html,/<h1>Income tax receipts<\/h1>/);
@@ -321,7 +321,7 @@ function vetoProfile(table,row) {
   const props = {table,row,route,collection:{tables:[table],joins:[]},sections:[]};
   const html = render({...props,lookup:undefined,preparedTable:{row,counts:{}}});
   const full = render({...props,row:{...row,source_locator_json:'internal',footnotes_json:'raw note'}});
-  assert.equal(html.split('Published ')[0],full.split('Published ')[0]);
+  assert.equal(html.split('Sources and coverage')[0],full.split('Sources and coverage')[0]);
   assert.match(html,/This overview shows selected fields/);
   const link = new URL(html.match(/href="([^"]+)">View record/)[1].replaceAll('&amp;', '&'),'https://example.org');
   assert.equal(link.searchParams.get('table'),table.id);
@@ -376,7 +376,7 @@ test('county profiles preserve five-digit IDs, unit, survey window and the publi
     const props = {row,table,route,sections:[],collection:{tables:[table],joins:[]}};
     const ordinary = render({...props,row:{estimate:1,margin_of_error:1,variable_metadata_json:'hidden raw data',...row}});
     const prepared = render({...props,lookup:undefined,preparedTable:{row,counts:{}}});
-    assert.equal(ordinary.split('Published ')[0],prepared.split('Published ')[0]);
+    assert.equal(ordinary.split('Sources and coverage')[0],prepared.split('Sources and coverage')[0]);
     return prepared;
   };
   const income = profile({});
@@ -543,6 +543,10 @@ test('lobbying records describe the parties and reporting period without exposin
   const indexed={...row,filing_type_display:'4th Quarter - Report',registrant_id:'1375',client_id:'102611'};
   const detail=render({table,row:indexed,route:mod.exports.profileForRow(table,indexed)});
   assert.match(detail,/<h1>2010 · 4th Quarter - Report<\/h1>/);
+  assert.match(detail,/Client ID<\/dt><dd>102611/);
+  assert.match(detail,/Registrant ID<\/dt><dd>1375/);
+  const named=render({table,row:{...indexed,...parties},route:mod.exports.profileForRow(table,indexed)});
+  assert.doesNotMatch(named,/Client ID<\/dt>|Registrant ID<\/dt>/);
   assert.ok(!detail.split('Sources and coverage')[0].replaceAll(/href="[^"]+"/g,'').includes(filing_uuid));
   assert.match(detail,/Sources and coverage.*fffb8983/);
 });
@@ -607,4 +611,33 @@ test('nontechnical column names cannot put a digest or an encoded key back in th
     assert.ok(source.includes(id));
     assert.match(main,/FY 2023/);
   }
+});
+
+test('publication dates qualify roster and committee status without duplicating unavailable labels',()=>{
+  const published='2026-12-07';
+  const main=html=>html.split('Sources and coverage')[0];
+  assert.match(main(render({table:{...members,published}})),/Current roster.*Published Dec 7, 2026/);
+  const table={...dataset('committees','system_code'),published};
+  for(const is_current of [true,false]) {
+    const item={name:'Finance',system_code:'ssfi00',is_current};
+    const html=render({table,row:item,route:mod.exports.profileForRow(table,item)});
+    assert.match(main(html),/Current committee.*Published Dec 7, 2026/);
+  }
+  const missing=render({page});
+  assert.match(missing,/In publication order · Publication date unavailable/);
+  assert.doesNotMatch(missing,/Published Publication date unavailable/);
+});
+
+test('an empty intermediate window only describes that part of the publication',()=>{
+  const html=render({page:{...page,hasPrevious:true,done:false}});
+  assert.match(html,/No matches in this part of the publication/);
+  assert.match(html,/Continue checking/);
+  assert.doesNotMatch(html,/No matches so far/);
+});
+
+test('an amendment description keeps its readable citation in the byline',()=>{
+  const table=dataset('amendments','amendment_id');
+  const item={amendment_id:'119-samdt-7057',purpose:'Revise the reporting deadline'};
+  const detail=render({table,row:item,route:mod.exports.profileForRow(table,item)});
+  assert.match(detail,/<h1>Revise the reporting deadline<\/h1>.*profile-byline.*S\.Amdt\. 7057/);
 });
