@@ -1,19 +1,26 @@
 @import './scorecard-results.css';
+@import './dashboard-redesign.css';
 .topbar:has(.id-trigger) { gap: clamp(20px, 4vw, 76px); }
 .id-trigger, .profile-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
+  min-height: 36px;
   background: white;
   color: var(--primary);
   border: 1px solid #b7c7b5;
   border-radius: 6px;
-  padding: 9px 12px;
-  font: 600 14px/1.3 Arial, sans-serif;
+  padding: 7px 12px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 .id-trigger { margin-left: auto; white-space: nowrap; }
-.id-trigger:hover, .profile-btn:hover { background: var(--secondary); }
+.id-trigger:hover, .profile-btn:hover { background: var(--secondary); border-color: var(--primary); }
 .id-search-panel {
   max-height: min(85dvh, var(--radix-popover-content-available-height, 85dvh));
   overflow: auto;
@@ -21,13 +28,14 @@
 }
 .id-search-panel form, .id-search-panel label { display: grid; gap: 8px; min-width: 0; }
 .id-search-panel form { gap: 16px; }
-.id-search-panel h2, .profile-section h2 { font-size: 20px; font-weight: 600; letter-spacing: -.6px; }
+.id-search-panel h2 { font-size: 20px; font-weight: 600; letter-spacing: -.6px; }
 .id-search-panel label { font-size: 14px; font-weight: 600; }
 .id-search-panel input, .id-search-panel select {
   width: 100%;
   min-width: 0;
   border: 1px solid #afbead;
-  font: 16px Arial, sans-serif;
+  font: inherit;
+  font-size: 16px;
   padding: 10px;
   border-radius: 4px;
 }
@@ -36,16 +44,30 @@
 .id-search-panel input:disabled { background: var(--secondary); }
 .id-search-panel p { font-size: 14px; }
 .id-search-panel [role="alert"] { color: var(--destructive); }
-.id-search-panel .profile-btn, .profile-choices button[aria-pressed="true"] { color: white; background: var(--primary); }
+.id-search-panel .profile-btn { color: white; background: var(--primary); }
 
 .main-pane.profile-pane { overflow: auto; }
 .main-pane.profile-pane:focus-visible { outline: 2px solid #64845d; outline-offset: -2px; }
-.profile-more { margin: 8px 0; font-size: 14px; color: var(--primary); }
-.profile-more summary { width: fit-content; font-weight: 600; padding: 8px 0; }
-.profile-screen { color: var(--foreground); overflow-wrap: anywhere; padding-bottom: 40px; line-height: 1.5; }
-.profile-screen h1 { margin: 16px 0 4px; font: 600 clamp(30px, 4vw, 48px)/1.12 Georgia, serif; letter-spacing: -.035em; }
+
+/* --- Generic profile screen ---
+ * Every dataset without a bespoke dashboard renders here. It borrows the --dr-*
+ * tokens and card language of dashboard-redesign.css: white bordered cards on
+ * warm paper, serif card titles, tabular figures.
+ */
+.profile-screen {
+  max-width: 1080px;
+  color: var(--dr-ink);
+  overflow-wrap: anywhere;
+  padding-bottom: 48px;
+  line-height: 1.55;
+}
+.profile-screen *, .profile-screen *::before, .profile-screen *::after { box-sizing: border-box; }
+.profile-screen :focus-visible { outline: 2px solid var(--dr-green); outline-offset: 2px; }
+.profile-screen h1 { margin: 16px 0 4px; font: 600 clamp(30px, 4vw, 48px)/1.12 Georgia, "Times New Roman", serif; letter-spacing: -.035em; }
 .profile-screen h1.profile-long-title { font-size: clamp(25px, 2.7vw, 36px); }
-.profile-screen a { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #aec4ae; }
+.profile-screen > h2 { margin: 14px 0 4px; font: 600 20px/1.25 Georgia, "Times New Roman", serif; letter-spacing: -.015em; }
+.profile-screen > p { margin: 8px 0; max-width: 72ch; }
+.profile-screen a { color: var(--dr-green); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #b4cab9; }
 .profile-screen a:hover { text-decoration-color: currentColor; }
 .profile-toolbar, .profile-toolbar > span, .profile-toolbar a, .profile-pages {
   display: flex;
@@ -53,40 +75,96 @@
   gap: 10px;
   flex-wrap: wrap;
 }
-.profile-toolbar { gap: 16px; font-size: 14px; }
-.profile-toolbar > span { margin-right: auto; color: var(--primary); font: 12px ui-monospace, monospace; text-transform: uppercase; letter-spacing: 1.2px; }
-.profile-toolbar a { gap: 4px; }
-.profile-byline { color: #476049; font-size: 17px; }
+.profile-toolbar { gap: 16px; font-size: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--dr-rule); }
+.profile-toolbar > span { margin-right: auto; color: var(--dr-green); font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: uppercase; letter-spacing: 1.2px; }
+.profile-toolbar a { gap: 4px; font-weight: 600; }
+.profile-byline { color: var(--dr-ink-2); font-size: 17px; }
+
+/* Key facts: one card, label over value. */
 .profile-facts {
-  margin: 20px 0 10px;
+  margin: 18px 0 12px;
   display: flex;
-  gap: 18px 36px;
-  background: var(--secondary);
-  padding: 18px 22px;
   flex-wrap: wrap;
-  border-left: 3px solid #64845d;
+  gap: 14px 32px;
+  padding: 16px 18px;
+  border: 1px solid var(--dr-rule);
+  border-radius: 10px;
+  background: var(--dr-surface);
 }
-.profile-facts div { flex: 1 1 auto; min-width: 0; }
-.profile-facts dt, .profile-muted, .profile-related li p { color: #536452; font-size: 13px; }
-.profile-facts dd { margin-top: 3px; font-weight: 600; }
+.profile-facts div { flex: 1 1 auto; min-width: min(100%, 120px); }
+.profile-facts dt { color: var(--dr-ink-3); font-size: 12px; font-weight: 600; letter-spacing: .02em; }
+.profile-facts dd { margin-top: 2px; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.profile-muted, .profile-related li p { color: var(--dr-ink-3); font-size: 13px; }
 .profile-muted { margin: 4px 0 12px; }
-.profile-related { margin: 26px 0; }
-.profile-choices { display: flex; gap: 6px; flex-wrap: wrap; }
-.profile-choices button { border-radius: 5px; padding: 9px 13px; font-size: 14px; font-weight: 600; }
-.profile-choices button[aria-pressed="false"] { color: #334b36; background: #edf2e9; }
-.profile-choices button[aria-pressed="false"]:hover { background: #dee9d8; }
-.profile-choices button:disabled, .profile-choices p { color: #667065; font-size: 13px; }
-.profile-overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 0 36px; }
-.profile-overview .profile-muted { margin-top: 4px; }
-.profile-overview .profile-btn { margin-top: 4px; }
-.profile-section { margin-top: 22px; }
-.profile-section li { padding: 14px 0; border-top: 1px solid var(--border); font-weight: 600; }
-.profile-section li p { font-weight: 400; margin-top: 4px; }
-.profile-pages { margin-top: 10px; }
-.profile-evidence { padding: 16px 0; border-top: 1px solid var(--border); font-size: 14px; }
-.profile-evidence summary { cursor: pointer; font-weight: 600; }
+
+/* Section tabs */
+.profile-related { margin: 22px 0; }
+.profile-choices { display: flex; gap: 6px; flex-wrap: wrap; align-items: flex-start; }
+.profile-choices > div { min-width: 0; }
+.profile-choices button {
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.profile-choices button[aria-pressed="false"] { color: var(--dr-ink-2); background: var(--dr-wash); }
+.profile-choices button[aria-pressed="false"]:hover:not(:disabled) { color: var(--dr-ink); background: var(--dr-wash-strong); }
+.profile-choices button[aria-pressed="true"] { color: #fff; background: var(--dr-green); }
+.profile-choices button:disabled { color: var(--dr-ink-3); background: transparent; border-color: var(--dr-rule); border-style: dashed; cursor: default; }
+.profile-choices p { margin: 2px 2px 0; max-width: 34ch; color: var(--dr-ink-3); font-size: 12px; }
+.profile-more { margin: 8px 0 0; font-size: 13px; color: var(--dr-green); }
+.profile-more summary { width: fit-content; font-weight: 600; padding: 4px 0; cursor: pointer; }
+.profile-more .profile-choices { margin-top: 6px; }
+
+/* Record cards: overview previews, the open section, and linked records. */
+.profile-overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; margin-top: 18px; }
+.profile-section, .profile-refs, .profile-evidence {
+  min-width: 0;
+  margin-top: 18px;
+  padding: 15px 18px;
+  border: 1px solid var(--dr-rule);
+  border-radius: 10px;
+  background: var(--dr-surface);
+}
+.profile-overview .profile-section { display: flex; flex-direction: column; margin-top: 0; }
+.profile-section h2, .profile-refs h2 { margin: 0; font: 600 17px/1.25 Georgia, "Times New Roman", serif; letter-spacing: -.015em; }
+.profile-section h2 + .profile-muted { margin: 3px 0 0; font-size: 12.5px; }
+.profile-section .profile-muted { margin: 3px 0 0; }
+.profile-section ul { margin-top: 12px; }
+.profile-section li { padding: 11px 0; border-top: 1px solid var(--dr-rule); font-weight: 600; }
+.profile-section li p { font-weight: 400; margin-top: 3px; }
+.profile-section [role="status"] { font-size: 14px; color: var(--dr-ink-2); }
+.profile-overview .profile-btn { align-self: flex-start; margin-top: auto; }
+.profile-overview ul { margin-bottom: 12px; }
+.profile-pages { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--dr-rule); }
+.profile-group { border-top: 1px solid var(--dr-rule); }
+.profile-section .profile-group:first-of-type { margin-top: 12px; }
+.profile-group > summary { padding: 11px 0; font-weight: 600; color: var(--dr-green); cursor: pointer; }
+.profile-group[open] > summary { color: var(--dr-ink); }
+.profile-group > ul { margin-top: 0; }
+
+.profile-refs ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 0 24px; margin-top: 6px; }
+.profile-refs li { min-width: 0; border-top: 1px solid var(--dr-rule); padding: 10px 0; margin-top: 6px; }
+.profile-refs li > a { font-weight: 600; }
+.profile-refs .profile-muted { margin: 2px 0 0; }
+.profile-refs summary { width: fit-content; margin-top: 8px; color: var(--dr-green); font-weight: 600; font-size: 13px; cursor: pointer; }
+/* A linked record's preview facts sit inside the card; no card within a card. */
+.profile-refs .profile-facts { margin: 8px 0 0; padding: 0; border: 0; border-radius: 0; background: none; gap: 8px 24px; }
+.profile-refs .profile-facts dd { font-size: 13.5px; }
+
+.profile-evidence { font-size: 14px; }
+.profile-evidence summary { cursor: pointer; font-weight: 600; color: var(--dr-ink-2); }
+.profile-evidence[open] summary { color: var(--dr-ink); padding-bottom: 10px; border-bottom: 1px solid var(--dr-rule); }
 .profile-evidence p, .profile-screen [role="status"] { margin: 10px 0; }
-.profile-evidence code { display: block; font-size: 12px; }
+.profile-evidence code { display: block; margin-top: 4px; color: var(--dr-ink-3); font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
 @media (max-width: 820px) {
   .topbar:has(.id-trigger) { gap: 14px; }
   .topbar:has(.id-trigger) nav { gap: 13px; }
@@ -95,19 +173,17 @@
   .topbar:has(.id-trigger) .mobile-menu { margin-left: 0; }
   .profile-toolbar { gap: 12px; }
   .profile-toolbar > span { width: 100%; }
-  .profile-facts { padding: 14px; gap: 14px 22px; }
+  .profile-facts { padding: 14px; gap: 12px 22px; }
+  .profile-section, .profile-refs, .profile-evidence { padding: 14px; }
+  .profile-overview { gap: 14px; }
 }
 @media (max-width: 490px) {
   .topbar:has(.id-trigger) { flex-wrap: wrap; height: 94px; column-gap: 12px; row-gap: 0; }
   .topbar:has(.id-trigger) nav { order: 4; width: 100%; height: 36px; gap: 24px; }
   .topbar:has(.id-trigger) + .workspace { height: calc(100dvh - 94px); }
   .id-trigger span { display: inline; }
-  .profile-choices button { padding: 10px; }
+  .profile-choices button { min-height: 40px; }
 }
-
-.profile-refs { margin-top: 22px; }
-.profile-refs h2 { font-size: 18px; font-weight: 600; }
-.profile-refs ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 0 24px; }
-.profile-refs li { border-top: 1px solid var(--border); padding-top: 10px; margin-top: 8px; }
-.profile-refs a { font-weight: 600; }
-.profile-refs summary { color: var(--primary); font-weight: 600; font-size: 14px; }
+@media (prefers-reduced-motion: reduce) {
+  .profile-screen * { transition: none !important; }
+}

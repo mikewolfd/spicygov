@@ -1,24 +1,25 @@
 /* Tokens match the splash page (app/home.css) and dashboard fact strips (components/profiles/profiles.css). */
 :root {
   --paper: #fcfcf7;
-  --ink: #17281f;
+  --ink: #1a211d;
   --green: #245c3a;
-  --secondary: #4f6055;
-  --line: #d9dfd6;
+  --secondary: #46534a;
+  --line: #dfe5dc;
   --wash: #edf1e9;
   --tint: #eaf1e5;
   --field: #bbcaba;
   --amber: #e7ac21;
   --serif: Georgia, 'Times New Roman', serif;
+  --sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --mono: ui-monospace, Menlo, Consolas, monospace;
   --bar-h: 79px;
   color: var(--ink);
   background: var(--paper);
-  font-family: 'Helvetica Neue', Arial, sans-serif;
+  font-family: var(--sans);
 }
 
 * { box-sizing: border-box; }
-html { background: var(--paper); color: var(--ink); font: 16px/1.5 'Helvetica Neue', Arial, sans-serif; }
+html { background: var(--paper); color: var(--ink); font: 16px/1.5 var(--sans); }
 body, h1, h2, h3, p, ul, dl, dd { margin: 0; }
 ul { padding: 0; list-style: none; }
 a { color: inherit; text-decoration: none; }

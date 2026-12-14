@@ -639,7 +639,13 @@ export function keyHref(table: Dataset | undefined, column: string, value: strin
   return route?.kind === 'profile' ? route.href : undefined;
 }
 
-export type SearchLocation = { query: string; kind: SearchKind | 'all'; open?: string };
+export type SearchLocation = {
+  query: string;
+  kind: SearchKind | 'all';
+  open?: string;
+  tab?: string;
+  congress?: number;
+};
 
 export function isProfileOrCollectionHref(href: string | undefined): boolean {
   if (!href || !href.startsWith('/?')) return false;
@@ -658,15 +664,38 @@ export function readSearchLocation(search: string): SearchLocation {
   const kind = kindOrder.includes(rawKind as SearchKind) ? (rawKind as SearchKind) : 'all';
   const rawOpen = (params.get('open') ?? '').trim();
   const open = isProfileOrCollectionHref(rawOpen) ? rawOpen : undefined;
-  return open ? { query, kind, open } : { query, kind };
+  if (!open) return { query, kind };
+  const rawTab = (params.get('tab') ?? '').trim();
+  const tab = rawTab && rawTab.length <= 160 ? rawTab : undefined;
+  const rawCong = params.get('congress');
+  const parsedCong = rawCong && /^\d{1,3}$/.test(rawCong) ? Number(rawCong) : undefined;
+  const congress = parsedCong && parsedCong >= 1 && parsedCong <= 200 ? parsedCong : undefined;
+  return {
+    query,
+    kind,
+    open,
+    ...(tab ? { tab } : {}),
+    ...(congress ? { congress } : {}),
+  };
 }
 
-export function searchUrl(query: string, kind: SearchKind | 'all' = 'all', open?: string): string {
+export function searchUrl(
+  query: string,
+  kind: SearchKind | 'all' = 'all',
+  open?: string,
+  extra?: { tab?: string; congress?: number },
+): string {
   const params = new URLSearchParams();
   const trimmed = query.trim();
   if (trimmed) params.set('q', trimmed);
   if (trimmed && kind !== 'all') params.set('kind', kind);
-  if (open && isProfileOrCollectionHref(open)) params.set('open', open);
+  if (open && isProfileOrCollectionHref(open)) {
+    params.set('open', open);
+    if (extra?.tab) params.set('tab', extra.tab);
+    if (extra?.congress && Number.isInteger(extra.congress) && extra.congress >= 1 && extra.congress <= 200) {
+      params.set('congress', String(extra.congress));
+    }
+  }
   const encoded = params.toString();
   return encoded ? `/search/?${encoded}` : '/search/';
 }

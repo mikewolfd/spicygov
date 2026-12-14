@@ -4,7 +4,7 @@
 import {spawnSync} from 'node:child_process';
 import selection from '../content/profile-release.json' with {type:'json'};
 
-for (const role of ['members','tables','index','lists','facts','scorecards']) {
+for (const role of ['members','tables','index','lists','facts','scorecards','summaries']) {
   if (!/^[a-f0-9]{64}$/.test(selection[role])) throw Error('Invalid profile digest for ' + role);
 }
 const result = spawnSync('npm', ['run', 'build:assets'], {stdio:'inherit', env:{
@@ -16,6 +16,7 @@ const result = spawnSync('npm', ['run', 'build:assets'], {stdio:'inherit', env:{
   VITE_DASHBOARD_LISTS:selection.lists,
   VITE_DASHBOARD_FACTS:selection.facts,
   VITE_SCORECARD_RELEASE:selection.scorecards,
+  VITE_DASHBOARD_SUMMARIES:selection.summaries,
 }});
 if (result.error) throw result.error;
 process.exitCode = result.status ?? 1;

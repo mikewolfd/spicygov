@@ -1,6 +1,7 @@
 import { explorerHref } from "../lib/explorer-location";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { ArrowLeft, ArrowRight, ArrowUpRight, ChevronDown, Search, X } from "lucide-react";
 import {
   count,
   publicationDate,
@@ -40,8 +41,8 @@ import { registerSourceCoverageTags, sourceCoverageTags, tableCoverageTags } fro
 import { fetchJson } from "../lib/publication-evidence";
 import { parseRegisterSourcePeriods, type RegisterSourcePeriods } from "../lib/register-source-periods";
 import "../app/globals.css";
-import "./style.css";
 import "../components/profiles/profiles.css";
+import "./style.css";
 import { IdSearch } from "../components/profiles/id-search";
 import { profileDisposition } from "../lib/profile-keys";
 
@@ -383,13 +384,15 @@ function SourcesPage() {
         </a>
         <nav aria-label="Main">
           <a href="/search/">Search</a>
-          <a href={explorerHref}>Explore</a>
           <a href="/topics/">Topics</a>
           <span className="nav-active" aria-current="page">
-            Sources
+            All datasets
           </span>
+          <a href={explorerHref}>Explore</a>
           <a href="/mcp/">MCP</a>
-          <a href="https://docs.spicygov.ai" target="_blank" rel="noopener noreferrer">Data docs</a>
+          <a href="https://docs.spicygov.ai" target="_blank" rel="noopener noreferrer">
+            Data docs <ArrowUpRight size={15} aria-hidden="true" />
+          </a>
         </nav>
         <IdSearch key={initialTable ?? ""} tables={publicationsPending ? [] : tables} initialTable={initialTable}
           error={error} onNavigate={href => window.location.assign(href)} />
@@ -401,7 +404,7 @@ function SourcesPage() {
         {selected ? (
           <>
             <button className="back-to-results" onClick={back}>
-              ← Back to results
+              <ArrowLeft size={16} aria-hidden="true" /> Back to results
               {location.query && <span> for “{location.query}”</span>}
             </button>
             {error && (
@@ -474,18 +477,16 @@ function SourcesPage() {
           <>
             <header className="directory-heading">
               <div>
-                <span className="page-kicker">DATA DIRECTORY</span>
-                <h1>Sources</h1>
+                <span className="page-kicker">Data directory</span>
+                <h1>All datasets</h1>
               </div>
               <p>
-                Find public data to explore or download.
+                Every public dataset on SpicyGov, and the original sources
+                behind it. Free to explore or download.
               </p>
             </header>
             <div className="directory-search">
-              <svg aria-hidden="true" viewBox="0 0 24 24">
-                <circle cx="10.5" cy="10.5" r="6.5" />
-                <path d="m16 16 5 5" />
-              </svg>
+              <Search size={20} aria-hidden="true" />
               <label className="sr-only" htmlFor="source-search">
                 Search sources and data
               </label>
@@ -503,7 +504,7 @@ function SourcesPage() {
                   aria-label="Clear search"
                   onClick={() => filter({ query: "" }, true)}
                 >
-                  ×
+                  <X size={18} aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -530,7 +531,7 @@ function SourcesPage() {
                 {views.find((view) => view.id === location.view)!.description}
               </p>
               <div className="directory-filters">
-                <label>
+                <label className="filter-select">
                   <span className="sr-only">Topic</span>
                   <select
                     aria-label="Topic"
@@ -542,9 +543,10 @@ function SourcesPage() {
                       <option key={topic}>{topic}</option>
                     ))}
                   </select>
+                  <ChevronDown size={16} aria-hidden="true" />
                 </label>
                 {location.view !== "attention" && (
-                  <label>
+                  <label className="filter-select">
                     <span className="sr-only">Availability</span>
                     <select
                       aria-label="Availability"
@@ -575,14 +577,15 @@ function SourcesPage() {
                         </>
                       )}
                     </select>
+                    <ChevronDown size={16} aria-hidden="true" />
                   </label>
                 )}
                 {location.view === "catalog" && <>
-                  <label>
+                  <label className="filter-input">
                     <span className="sr-only">Data year or period</span>
-                    <input aria-label="Data year or period" type="search" placeholder="Data year or period" value={location.period} onChange={event => filter({ period: event.target.value }, true)} />
+                    <input aria-label="Data year or period" type="search" placeholder="Year or period" value={location.period} onChange={event => filter({ period: event.target.value }, true)} />
                   </label>
-                  <label>
+                  <label className="filter-check">
                     <input type="checkbox" checked={location.includeUnknown} onChange={event => filter({ includeUnknown: event.target.checked })} /> Include unknown periods
                   </label>
                 </>}
@@ -605,14 +608,16 @@ function SourcesPage() {
                     : `${count(results.length)} ${location.view === "available" ? "datasets" : location.view === "catalog" ? "sources" : "items"}`}
                 {location.query && <> matching “{location.query}”</>}
               </p>
-              <details>
-                <summary>Details</summary>
+              <details className="directory-status">
+                <summary>Catalog status <ChevronDown size={14} aria-hidden="true" /></summary>
+                <div className="directory-status-panel">
                 {manifest && <p>Catalog updated {publicationDate(manifest.generatedAt)}.</p>}
                 {(publicationsPending || reviewPending) && <p>Checking dataset information…</p>}
                 {loadingPeriods && <p role="status">Loading source periods…</p>}
                 {coveragePending && <p role="status">Loading dataset periods…</p>}
                 {warnings.map(warning => <p key={warning}>{warning}</p>)}
-                {warnings.length > 0 && <button onClick={() => setRetry(retry + 1)}>Retry dataset information</button>}
+                {warnings.length > 0 && <button className="text-button" onClick={() => setRetry(retry + 1)}>Retry dataset information</button>}
+                </div>
               </details>
             </div>
             {(error || catalogError) && (
@@ -636,7 +641,7 @@ function SourcesPage() {
               </div>
             )}
             {coverageError && needsCoverageMaps && <p role="status" className="directory-notices">{coverageError} <button onClick={() => setCoverageRetry(value => value + 1)}>Retry period counts</button></p>}
-            {!!discovery?.failures.length && needsPeriods && <p role="alert">Periods could not be loaded for {discovery.failures.length} sources. <button onClick={() => { setDiscovery(undefined); setPeriodRetry(value => value + 1); }}>Retry source periods</button></p>}
+            {!!discovery?.failures.length && needsPeriods && <p role="alert" className="directory-notices">Periods could not be loaded for {discovery.failures.length} sources. <button onClick={() => { setDiscovery(undefined); setPeriodRetry(value => value + 1); }}>Retry source periods</button></p>}
             <div
               className="directory-list"
               aria-label="Search results"
@@ -648,7 +653,6 @@ function SourcesPage() {
                     ? "Dataset & publisher"
                     : "Source & publisher"}
                 </span>
-                <span>Data periods</span>
                 <span>
                   {location.view === "available" ? "Records" : "Files saved"}
                 </span>
@@ -688,13 +692,14 @@ function SourcesPage() {
                     >
                       <span className="result-name">
                         <strong>{result.title}</strong>
-                        {result.publisher !== "Publisher not recorded" && <span className="result-publisher">
-                          {result.publisher.includes(";") ? "Multiple publishers" : result.publisher}
-                        </span>}
-                      </span>
-                      <span className="result-state">
-                        {tags.length > 0 && <span className="coverage-tags" aria-label="Recorded period coverage">{tags.map(tag => <span key={tag.label} className="coverage-tag" title={tag.detail} aria-label={`${tag.label}. ${tag.detail}`}>{tag.label}</span>)}</span>}
-                        {location.view === "attention" && result.attention && <span className="result-attention">{readableCopy(result.attention)}</span>}
+                        <span className="result-meta">
+                          {result.publisher !== "Publisher not recorded" && <span className="result-publisher">
+                            {result.publisher.includes(";") ? "Multiple publishers" : result.publisher}
+                          </span>}
+                          {result.topic && <span className="result-topic">{result.topic}</span>}
+                          {tags.length > 0 && <span className="coverage-tags" aria-label="Recorded period coverage">{tags.map(tag => <span key={tag.label} className="coverage-tag" title={tag.detail} aria-label={`${tag.label}. ${tag.detail}`}>{tag.label}</span>)}</span>}
+                          {location.view === "attention" && result.attention && <span className="result-attention">{readableCopy(result.attention)}</span>}
+                        </span>
                       </span>
                       <span className="result-count">
                         {result.entry ? (
@@ -703,20 +708,20 @@ function SourcesPage() {
                             <small>{tableCountUnit(result.entry.table)}</small>
                           </>
                         ) : (
-                          <>
-                            <strong>
-                              {result.collection!.holdings.objects > 0
-                                ? count(result.collection!.holdings.objects)
-                                : result.collection!.statuses.includes("external-by-choice") ? "Stored elsewhere" : result.collection!.statuses.includes("known-not-acquired") ? "Not downloaded" : "0"}
-                            </strong>
-                            <small>
-                              {result.collection!.holdings.objects === 1 ? "file" : "files"}
-                            </small>
-                          </>
+                          result.collection!.holdings.objects > 0 ? (
+                            <>
+                              <strong>{count(result.collection!.holdings.objects)}</strong>
+                              <small>{result.collection!.holdings.objects === 1 ? "file" : "files"}</small>
+                            </>
+                          ) : (
+                            <span className="result-count-note">
+                              {result.collection!.statuses.includes("external-by-choice") ? "Stored elsewhere" : result.collection!.statuses.includes("known-not-acquired") ? "Not downloaded" : "No files saved"}
+                            </span>
+                          )
                         )}
                       </span>
                       <span className="result-arrow">
-                        Open <span aria-hidden="true">→</span>
+                        Open <ArrowRight size={15} aria-hidden="true" />
                       </span>
                     </a>
                   </div>
@@ -766,7 +771,7 @@ function SourcesPage() {
                     window.scrollTo({ top: 0, behavior: "instant" });
                   }}
                 >
-                  ← Previous
+                  <ArrowLeft size={15} aria-hidden="true" /> Previous
                 </button>
                 <span>
                   Page {page} of {pages}
@@ -779,12 +784,12 @@ function SourcesPage() {
                     window.scrollTo({ top: 0, behavior: "instant" });
                   }}
                 >
-                  Next →
+                  Next <ArrowRight size={15} aria-hidden="true" />
                 </button>
               </nav>
             )}
             <footer className="directory-footer">
-              <a href="https://docs.spicygov.ai" target="_blank" rel="noopener noreferrer">Data documentation ↗</a>
+              <a href="https://docs.spicygov.ai" target="_blank" rel="noopener noreferrer">Data documentation <ArrowUpRight size={14} aria-hidden="true" /></a>
             </footer>
           </>
         )}

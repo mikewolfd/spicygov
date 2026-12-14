@@ -16,6 +16,9 @@ import { profileForRow, profileRoute } from '../../lib/profile-keys';
 import type { ProfileViewProps } from '../../lib/profile-types';
 import { ScoreProvider, Scores, ScorecardSummary } from './scorecard-results';
 import { scoreSections } from '../../lib/scorecard-results';
+import { BillDashboard } from './bill-dashboard';
+import { CommitteeDashboard } from './committee-dashboard';
+import { MemberDashboard } from './member-dashboard';
 import { opaqueIdentifier, chamber, committeeRole, joined, ProfileLink, RecordLink, recordTitle, relatedHref, technicalKey, text } from './record-links';
 
 function publicationLabel(date: unknown) {
@@ -362,6 +365,22 @@ export function ProfileView(props: ProfileViewProps) {
   const detail = makeHref({id:table.id, view:'records', cursor:0, detail:true, filters:exact.filters});
   const outcome=missingOutcomes[table.id];
   const section=props.sections.find(s=>s.id===props.page?.id && !s.unavailable);
+  const scoreSection=section?.table.id ?? (props.dashboardSummary?.kind==='members' ? 'scorecard_member_links' : undefined);
+  const redesigned = !grouped && row && props.dashboardSummary && props.dashboardSummary.kind === table.id;
+  if (redesigned) {
+    return <ScoreProvider collection={props.collection} table={table.id} row={row} section={scoreSection}>
+      <div className="profile-screen" key={route.href}>
+        {!props.hideToolbar && <div className="profile-toolbar">
+          <span><BookOpen size={15}/> {table.id === 'members' ? 'Member of Congress' : table.id === 'congress_bills' ? 'Congressional bill' : table.label}</span>
+          <ProfileLink href={detail} onNavigate={onNavigate}>View record <ArrowUpRight size={15}/></ProfileLink>
+          <CopyLink href={exact.href}/>
+        </div>}
+        {props.dashboardSummary?.kind === 'members' ? <MemberDashboard {...props} row={row} table={table}/> :
+          props.dashboardSummary?.kind === 'congress_bills' ? <BillDashboard {...props} row={row} table={table}/> :
+          <CommitteeDashboard {...props} row={row} table={table}/>}
+      </div>
+    </ScoreProvider>;
+  }
   return <ScoreProvider collection={props.collection} table={table.id} row={row} section={section?.table.id}>
     <article className="profile-screen" key={route.href}>
     {!props.hideToolbar && <div className="profile-toolbar">

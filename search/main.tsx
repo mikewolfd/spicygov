@@ -770,12 +770,19 @@ function SearchApp() {
   }, [store.committees]);
 
   const navigate = useCallback(
-    (nextQuery: string, nextKind: SearchKind | 'all' = 'all', nextOpen?: string, options?: { replace?: boolean; trail?: TrailCrumb[] }) => {
+    (
+      nextQuery: string,
+      nextKind: SearchKind | 'all' = 'all',
+      nextOpen?: string,
+      options?: { replace?: boolean; trail?: TrailCrumb[]; tab?: string; congress?: number },
+    ) => {
       const trimmed = nextQuery.trim();
       const resolvedKind = trimmed ? nextKind : 'all';
       const resolvedOpen = nextOpen && isProfileOrCollectionHref(nextOpen) ? nextOpen : undefined;
       const nextTrail = resolvedOpen ? (options?.trail ?? []) : [];
-      const nextUrl = searchUrl(trimmed, resolvedKind, resolvedOpen);
+      const nextTab = resolvedOpen ? options?.tab || undefined : undefined;
+      const nextCongress = resolvedOpen ? options?.congress : undefined;
+      const nextUrl = searchUrl(trimmed, resolvedKind, resolvedOpen, { tab: nextTab, congress: nextCongress });
       const currentUrl = window.location.pathname + window.location.search;
       const historyState = { ...(window.history.state ?? {}), searchTrail: nextTrail };
       if (nextUrl !== currentUrl) {
@@ -787,7 +794,13 @@ function SearchApp() {
       } else {
         window.history.replaceState(historyState, '', nextUrl);
       }
-      setLoc({ query: trimmed, kind: resolvedKind, open: resolvedOpen });
+      setLoc({
+        query: trimmed,
+        kind: resolvedKind,
+        open: resolvedOpen,
+        ...(nextTab ? { tab: nextTab } : {}),
+        ...(nextCongress ? { congress: nextCongress } : {}),
+      });
       setTrail(nextTrail);
       setDraft(trimmed);
       setMenuOpen(false);
@@ -1197,8 +1210,34 @@ function SearchApp() {
     return `No dashboard is named “${loc.query}”`;
   }, [loc.query, isOpen, currentDashLabel, identifier, pastedProfile, totalMatches, loadingKinds.length, hasCoverageGaps]);
 
+  const handleSectionChange = useCallback(
+    (tab: string) => {
+      if (!loc.open) return;
+      navigate(loc.query, loc.kind, loc.open, {
+        replace: true,
+        trail,
+        tab: tab || undefined,
+        congress: loc.congress,
+      });
+    },
+    [loc.query, loc.kind, loc.open, loc.congress, trail, navigate],
+  );
+
+  const handleCongressChange = useCallback(
+    (congress?: number) => {
+      if (!loc.open) return;
+      navigate(loc.query, loc.kind, loc.open, {
+        replace: true,
+        trail,
+        tab: loc.tab,
+        congress,
+      });
+    },
+    [loc.query, loc.kind, loc.open, loc.tab, trail, navigate],
+  );
+
   const needsCatalogReload = Boolean(catalogError) || failedKinds.some(f => requiresCatalogReload(f.message));
-  const currentShareUrl = searchUrl(loc.query, loc.kind, loc.open);
+  const currentShareUrl = searchUrl(loc.query, loc.kind, loc.open, { tab: loc.tab, congress: loc.congress });
   const compactCount = totalMatches > 0 ? totalMatches : navigableResults.length;
 
   const paneContent = isOpen && loc.open && (
@@ -1317,6 +1356,10 @@ function SearchApp() {
           onStop={loadedProfile.stop}
           onContinue={loadedProfile.continueLookup}
           onNavigate={handleDashboardNavigate}
+          initialSection={loc.tab}
+          initialCongress={loc.congress}
+          onSectionChange={handleSectionChange}
+          onCongressChange={handleCongressChange}
           hideToolbar
         />
       )}
@@ -1342,6 +1385,7 @@ function SearchApp() {
           </a>
           <a className="optional" href="/topics/">Topics</a>
           <a className="optional" href="/sources/">All datasets</a>
+          <a className="optional" href="/mcp/">MCP</a>
           <a className="optional" href="https://docs.spicygov.ai" target="_blank" rel="noopener noreferrer">
             Data docs <ArrowUpRight size={16} aria-hidden="true" />
           </a>
