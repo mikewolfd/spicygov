@@ -50,7 +50,7 @@ function HearingRecord({ hearing, testimony, reason }: { hearing: Hearing; testi
   const hasStatementIndex = includesWords(hearing.title, index.term);
   const statements = testimony.rows?.filter(item => item.event_id === hearing.event_id);
   return <details>
-    <summary>{hearing.title} <span className="topic-record-meta"> · Hearing {hearing.event_id}</span></summary>
+    <summary>{hearing.title} <span className="topic-record-meta"> · <span className="topic-nowrap">Hearing {hearing.event_id}</span></span></summary>
     <p className="topic-record-reason">{reason} · {hearing.date}</p>
     <p>{listed.length ? 'This hearing lists ' + listed.map(billLabel).join(', ') + '.' : 'No bill is listed in this hearing record.'}</p>
     <a href={hearingSource(hearing.event_id)} target="_blank" rel="noopener noreferrer">Open hearing {hearing.event_id} in Congress Explorer</a>
@@ -81,7 +81,10 @@ function Bills({ query, bills, hearings, testimony, table }: {
   table?: Dataset;
   query: string; bills: ReadState<Bill>; hearings: ReadState<Hearing>; testimony: ReadState<Statement>;
 }) {
-  const [subjectQuery, setSubjectQuery] = useState(query);
+  // The inputs start empty and fall back to the page query, so a typed filter never has to be cleared first.
+  const [subjectFilter, setSubjectFilter] = useState('');
+  const [showAll, setShowAll] = useState(false);
+  const subjectQuery = subjectFilter.trim() ? subjectFilter : query;
   const [billQuery, setBillQuery] = useState('');
   const selected = new URLSearchParams(location.search).get('billSubject') || '';
   const terms = useMemo(() => [...new Set(bills.rows?.flatMap(b => b.subjects))].sort(), [bills.rows]);
@@ -95,17 +98,19 @@ function Bills({ query, bills, hearings, testimony, table }: {
     <details className="topic-subjects" open={!selected}>
       <summary>Choose a legislative subject</summary>
       <label htmlFor="congress-subject">Find a subject assigned to bills by the Library of Congress</label>
-      <input id="congress-subject" type="search" value={subjectQuery} onChange={e => setSubjectQuery(e.target.value)} />
+      <input id="congress-subject" type="search" value={subjectFilter} placeholder="Filter legislative subjects…"
+        onChange={e => { setSubjectFilter(e.target.value); setShowAll(false); }} />
       <Status state={bills} name="Legislative subjects" />
       {bills.rows && hearings.rows && subjectQuery.trim() && !choices.length && <p>No subject names or related bills matched. Try part of a subject name.</p>}
       {choices.some(choice => choice.assignedBills > 0) && <p className="topic-scope">Suggestions include subjects assigned to bills whose
         title or listed hearing contains “{phraseInQuestion(subjectQuery) || subjectQuery.trim()}”.</p>}
-      <ul className="topic-choices">{choices.map(({ label: term }) => <li key={term}>
+      <ul className={'topic-choices' + (showAll ? '' : ' is-capped')}>{choices.map(({ label: term }) => <li key={term}>
         <a href={termUrl(query, term)} aria-label={'Browse bills filed under ' + term}>{term}</a>
-        {term === 'Water quality' && <a className="topic-term-source" href={'/atlas/?' + new URLSearchParams({
-          q: term, open: 'urn:ref:source-concept:v2:loc-lst:019fc9f2-c758-7ca0-9dc3-ccc4e104c641',
-        })}>Legislative vocabulary</a>}
       </li>)}</ul>
+      {!showAll && choices.length > 5 && <button type="button" className="topic-choices-more" onClick={() => setShowAll(true)}>Show more</button>}
+      {choices.some(choice => choice.label === 'Water quality') && <p className="topic-scope"><a href={'/atlas/?' + new URLSearchParams({
+        q: 'Water quality', open: 'urn:ref:source-concept:v2:loc-lst:019fc9f2-c758-7ca0-9dc3-ccc4e104c641',
+      })}>Water quality in the legislative vocabulary</a></p>}
     </details>
     {selected && <>
       <Status state={bills} name="Bill subject assignments" />
@@ -134,14 +139,16 @@ function Bills({ query, bills, hearings, testimony, table }: {
 }
 
 function Titles({ query, hearings, testimony }: { query: string; hearings: ReadState<Hearing>; testimony: ReadState<Statement> }) {
-  const [words, setWords] = useState(query);
+  const [typed, setTyped] = useState('');
+  const words = typed.trim() ? typed : query;
   const suggested = phraseInQuestion(words);
   const matches = useMemo(() => hearingTitles(hearings.rows || [], words), [hearings.rows, words]);
   return <section className="sg-card topic-panel" aria-labelledby="congress-title-heading">
     <h3 id="congress-title-heading">Hearing titles</h3>
     <label htmlFor="congress-title">Words in the hearing title</label>
-    <input type="search" id="congress-title" value={words} onChange={e => setWords(e.target.value)} />
-    {suggested && <button onClick={() => setWords(suggested)}>Search titles for “{suggested}”</button>}
+    <input type="search" id="congress-title" value={typed} placeholder="Filter hearing titles…" onChange={e => setTyped(e.target.value)} />
+    {!typed.trim() && <p className="topic-scope">Showing hearing titles that contain “{query}”.</p>}
+    {suggested && <button onClick={() => setTyped(suggested)}>Search titles for “{suggested}”</button>}
     <Status state={hearings} name="Hearing titles" />
     {hearings.rows && words.trim() && <Results key={words} rows={matches} unit="matching hearings"
       empty="No hearing title in this release contains this phrase."

@@ -4,13 +4,12 @@ import { registerHomeTools } from '../lib/home-tools';
 import { browserModelContext } from '../lib/webmcp-context';
 
 export function BrowserAccess() {
-  const [state, setState] = useState<'ready' | 'unsupported' | 'failed' | 'pending'>('pending');
+  // Stays hidden until WebMCP is found, so browsers without it (and the prerender) show nothing.
+  const [state, setState] = useState<'ready' | 'failed' | 'pending' | 'hidden'>('hidden');
   useEffect(() => {
     const context = browserModelContext();
-    if (!context) {
-      setState('unsupported');
-      return;
-    }
+    if (!context) return;
+    setState('pending');
     const lifecycle = new AbortController();
     let mounted = true;
     void registerHomeTools(context, lifecycle).then(ready => {
@@ -19,12 +18,7 @@ export function BrowserAccess() {
     return () => { mounted = false; lifecycle.abort(); };
   }, []);
 
-  if (state === 'unsupported') {
-    return <details className="browser-access browser-help">
-      <summary>Can I use WebMCP in this browser?</summary>
-      <p className="instruction">WebMCP is unavailable here. You can still copy an example or use the connector URL above.</p>
-    </details>;
-  }
+  if (state === 'hidden') return null;
 
   return <div className="browser-access">
     <h2><AppWindow size={18} aria-hidden="true" /> WebMCP in your browser</h2>
@@ -71,7 +65,7 @@ export function FindData() {
     </div>
     <form method="get" action="/search/" role="search" aria-label="Search dashboards">
       <Search size={19} aria-hidden="true" />
-      <input type="search" name="q" aria-label="Search members, bills, committees, judges or firms" placeholder="Try “Elizabeth Warren” or “H.R. 1”" />
+      <input type="search" name="q" aria-label="Search members, bills, committees, judges or firms" placeholder="Try “H.R. 1” or “Warren”" />
       <button>Search</button>
     </form>
   </section>;

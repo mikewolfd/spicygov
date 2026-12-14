@@ -16,7 +16,7 @@ import { makeHref } from '../../lib/explorer-location';
 import { profileLinks } from '../../lib/profile-links';
 import { profileRoute } from '../../lib/profile-keys';
 import type { ProfileViewProps } from '../../lib/profile-types';
-import { ratingValue } from '../../lib/scorecard-results';
+import { metricName, ratingValue, type ScoreData } from '../../lib/scorecard-results';
 import {
   CongressFilterBanner,
   CopyChip,
@@ -77,6 +77,18 @@ function findSectionId(props: ProfileViewProps, tableId: string): string | undef
   return props.sections.find(s => !s.unavailable && (s.id === tableId || s.table.id === tableId))?.id;
 }
 
+function Th({ long, short }: { long: string; short: string }) {
+  return (
+    <th>
+      <span className="dr-wide-only">{long}</span>
+      <span className="dr-narrow-only">{short}</span>
+    </th>
+  );
+}
+
+const shortYears = (congress: number) => congressYears(congress).replace(/^\d{2}(\d{2})–\d{2}(\d{2})$/, '$1–$2');
+const MOBILE_CONGRESSES = 8;
+
 function CongressRuler({
   congresses,
   selectedCongress,
@@ -87,6 +99,11 @@ function CongressRuler({
   onSelectCongress?: (c?: number) => void;
 }) {
   const [asTable, setAsTable] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const newestFirst = useMemo(() => [...congresses].reverse(), [congresses]);
+  // A selected Congress is never left hidden behind the "show all" fold.
+  const selectedFolded = newestFirst.findIndex(c => c.n === selectedCongress) >= MOBILE_CONGRESSES;
+  const mobileRows = showAll || selectedFolded ? newestFirst : newestFirst.slice(0, MOBILE_CONGRESSES);
 
   const maxBills = Math.max(1, ...congresses.map(c => c.b));
   const maxVotes = Math.max(1, ...congresses.map(c => c.y + c.na + c.nv + c.o));
@@ -137,17 +154,17 @@ function CongressRuler({
             <thead>
               <tr>
                 <th>Congress</th>
-                <th>Years</th>
-                <th>Sponsored</th>
-                <th>Became law</th>
-                <th>Recorded votes</th>
+                <th className="dr-wide-only">Years</th>
+                <Th long="Sponsored" short="Bills" />
+                <Th long="Became law" short="Law" />
+                <Th long="Recorded votes" short="Votes" />
                 <th>Yea</th>
                 <th>Nay</th>
-                <th>Not voting</th>
+                <Th long="Not voting" short="NV" />
               </tr>
             </thead>
             <tbody>
-              {[...congresses].reverse().map(c => {
+              {newestFirst.map(c => {
                 const total = c.y + c.na + c.nv + c.o;
                 const active = selectedCongress === c.n;
                 return (
@@ -161,8 +178,9 @@ function CongressRuler({
                       >
                         {ordinal(c.n)}
                       </button>
+                      <span className="dr-table-yrs dr-narrow-only">{shortYears(c.n)}</span>
                     </td>
-                    <td>{congressYears(c.n)}</td>
+                    <td className="dr-wide-only">{congressYears(c.n)}</td>
                     <td>{count(c.b)}</td>
                     <td>{count(c.en)}</td>
                     <td>{count(total)}</td>
@@ -195,6 +213,65 @@ function CongressRuler({
             </span>
           </div>
 
+          {/* Narrow screens: one full-width row per Congress, newest first. CSS shows this or the columns. */}
+          <div className="dr-cong-rows" role="group" aria-label="Activity by Congress, newest first">
+            {mobileRows.map(c => {
+              const totalVotes = c.y + c.na + c.nv + c.o;
+              const nvOther = c.nv + c.o;
+              const selected = selectedCongress === c.n;
+              const dimmed = selectedCongress !== undefined && !selected;
+              return (
+                <button
+                  key={c.n}
+                  type="button"
+                  className={`dr-cong-row${selected ? ' is-selected' : ''}${dimmed ? ' is-dimmed' : ''}`}
+                  aria-pressed={selected}
+                  aria-label={`${ordinal(c.n)} Congress (${congressYears(c.n)}): ${c.b} bills sponsored${
+                    c.en ? `, ${c.en} became law` : ''
+                  }; ${totalVotes} recorded votes (${c.y} Yea, ${c.na} Nay, ${nvOther} Not voting or other)`}
+                  onClick={() => toggle(c.n)}
+                >
+                  <span className="dr-cong-row-label">
+                    <span className="dr-cong-ord">{ordinal(c.n)}</span>
+                    <span className="dr-cong-yrs">{shortYears(c.n)}</span>
+                  </span>
+                  <span className="dr-cong-row-bars" aria-hidden="true">
+                    <span className="dr-hbar-line">
+                      <span className="dr-hbar-track">
+                        {c.b > 0 && (
+                          <span className="dr-hbar is-bills" style={{ width: `${Math.max(2, (c.b / maxBills) * 100)}%` }}>
+                            {c.en > 0 && <span className="dr-hbar-law" style={{ width: `${(c.en / c.b) * 100}%` }} />}
+                          </span>
+                        )}
+                      </span>
+                      <span className="dr-hbar-num">
+                        {count(c.b)}
+                        {c.en > 0 && <span className="dr-cong-law"> · {c.en} law{c.en === 1 ? '' : 's'}</span>}
+                      </span>
+                    </span>
+                    <span className="dr-hbar-line">
+                      <span className="dr-hbar-track">
+                        {totalVotes > 0 && (
+                          <span className="dr-hbar" style={{ width: `${Math.max(2, (totalVotes / maxVotes) * 100)}%` }}>
+                            {c.y > 0 && <span className="dr-vote-seg is-yea" style={{ flexGrow: c.y }} />}
+                            {c.na > 0 && <span className="dr-vote-seg is-nay" style={{ flexGrow: c.na }} />}
+                            {nvOther > 0 && <span className="dr-vote-seg is-nv" style={{ flexGrow: nvOther }} />}
+                          </span>
+                        )}
+                      </span>
+                      <span className="dr-hbar-num">{count(totalVotes)}</span>
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+            {mobileRows.length < newestFirst.length && (
+              <button type="button" className="dr-small-btn dr-cong-more" onClick={() => setShowAll(true)}>
+                Show all {newestFirst.length} Congresses
+              </button>
+            )}
+          </div>
+
           <div className="dr-ruler-scroll">
             <div className="dr-ruler-cols" role="group" aria-label="Activity by Congress">
               {congresses.map(c => {
@@ -208,7 +285,7 @@ function CongressRuler({
                 const nvPct = totalVotes > 0 ? (nvOther / totalVotes) * 100 : 0;
                 const selected = selectedCongress === c.n;
                 const dimmed = selectedCongress !== undefined && !selected;
-                const yearsShort = congressYears(c.n).replace(/^\d{2}(\d{2})–\d{2}(\d{2})$/, '$1–$2');
+                const yearsShort = shortYears(c.n);
                 const aria = `${ordinal(c.n)} Congress (${congressYears(c.n)}): ${c.b} bills sponsored${
                   c.en ? `, ${c.en} became law` : ''
                 }; ${totalVotes} recorded votes (${c.y} Yea, ${c.na} Nay, ${nvOther} Not voting or other)`;
@@ -277,7 +354,7 @@ function formatRatingEntry(card: unknown, r: Row): { label: string; value: strin
   const metric = text(r.metric_id);
   const annual = card === 'ila:api-details' && /^(?:allScores|scores):202[2-5]:/.test(metric);
   const unavailable = annual && status === '1';
-  const name = text(r.name) || 'Score';
+  const name = metricName(r.name) || 'Score';
   const period = text(r.period);
   const label = period && period !== name ? `${name} · ${period}` : name;
   return {
@@ -285,6 +362,11 @@ function formatRatingEntry(card: unknown, r: Row): { label: string; value: strin
     value: unavailable ? 'N/A' : value || '—',
     sub: text(r.rank) ? `Rank ${text(r.rank)}` : undefined,
   };
+}
+
+/** The loaded, verified ratings are the one count every scorecard figure shows. */
+function verifiedRatings(scores: ScoreData | 'loading' | undefined): number | undefined {
+  return scores && scores !== 'loading' ? scores.rows.length : undefined;
 }
 
 function MemberScorecardsCard({
@@ -335,7 +417,7 @@ function MemberScorecardsCard({
       });
   }, [scores, selectedCongress, filterText, sortBy]);
 
-  const totalVerified = scores && scores !== 'loading' ? scores.rows.length : undefined;
+  const totalVerified = verifiedRatings(scores);
   const visible = compact ? rows.slice(0, 8) : rows;
   const linksHelper = scoreTable ? profileLinks(props.collection, scoreTable) : undefined;
 
@@ -351,7 +433,7 @@ function MemberScorecardsCard({
       }
       footerLabel={
         compact && rows.length > visible.length && onBrowseAll
-          ? `View all ${count(rows.length)} scorecard ratings`
+          ? `View all ${count(rows.length)} verified ratings`
           : undefined
       }
       onFooterClick={onBrowseAll}
@@ -363,7 +445,7 @@ function MemberScorecardsCard({
       {selectedCongress && onClearCongress && (
         <CongressFilterBanner
           congress={selectedCongress}
-          scopeNote={`Showing ${count(rows.length)} scorecard ${rows.length === 1 ? 'edition' : 'editions'} from the ${ordinal(selectedCongress)} Congress.`}
+          scopeNote={`Showing ${count(rows.length)} verified ${rows.length === 1 ? 'rating' : 'ratings'} from the ${ordinal(selectedCongress)} Congress.`}
           onClear={onClearCongress}
         />
       )}
@@ -395,7 +477,7 @@ function MemberScorecardsCard({
           </div>
 
           {visible.length === 0 ? (
-            <p className="dr-empty">No scorecard editions match this filter.</p>
+            <p className="dr-empty">No verified ratings match this filter.</p>
           ) : (
             <ul className="dr-list">
               {visible.map(r => {
@@ -513,6 +595,7 @@ function MemberScorecardsCard({
 export function MemberDashboard(props: ProfileViewProps & { row: Row; table: Dataset }) {
   const { row, table, collection, onNavigate, onSelect, selectedCongress, onSelectCongress } = props;
   const [enactedOnly, setEnactedOnly] = useState(false);
+  const verified = verifiedRatings(useContext(Scores));
 
   const summary: MemberSummaryData | undefined =
     props.dashboardSummary?.kind === 'members' ? props.dashboardSummary.data : undefined;
@@ -556,7 +639,7 @@ export function MemberDashboard(props: ProfileViewProps & { row: Row; table: Dat
       : summary?.counts.votes ?? pre?.member_votes?.count;
     const cosponCount = summary?.counts.cosponsored ?? pre?.bill_cosponsors?.count;
     const amendCount = summary?.counts.amendments ?? pre?.amendments?.count;
-    const scoreCount = summary?.counts.scorecards;
+    const scoreCount = verified ?? summary?.counts.scorecards;
 
     const list: FigureItem[] = [];
     if (billsCount !== undefined) {
@@ -601,12 +684,13 @@ export function MemberDashboard(props: ProfileViewProps & { row: Row; table: Dat
         id: 'scorecards',
         label: 'Advocacy scorecards',
         value: scoreCount,
+        sub: verified !== undefined ? 'verified ratings' : undefined,
         sectionId: scoreSecId,
         active: Boolean(scoreSecId && props.page?.id === scoreSecId),
       });
     }
     return list;
-  }, [activeCong, summary, props.previews, props.page?.id, billsSecId, votesSecId, cosponSecId, amendSecId, scoreSecId]);
+  }, [activeCong, summary, verified, props.previews, props.page?.id, billsSecId, votesSecId, cosponSecId, amendSecId, scoreSecId]);
 
   // Filtered sponsored bills & votes for Overview
   const visibleBills = useMemo(() => {
@@ -646,7 +730,7 @@ export function MemberDashboard(props: ProfileViewProps & { row: Row; table: Dat
         member_votes: summary.counts.votes,
         bill_cosponsors: summary.counts.cosponsored,
         amendments: summary.counts.amendments,
-        scorecard_member_links: summary.counts.scorecards,
+        scorecard_member_links: verified ?? summary.counts.scorecards,
       }
     : {};
 
@@ -660,6 +744,8 @@ export function MemberDashboard(props: ProfileViewProps & { row: Row; table: Dat
     filters: 'filters' in props.route ? props.route.filters : [],
   });
 
+  // Full-history lists ignore the Congress filter; their buttons say so.
+  const allScope = selectedCongress ? ' (all Congresses)' : '';
   const maxAreaCount = summary?.areas.length ? Math.max(1, ...summary.areas.map(([, n]) => n)) : 1;
 
   return (
@@ -773,7 +859,7 @@ export function MemberDashboard(props: ProfileViewProps & { row: Row; table: Dat
                     </button>
                   ) : undefined
                 }
-                footerLabel={billsSecId && summary.counts.bills > visibleBills.length ? `Browse all ${count(summary.counts.bills)} sponsored bills` : undefined}
+                footerLabel={billsSecId && summary.counts.bills > visibleBills.length ? `Browse all ${count(summary.counts.bills)} sponsored bills${allScope}` : undefined}
                 onFooterClick={billsSecId ? () => onSelect(billsSecId) : undefined}
               >
                 {visibleBills.length === 0 ? (
@@ -821,7 +907,7 @@ export function MemberDashboard(props: ProfileViewProps & { row: Row; table: Dat
                     ? `${count(activeCong.y + activeCong.na + activeCong.nv + activeCong.o)} recorded votes · newest first`
                     : `${count(summary.counts.votes)} recorded votes · newest first`
                 }
-                footerLabel={votesSecId && summary.counts.votes > visibleVotes.length ? `Browse all ${count(summary.counts.votes)} recorded votes` : undefined}
+                footerLabel={votesSecId && summary.counts.votes > visibleVotes.length ? `Browse all ${count(summary.counts.votes)} recorded votes${allScope}` : undefined}
                 onFooterClick={votesSecId ? () => onSelect(votesSecId) : undefined}
               >
                 {visibleVotes.length === 0 ? (
@@ -891,7 +977,7 @@ export function MemberDashboard(props: ProfileViewProps & { row: Row; table: Dat
               <SectionCard
                 title="Committee assignments"
                 meta={commEntries.cong ? `${ordinal(commEntries.cong)} Congress (${congressYears(commEntries.cong)})` : 'Published assignments'}
-                footerLabel={commSecId ? 'Browse full assignment history' : undefined}
+                footerLabel={commSecId ? `Browse full assignment history${allScope}` : undefined}
                 onFooterClick={commSecId ? () => onSelect(commSecId) : undefined}
               >
                 {commEntries.full.length === 0 && commEntries.subs.length === 0 ? (

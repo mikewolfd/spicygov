@@ -537,6 +537,9 @@
 .dr-swatch.is-nay { background: var(--dr-nay); }
 .dr-swatch.is-nv { background: var(--dr-nv); }
 
+.dr-narrow-only,
+.dr-cong-rows { display: none; }
+
 .dr-ruler-scroll {
   overflow-x: auto;
   padding-bottom: 4px;
@@ -724,6 +727,100 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+
+.dr-table-yrs {
+  font-size: 11.5px;
+  color: var(--dr-ink-3);
+}
+
+/* Congress rows: the narrow-screen form of the ruler */
+.dr-cong-row {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-top-color: var(--dr-rule);
+  border-radius: 0;
+  background: transparent;
+  color: var(--dr-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dr-cong-row:first-child { border-top-color: transparent; }
+.dr-cong-row:hover { background: var(--dr-wash); }
+
+.dr-cong-row.is-selected {
+  background: var(--dr-green-soft);
+  border-color: var(--dr-green);
+  border-radius: 8px;
+}
+
+.dr-cong-row.is-dimmed { opacity: 0.55; }
+
+.dr-cong-row-label,
+.dr-cong-row-bars {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dr-cong-row-bars { gap: 4px; }
+
+.dr-hbar-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px;
+  align-items: center;
+  gap: 8px;
+}
+
+.dr-hbar-track {
+  display: block;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--dr-wash);
+}
+
+.dr-hbar {
+  display: flex;
+  height: 100%;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.dr-hbar.is-bills { background: var(--dr-green); }
+.dr-hbar-law { background: #143620; }
+.dr-hbar .dr-vote-seg { flex: 1 1 0; min-width: 0; }
+
+.dr-hbar-num {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--dr-ink-2);
+  white-space: nowrap;
+}
+
+.dr-cong-more {
+  margin-top: 10px;
+  min-height: 44px;
+  width: 100%;
+  justify-content: center;
+}
+
+.dr-version-code {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--dr-ink-3);
+}
+
+/* A panel focused by revealPanel is a scroll target, not a control. */
+.dr-dash .dr-tabs-wrap + [tabindex="-1"]:focus { outline: none; }
 
 /* --- Item Lists (Bills, Votes, Actions, Committees, Versions) --- */
 .dr-list {
@@ -1440,6 +1537,67 @@
   .dr-roster-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  /* One swipeable row of tabs that stays in reach while the panel scrolls. */
+  .dr-tabs-wrap {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: var(--dr-bg);
+    padding-top: 8px;
+  }
+
+  /* Open, the extra list would cover the panel it pins over. */
+  .dr-tabs-wrap:has(.dr-more-tabs[open]) {
+    position: static;
+  }
+
+  .dr-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+  }
+
+  .dr-tabs::-webkit-scrollbar { display: none; }
+
+  .dr-tabs .dr-tab {
+    flex: none;
+    min-height: 44px;
+    white-space: nowrap;
+  }
+
+  /* Leave the pinned strip's height clear above a revealed panel. */
+  .dr-tabs-wrap + * {
+    scroll-margin-top: 100px;
+  }
+}
+
+@media (max-width: 640px) {
+  .dr-wide-only,
+  .dr-ruler-scroll { display: none; }
+  .dr-narrow-only { display: inline; }
+  .dr-cong-rows { display: block; }
+
+  .dr-table .dr-table-yrs { display: block; }
+
+  .dr-table th,
+  .dr-table td {
+    padding: 8px 8px;
+  }
+
+  .dr-table th:first-child,
+  .dr-table td:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--dr-surface);
+    box-shadow: 1px 0 0 var(--dr-rule);
+  }
+
+  .dr-table th:first-child { background: #fafbf8; }
+  .dr-table tr.is-selected td:first-child { background: var(--dr-green-soft); }
 }
 
 @media (prefers-reduced-motion: reduce) {

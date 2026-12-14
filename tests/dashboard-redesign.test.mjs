@@ -13,6 +13,7 @@ const { outputFiles } = await build({
       export { readSearchLocation, searchUrl } from './lib/entity-search';
       export { ProfileView } from './components/profiles/profile-view';
       export { Scores } from './components/profiles/scorecard-results';
+      export { metricName, ratingValue } from './lib/scorecard-results';
     `,
   },
   bundle: true,
@@ -41,6 +42,11 @@ const {
   searchUrl,
   ProfileView,
   Scores,
+  metricName,
+  ratingValue,
+  stripLeadingTitle,
+  stripPartyState,
+  versionLabel,
 } = mod.exports;
 
 function dataset(id, ...keys) {
@@ -54,6 +60,15 @@ function dataset(id, ...keys) {
     connectionNotes: [],
     recordIdentity: { columns: keys, basis: 'declared_main_key', uniqueness: 'unique' },
     columns: keys.map(name => ({ name, type: 'VARCHAR' })),
+  };
+}
+
+function baseProps() {
+  const noop = () => {};
+  return {
+    lookup: { status: 'found' }, hideToolbar: true, progress: 0, busy: false, error: '',
+    onRetry: noop, onContinue: noop, onStop: noop, onNavigate: noop, onSelect: noop,
+    onNext: noop, onPrevious: noop, onStopSection: noop, onRetrySection: noop,
   };
 }
 
@@ -127,7 +142,7 @@ test('MemberDashboard renders accessible Congress ruler, factual attendance note
   const dashboardSummary = {
     kind: 'members',
     data: {
-      counts: { bills: 484, enacted: 5, cosponsored: 1200, amendments: 42, votes: 4043, scorecards: 1 },
+      counts: { bills: 484, enacted: 5, cosponsored: 1200, amendments: 42, votes: 4043, scorecards: 3 },
       congresses: [
         { n: 116, b: 89, en: 1, y: 162, na: 206, nv: 352, o: 0 },
         { n: 119, b: 25, en: 0, y: 200, na: 220, nv: 10, o: 0 },
@@ -166,6 +181,18 @@ test('MemberDashboard renders accessible Congress ruler, factual attendance note
           { metric_id: 'life', name: 'Lifetime Score', primary: false, period: 'lifetime', unit: '%', value: '98', status: null, rank: null },
         ],
       },
+      {
+        scorecard_id: 'cpac:116',
+        publisher_member_key: 'W000817',
+        publisher: 'CPAC',
+        edition: '2019 Ratings',
+        congress: 116,
+        basis: 'Congress stated by publisher',
+        ratings: [
+          { metric_id: 'r', name: 'acuRatings.rating', primary: true, period: null, unit: '%', value: '5.2631578947368425', status: null, rank: null },
+          { metric_id: 'l', name: 'acuLifetimeRatings.acuVotes', primary: false, period: 'lifetime', unit: '%', value: '14%', status: null, rank: null },
+        ],
+      },
     ],
   };
 
@@ -175,11 +202,12 @@ test('MemberDashboard renders accessible Congress ruler, factual attendance note
     { id: 'scorecard_member_links', label: 'Scorecards', table: scoreLinks, filters: [] },
   ];
 
-  const html = renderToStaticMarkup(
+  const renderMember = extra => renderToStaticMarkup(
     createElement(
       Scores.Provider,
       { value: scoreData },
       createElement(ProfileView, {
+        ...extra,
         collection,
         table: members,
         row,
@@ -203,6 +231,7 @@ test('MemberDashboard renders accessible Congress ruler, factual attendance note
       }),
     ),
   );
+  const html = renderMember();
 
   assert.match(html, /Elizabeth Warren/);
   assert.match(html, /Recorded votes/);
@@ -214,6 +243,99 @@ test('MemberDashboard renders accessible Congress ruler, factual attendance note
   assert.match(html, /AFL-CIO/);
   assert.match(html, /https:\/\/aflcio\.org\/scorecard/);
   assert.match(html, /should not be compared across groups/);
+
+  // Raw publisher keys and computed floats read as labels and rounded figures.
+  assert.match(html, /ACU Rating/);
+  assert.match(html, /ACU Lifetime Votes/);
+  assert.match(html, />5\.3%</);
+  assert.match(html, />14%</);
+  assert.doesNotMatch(html, /acuRatings|acuVotes|5\.26|%\s*%/);
+
+  // The verified rows (2), not the summary's count (3), are the one scorecard figure.
+  assert.match(html, /2 verified ratings/);
+  assert.match(html, /<span class="dr-fig-val">2<\/span><span class="dr-fig-label">Advocacy scorecards/);
+  assert.match(html, /<span>Scorecards<\/span><span class="dr-tab-n">2<\/span>/);
+  assert.doesNotMatch(html, /scorecard editions?\b/);
+
+  // Narrow-screen rows list Congresses newest first; unfiltered browse buttons carry no scope suffix.
+  const rows = html.slice(html.indexOf('dr-cong-rows'), html.indexOf('dr-ruler-scroll'));
+  assert.ok(rows.indexOf('119th') > 0 && rows.indexOf('119th') < rows.indexOf('116th'));
+  assert.match(rows, /25–27/);
+  assert.match(html, /Browse all 484 sponsored bills</);
+
+  const filtered = renderMember({ selectedCongress: 116, onSelectCongress: () => {} });
+  assert.match(filtered, /Browse all 484 sponsored bills \(all Congresses\)/);
+  assert.match(filtered, /Browse all 4,043 recorded votes \(all Congresses\)/);
+  assert.match(filtered, /Showing 1 verified rating from the 116th Congress/);
+});
+
+test('Record by Congress folds a long career to the newest eight rows', () => {
+  const congresses = Array.from({ length: 11 }, (_, i) => ({ n: 109 + i, b: i, en: 0, y: 10, na: 5, nv: 1, o: 0 }));
+  const html = renderToStaticMarkup(
+    createElement(ProfileView, {
+      ...baseProps(),
+      collection: { tables: [dataset('members', 'bioguide_id')], joins: [] },
+      table: dataset('members', 'bioguide_id'),
+      row: { bioguide_id: 'X000001', name_official_full: 'Long Career', roster: 'current' },
+      route: { kind: 'profile', id: 'members', filters: [{ column: 'bioguide_id', value: 'X000001' }], href: '/?table=members&view=profile&bioguide_id=X000001' },
+      sections: [],
+      dashboardSummary: {
+        kind: 'members',
+        data: { counts: { bills: 55, enacted: 0, cosponsored: 0, amendments: 0, votes: 176, scorecards: 0 }, congresses, terms: [], areas: [], bills: [], votes: [], committees: {} },
+        publishers: {},
+      },
+    }),
+  );
+  const rows = html.slice(html.indexOf('dr-cong-rows'), html.indexOf('dr-ruler-scroll'));
+  assert.equal(rows.match(/dr-cong-row[ "]/g).length, 8);
+  assert.match(rows, /119th/);
+  assert.doesNotMatch(rows, /111th/);
+  assert.match(rows, /Show all 11 Congresses/);
+  // The desktop chart still carries every Congress.
+  assert.equal(html.match(/dr-cong-col[ "]/g).length, 11);
+});
+
+test('rating values never double a percent sign and round only computed floats', () => {
+  assert.equal(ratingValue('5.2631578947368425', '%'), '5.3%');
+  assert.equal(ratingValue('5.2631578947368425', null), '5.3');
+  assert.equal(ratingValue('99.96', '%'), '99.96%');
+  assert.equal(ratingValue('99.999', '%'), '100%');
+  assert.equal(ratingValue('13.33', '%'), '13.33%');
+  assert.equal(ratingValue('100', 'percent'), '100%');
+  assert.equal(ratingValue('14%', '%'), '14%');
+  assert.equal(ratingValue('14 %', '%'), '14%');
+  assert.equal(ratingValue('14%', null), '14%');
+  assert.equal(ratingValue('-2.5', 'points'), '-2.5 points');
+  assert.equal(ratingValue('A+', 'grade'), 'A+');
+  assert.equal(ratingValue('N/A', '%'), 'N/A');
+});
+
+test('metricName rewrites only raw dotted publisher keys', () => {
+  assert.equal(metricName('acuRatings.rating'), 'ACU Rating');
+  assert.equal(metricName('acuLifetimeRatings.acuVotes'), 'ACU Lifetime Votes');
+  assert.equal(metricName('2024 Score'), '2024 Score');
+  assert.equal(metricName('Lifetime Score'), 'Lifetime Score');
+  assert.equal(metricName('U.S. Chamber rating'), 'U.S. Chamber rating');
+  assert.equal(metricName(null), '');
+});
+
+test('bill text helpers strip a glued title and a repeated party-state, and name raw version slugs', () => {
+  const title = 'National POW/MIA Flag Act';
+  assert.equal(stripLeadingTitle(`${title} The bill changes the days.`, title), 'The bill changes the days.');
+  assert.equal(stripLeadingTitle(`${title}: The bill changes the days.`, title), `${title}: The bill changes the days.`);
+  assert.equal(stripLeadingTitle(`${title}. The bill changes the days.`, title), `${title}. The bill changes the days.`);
+  assert.equal(stripLeadingTitle(`${title}s are amended.`, title), `${title}s are amended.`);
+  assert.equal(stripLeadingTitle(title, title), title);
+  assert.equal(stripLeadingTitle('The bill changes the days.', ''), 'The bill changes the days.');
+
+  assert.equal(stripPartyState('Sen. Rounds, Mike [R-SD]'), 'Sen. Rounds, Mike');
+  assert.equal(stripPartyState('Rep. Ocasio-Cortez, Alexandria [D-NY-14]'), 'Rep. Ocasio-Cortez, Alexandria');
+  assert.equal(stripPartyState('Tom Cotton'), 'Tom Cotton');
+
+  assert.equal(versionLabel('Enrolled Bill', 'enr'), 'Enrolled Bill');
+  assert.equal(versionLabel('enr', 'enr'), 'Enrolled Bill');
+  assert.equal(versionLabel('', 'is'), 'Introduced in Senate');
+  assert.equal(versionLabel('reported_in_senate', ''), 'Reported in senate');
 });
 
 test('BillDashboard renders CRS summary, Congress.gov link, elapsed-day progress track, and party split', () => {
@@ -243,12 +365,12 @@ test('BillDashboard renders CRS summary, Congress.gov link, elapsed-day progress
         ['Passed House', '2019-10-22'],
         ['Became law', '2019-11-07'],
       ],
-      summary: { t: 'Requires the POW/MIA flag to be displayed whenever the U.S. flag is displayed.', d: '2019-11-07', desc: 'Public Law' },
+      summary: { t: 'National POW/MIA Flag Act Requires the POW/MIA flag to be displayed whenever the U.S. flag is displayed.', d: '2019-11-07', desc: 'Public Law' },
       actions: [['2019-11-07', 'Became Public Law No: 116-69.']],
       parties: [['D', 27], ['R', 20], ['I', 1]],
-      cosponsors: [['C001095', 'Tom Cotton', 'R', 'AR', '2019-03-07']],
+      cosponsors: [['C001095', 'Sen. Cotton, Tom [R-AR]', 'R', 'AR', '2019-03-07']],
       committees: [['ssju00', 'Senate Judiciary Committee', 'Senate', false]],
-      versions: [['Enrolled Bill', '2019-10-22', 'enr']],
+      versions: [['Enrolled Bill', '2019-10-22', 'enr'], ['is', '', 'is']],
     },
   };
 
@@ -283,8 +405,17 @@ test('BillDashboard renders CRS summary, Congress.gov link, elapsed-day progress
   assert.match(html, /Requires the POW\/MIA flag/);
   assert.match(html, /56d/);
   assert.match(html, /19 distinct actions across 22 published records/);
-  assert.match(html, /Tom Cotton/);
-  assert.match(html, /R-AR/);
+  assert.match(html, /Sen\. Cotton, Tom<\/a><\/span><span class="dr-ps-badge is-rep">R-AR</);
+  assert.doesNotMatch(html, /\[R-AR\]/);
+
+  // The Actions figure is the tab's number; the distinct count is the sub-label.
+  assert.match(html, /<span class="dr-fig-val">22<\/span><span class="dr-fig-label">Actions<\/span><span class="dr-fig-sub">19 distinct</);
+
+  // The summary does not repeat the title it is glued to.
+  assert.match(html, /<p class="dr-summary-text">Requires the POW\/MIA flag/);
+
+  assert.match(html, /Introduced in Senate<\/span><span class="dr-date">Date unavailable</);
+  assert.match(html, /Enrolled Bill<\/span><span class="dr-date">Oct 22, 2019</);
 });
 
 test('CommitteeDashboard renders leadership cards, party-state roster badges, and separates historical subcommittees', () => {

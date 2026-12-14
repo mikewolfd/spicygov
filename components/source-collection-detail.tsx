@@ -26,6 +26,7 @@ import { CoverageAccounting, RetainedPublications } from "./source-catalog";
 import { CatalogTableEvidence } from "./catalog-table-evidence";
 import { CatalogFileList } from "./catalog-file-list";
 import { CatalogRetainedFiles } from "./catalog-retained-files";
+import { InlineCodeText } from "./inline-code";
 import { useArchiveMirror } from '../lib/use-archive-mirror';
 import { sourcePeriodGroups } from "../lib/source-periods";
 import { coverageMapForDisplay, parseCoverageMaps, type CoverageMaps } from "../lib/coverage-map";
@@ -136,6 +137,10 @@ export function SourcePeriodOverview({ periods, collection }: {
     </> : <p>We haven’t confirmed the dates in the saved records.</p>}
   </>;
 }
+
+/** The shared holdings summary says "saved locally", which reads as the visitor's own device. */
+const holdingsSummary = (collection: CatalogCollection) =>
+  collectionHoldingsSummary(collection).replace(/saved locally/i, "retained in SpicyGov’s archive");
 
 export function SourceCollectionDetail({
   reader,
@@ -259,9 +264,7 @@ export function SourceCollectionDetail({
             <a className="primary-action" href={published[0].recordsAvailable !== false
               ? `/?table=${encodeURIComponent(published[0].id)}`
               : `/sources/?table=${encodeURIComponent(published[0].id)}`}>{published[0].recordsAvailable !== false ? "Explore data →" : "View downloads →"}</a>
-          ) : published.length > 1 ? (
-            <a className="primary-action" href="#source-datasets" onClick={() => setSection("overview")}>Choose a dataset ↓</a>
-          ) : <span>{publicationState === "ready"
+          ) : published.length > 1 ? null : <span>{publicationState === "ready"
             ? "No published data"
             : publicationState === "pending"
               ? "Loading datasets…"
@@ -279,16 +282,9 @@ export function SourceCollectionDetail({
           Loading source details…
         </p>
       )}
-      {!!published.length && !register && <section className="detail-section">
-        <h2 id="source-datasets">Datasets</h2>
-        <ul className="destination-list">{published.map(table => <li key={table.id}>
-          <a href={table.recordsAvailable !== false ? `/?table=${encodeURIComponent(table.id)}` : `/sources/?table=${encodeURIComponent(table.id)}`}>{table.label}</a>
-          <p>{count(table.rows)} records</p>
-        </li>)}</ul>
-      </section>}
       <section className="source-details" aria-label="Details">
-        <p>{collectionDescription(collection, description)}</p>
-        {!register && <p className="detail-caption">{!collection.publisher && "Publisher not recorded · "}{availability.label} · {collectionHoldingsSummary(collection)}</p>}
+        <p><InlineCodeText text={collectionDescription(collection, description)} className="inline-code" /></p>
+        {!register && <p className="detail-caption">{!collection.publisher && "Publisher not recorded · "}{availability.label} · {holdingsSummary(collection)}</p>}
         {attention && <p className="context-note">{attention}</p>}
         <nav className="detail-tabs" aria-label="Source details">
           {tabs.map((tab) => (
@@ -301,6 +297,13 @@ export function SourceCollectionDetail({
             </button>
           ))}
         </nav>
+      {section === "overview" && !!published.length && !register && <section className="detail-section source-datasets">
+        <h2 id="source-datasets">Datasets</h2>
+        <ul className="destination-list">{published.map(table => <li key={table.id}>
+          <a href={table.recordsAvailable !== false ? `/?table=${encodeURIComponent(table.id)}` : `/sources/?table=${encodeURIComponent(table.id)}`}>{table.label}</a>
+          <p>{count(table.rows)} records</p>
+        </li>)}</ul>
+      </section>}
       {detail && (
         <div className="detail-panel" key={section}>
           {section === "overview" && (
@@ -441,7 +444,7 @@ export function SourceCollectionDetail({
           {section === "files" && (
             <>
               <h2>Source files</h2>
-              <p>{collectionHoldingsSummary(collection)} · Catalog updated {publicationDate(manifest.generatedAt)}</p>
+              <p>{holdingsSummary(collection)} · Catalog updated {publicationDate(manifest.generatedAt)}</p>
               <p>{count(detail.files.total)} file references · Some may refer to the same original.</p>
               {detail.files.pages.length ? (
                 <button
@@ -493,7 +496,7 @@ export function SourceCollectionDetail({
           {section === "evidence" && (
             <div className="technical-content">
               <h2>Technical evidence</h2>
-              {collection.description && <p>{collection.description}</p>}
+              {collection.description && <p><InlineCodeText text={collection.description} className="inline-code" /></p>}
               <ul className="plain-list">{collectionLimitations(collection).map(note => <li key={note}>{note}</li>)}</ul>
               {detail.coverage && (
                 <details className="evidence-disclosure">

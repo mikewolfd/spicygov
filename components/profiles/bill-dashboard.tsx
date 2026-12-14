@@ -8,6 +8,9 @@ import {
   formatShortDate,
   partyAbbr,
   partyTone,
+  stripLeadingTitle,
+  stripPartyState,
+  versionLabel,
   type BillSummaryData,
 } from '../../lib/dashboard-summaries';
 import { billShortCitation, ordinal } from '../../lib/entity-search';
@@ -89,8 +92,9 @@ export function BillDashboard(props: ProfileViewProps & { row: Row; table: Datas
       list.push({
         id: 'actions',
         label: 'Actions',
-        value: distinctActions && distinctActions > 0 ? distinctActions : actions,
-        sub: distinctActions && distinctActions < actions ? `${count(actions)} published rows` : undefined,
+        // The figure matches the Actions tab; repeats of one action are the smaller number.
+        value: actions,
+        sub: distinctActions && distinctActions < actions ? `${count(distinctActions)} distinct` : undefined,
         sectionId: actionsSecId,
         active: Boolean(actionsSecId && props.page?.id === actionsSecId),
       });
@@ -278,7 +282,7 @@ export function BillDashboard(props: ProfileViewProps & { row: Row; table: Datas
               }
               onFooterClick={summariesSecId ? () => onSelect(summariesSecId) : undefined}
             >
-              <p className="dr-summary-text">{summary.summary.t}</p>
+              <p className="dr-summary-text">{stripLeadingTitle(summary.summary.t, text(row.title))}</p>
             </SectionCard>
           )}
 
@@ -327,16 +331,17 @@ export function BillDashboard(props: ProfileViewProps & { row: Row; table: Datas
                       bioId && membersTable ? profileRoute(membersTable, [{ column: 'bioguide_id', value: bioId }]) : undefined;
                     const href = route?.kind === 'profile' ? route.href : undefined;
                     const ps = [partyAbbr(party), st].filter(Boolean).join('-');
+                    const name = (ps ? stripPartyState(fullName) : fullName) || bioId;
                     return (
                       <li key={bioId || idx}>
                         <div className="dr-item-top">
                           <span className="dr-item-title">
                             {href ? (
                               <ProfileLink href={href} onNavigate={onNavigate}>
-                                {fullName || bioId}
+                                {name}
                               </ProfileLink>
                             ) : (
-                              fullName || bioId
+                              name
                             )}
                           </span>
                           {ps && <span className={`dr-ps-badge is-${partyTone(party)}`}>{ps}</span>}
@@ -411,9 +416,9 @@ export function BillDashboard(props: ProfileViewProps & { row: Row; table: Datas
                 {summary.versions.map(([label, vDate, vCode], idx) => (
                   <li key={`${vCode}-${idx}`}>
                     <div className="dr-item-top">
-                      <span className="dr-item-title">{label}</span>
-                      {vCode && <span className="dr-cite">{vCode}</span>}
-                      {vDate && <span className="dr-date">{formatShortDate(vDate)}</span>}
+                      <span className="dr-item-title">{versionLabel(label, vCode)}</span>
+                      <span className="dr-date">{(vDate && formatShortDate(vDate)) || 'Date unavailable'}</span>
+                      {vCode && <span className="dr-version-code">{vCode.toUpperCase()}</span>}
                     </div>
                   </li>
                 ))}

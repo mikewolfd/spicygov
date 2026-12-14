@@ -177,14 +177,14 @@ test("the detail view shows files, datasets and process notes without a disclosu
   assert.match(front, /Example publisher/);
   assert.match(front, /1 saved file/);
   assert.match(front, /Explore data/);
-  assert.match(front, /<a href="\/\?table=records">Useful records<\/a>/);
-  assert.match(front, /42 records/);
   assert.doesNotMatch(front, /Saved source coverage is partial|Acquisition metadata|Has published data|Source details/);
   assert.match(details, /Acquisition metadata describes a partial crawl/);
   assert.match(details, /Saved source coverage is partial/);
   assert.match(details, /aria-label="Source details"/);
   assert.match(details, /Sources &amp; history/);
   assert.match(details, /Technical evidence/);
+  assert.match(details, /<a href="\/\?table=records">Useful records<\/a>/);
+  assert.match(details, /42 records/);
   assert.doesNotMatch(html, /<details class="source-details"/);
 });
 

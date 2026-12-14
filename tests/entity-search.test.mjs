@@ -301,3 +301,34 @@ test('inline dashboard URLs validate open profile/collection links and advanceTr
   // Clicking the current dashboard does not mutate the trail.
   assert.deepEqual(search.advanceTrail(t1, { href: billHref, label: 'Ultra-Millionaire Tax Act' }, billHref), t1);
 });
+
+test('a surname query ranks sitting members above historical first-name matches', () => {
+  const member = (bioguide_id, name_first, name_last, roster, first_term_start, last_term_end) => ({
+    bioguide_id, name_first, name_last, name_official_full: null, roster,
+    current_term_type: roster === 'current' ? 'sen' : 'rep', current_term_state: 'MA', current_term_party: 'Democrat',
+    current_term_district: null, first_term_start, last_term_end,
+  });
+  const entries = search.buildDirectoryEntries(search.directories.find(d => d.id === 'members'), [
+    member('A000287', 'Warren', 'Arnold', 'historical', '1887-03-04', '1891-03-03'),
+    member('W000165', 'Lindsay', 'Warren', 'historical', '1925-03-04', '1940-10-31'),
+    member('D000626', 'Warren', 'Davidson', 'current', '2016-06-09', '2027-01-03'),
+    member('W000817', 'Elizabeth', 'Warren', 'current', '2013-01-03', '2031-01-03'),
+  ]);
+  const names = search.searchKindEntries('members', entries, 'warren').matches.map(entry => entry.name);
+  assert.deepEqual(names, ['Elizabeth Warren', 'Warren Davidson', 'Lindsay Warren', 'Warren Arnold']);
+});
+
+test('directory display cleans registrant cities and tells twin subcommittees apart', () => {
+  const [firm, mixed] = search.buildDirectoryEntries(search.directories.find(d => d.id === 'lobbying_registrants'), [
+    { registrant_id: '1', name: 'A FIRM', city: 'CAMP SPRINGS,', state: 'MD' },
+    { registrant_id: '2', name: 'B FIRM', city: 'McLean', state: 'VA' },
+  ]);
+  assert.equal(firm.byline, 'Lobbying registrant · Camp Springs, MD');
+  assert.equal(mixed.byline, 'Lobbying registrant · McLean, VA');
+  const sub = chamber => ({
+    system_code: chamber === 'House' ? 'hsap01' : 'ssap01', chamber, name: 'Defense Subcommittee',
+    committee_type: 'Standing', parent_name: 'Appropriations Committee', is_subcommittee: true, is_current: true,
+  });
+  const twins = search.buildDirectoryEntries(search.directories.find(d => d.id === 'committees'), [sub('House'), sub('Senate')]);
+  assert.deepEqual(twins.map(entry => entry.name), ['House Defense Subcommittee', 'Senate Defense Subcommittee']);
+});

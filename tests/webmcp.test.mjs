@@ -593,8 +593,12 @@ test('F5 & F7: closed-world WebMCP surface manifest reconciles against TypeScrip
   );
 
   // 7. F4: Removing publisher links (`display(record...)` and/or `<TableProvenance>` or `source.url` in TableProvenance)
-  //    MUST fail AST audit with `explorer.open_external_source` even while the header Data docs link (`https://docs.spicygov.ai`) stays intact!
-  assert.ok(pageSource.includes('href="https://docs.spicygov.ai"'), 'header Data docs link remains present in negative cases');
+  //    MUST fail AST audit with `explorer.open_external_source` even while the shared header Data docs link (`https://docs.spicygov.ai`) stays intact!
+  const siteHeaderSource = readSource('components/site-header.tsx');
+  assert.ok(
+    pageSource.includes('<SiteHeader') && siteHeaderSource.includes('https://docs.spicygov.ai'),
+    'shared header Data docs link remains present in negative cases',
+  );
   const withoutRecordPublisherAnchor = pageSource.replace(
     'href={display(record![c.name])}',
     'data-href={display(record![c.name])}',

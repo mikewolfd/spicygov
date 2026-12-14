@@ -166,12 +166,36 @@ export function resolvedResult(data:ScoreData|'loading'|undefined, row:Row) {
     return data.rows.find(r=>r.scorecard_id===row.scorecard_id && r.item_id===row.item_id && r.reference_id===row.reference_id);
 }
 
+/**
+ * A published rating as display text. A percent sign the publisher already wrote
+ * is kept and never doubled. A float with more than two decimal digits is a
+ * computed ratio (5.2631578947368425), shown to one place; `13.33` is as published.
+ */
 export function ratingValue(value:unknown, unit:unknown) {
   const v=String(value??'').trim();
-  if (!v || !/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(v)) return v;
+  const m=/^([+-]?)(\d+(?:\.\d+)?|\.\d+)\s*(%?)$/.exec(v);
+  if (!m) return v;
+  const [,sign,digits,percent]=m;
+  const decimals=digits.split('.')[1]?.length ?? 0;
+  const n=sign+(decimals>2 ? String(Number(Number(digits).toFixed(1))) : digits);
   const u=String(unit??'').trim();
-  if (/^(%|percent|percentage)$/i.test(u)) return v+'%';
-  return /^(points|votes)$/i.test(u) ? v+' '+u : v;
+  if (percent || /^(%|percent|percentage)$/i.test(u)) return n+'%';
+  return /^(points|votes)$/i.test(u) ? n+' '+u : n;
+}
+
+const acronyms=/^(acu|cpac|aclu|nra|lcv|ila|hrc|naacp)$/;
+/**
+ * Some publishers name a metric by its API path (`acuLifetimeRatings.acuVotes`).
+ * Only such a raw dotted identifier is rewritten: `ACU Lifetime Votes`.
+ */
+export function metricName(name:unknown) {
+  const raw=String(name??'').trim();
+  if (!/^[a-z][A-Za-z0-9]*\.[A-Za-z0-9.]+$/.test(raw)) return raw;
+  const parts=raw.split('.').filter(Boolean).map(p=>p.replace(/([a-z0-9])([A-Z])/g,'$1 $2').toLowerCase().split(' '));
+  // The collection a metric sits in ("ratings") says nothing the metric itself does not.
+  const words=parts.flatMap((p,i)=>i<parts.length-1 && p.length>1 ? p.filter(w=>!/^(ratings?|scores?)$/.test(w)) : p);
+  return words.filter((w,i)=>words.indexOf(w)===i)
+    .map(w=>acronyms.test(w) ? w.toUpperCase() : w[0].toUpperCase()+w.slice(1)).join(' ');
 }
 
 export function scorecardItemTitle(row:Row) {

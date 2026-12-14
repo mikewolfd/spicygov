@@ -172,7 +172,9 @@ export function SourceConnections({
     <summary>Source references</summary>
     <div className="record-join-list">
       {outgoingEntries.map(({ spec: s, links, state, occurrences })=>{
+        const sourceFields = s.field ? [s.field] : s.fields;
         return <div className="source-reference" key={s.id}>
+          {sourceFields.length>0&&<span className="source-reference-field">About {sourceFields.map((field,i)=><span key={field}>{i>0&&', '}<code>{field}</code></span>)}</span>}
           <p>{s.meaning}</p>
           {state==='ambiguous targets'&&<small>Ambiguous reference: each link is a separate candidate.</small>}
           {links.filter(link=>link.target.table!=='@value').map((link,i)=>link.target.table==='@url'?<div key={i}>

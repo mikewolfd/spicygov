@@ -181,6 +181,13 @@ function otherNames(value: unknown): string[] {
     .filter(Boolean);
 }
 
+/** Filings carry cities like "CAMP SPRINGS," and "ST. LOUIS": drop stray commas and shouting capitals. */
+function displayCity(city: string): string {
+  const clean = city.replace(/\s*,[\s,]*/g, ', ').replace(/^[\s,]+|[\s,]+$/g, '');
+  if (clean !== clean.toUpperCase()) return clean;
+  return clean.toLowerCase().replace(/(^|[^a-z])([a-z])/g, (_, before, letter) => before + letter.toUpperCase());
+}
+
 export const directories: DirectorySpec[] = [
   {
     id: 'members',
@@ -211,7 +218,8 @@ export const directories: DirectorySpec[] = [
         name,
         badge: current ? 'Serving now' : undefined,
         sections: modernMember ? [...kindInfo.members.sections, 'Scorecards'] : kindInfo.members.sections,
-        boost: current ? 3 : 0,
+        // Outweighs a name-prefix match, so a sitting member is not buried under historical namesakes.
+        boost: current ? 6 : 0,
         byline: join(role, place, text(row.current_term_party) || undefined, span),
         aliases: [plain, bioguide, nickname ? `${nickname} ${last}` : undefined, ...otherNames(row.other_names)],
         context: [state, states[state], text(row.current_term_party), role, current ? 'current' : 'former'],
@@ -232,7 +240,8 @@ export const directories: DirectorySpec[] = [
       const kind = sub
         ? `Subcommittee${parent ? ' of ' + parent : ''}`
         : type && type !== chamber ? `${type} committee` : 'Committee';
-      const displayName = !sub && chamber && !name.toLowerCase().includes(chamber.toLowerCase())
+      // Subcommittees too: House and Senate often publish identically named ones.
+      const displayName = chamber && !name.toLowerCase().includes(chamber.toLowerCase())
         ? `${chamber} ${name}`
         : name;
       return {
@@ -292,7 +301,7 @@ export const directories: DirectorySpec[] = [
     build(row) {
       const id = text(row.registrant_id), name = text(row.name);
       if (!id || !name) return;
-      const city = text(row.city), state = text(row.state);
+      const city = displayCity(text(row.city)), state = text(row.state);
       const place = [city, state].filter(Boolean).join(', ');
       return {
         id: `Registrant ${id}`,
@@ -378,7 +387,20 @@ export function stripMemberHonorific(query: string): string {
   return query.trim().replace(memberHonorific, '');
 }
 
-/** All query words must match. Exact words outrank prefixes; names outrank context. */
+const personKinds: ReadonlySet<SearchKind> = new Set(['members', 'fjc_judges']);
+const nameSuffix = / (?:jr|sr|ii|iii|iv)$/;
+
+/** True when a one-word query is exactly a person's surname ("warren" for Elizabeth Warren). */
+function isSurname(entry: Entry, phrase: string): boolean {
+  if (!personKinds.has(entry.kind)) return false;
+  const primary = (entry.names[0] ?? '').replace(nameSuffix, '');
+  return primary.endsWith(' ' + phrase);
+}
+
+/**
+ * All query words must match. Exact words outrank prefixes; names outrank context.
+ * A one-word query that is someone's surname outranks the same word as a first name.
+ */
 export function scoreEntry(entry: Entry, tokens: string[], phrase: string): number {
   let total = 0;
   let matchedNameWord = false;
@@ -394,6 +416,7 @@ export function scoreEntry(entry: Entry, tokens: string[], phrase: string): numb
   }
   if (!matchedNameWord) return 0;
   if (entry.names.includes(phrase)) total += 8;
+  else if (tokens.length === 1 && isSurname(entry, phrase)) total += 5;
   else if (entry.names.some(name => name.startsWith(phrase))) total += 4;
   else if (tokens.length > 1 && entry.names.some(name => name.includes(phrase))) total += 3;
   return total + entry.boost;

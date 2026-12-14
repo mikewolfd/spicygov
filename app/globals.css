@@ -144,6 +144,17 @@ svg {
   grid-template-columns: 264px minmax(0, 1fr);
   height: calc(100dvh - 82px);
 }
+/* The shared site header sets its own height per breakpoint; the workspace takes the rest. */
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+.app-shell > .workspace {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}
 .sidebar {
   border-right: 1px solid var(--border);
   display: flex;
@@ -446,7 +457,7 @@ h1 {
   border-bottom: 1px solid #edf0e8;
   max-width: 380px;
   min-width: 135px;
-  vertical-align: top;
+  vertical-align: middle;
   height: 56px;
   line-height: 1.5;
 }
@@ -1361,3 +1372,77 @@ h1 {
 .citation-preview-snippet { margin: .35rem 0 0; color: var(--muted-foreground); }
 .citation-preview-effective { margin: .35rem 0 0; font: 10px ui-monospace, monospace; color: var(--muted-foreground); }
 .connection-role-badge { display: inline-block; margin-left: .45rem; padding: .1rem .35rem; border-radius: 3px; font: 10px ui-monospace, monospace; letter-spacing: .04em; text-transform: uppercase; background: var(--secondary); color: var(--accent-foreground); vertical-align: middle; }
+
+/* QA polish: Explorer table, toolbar, drawer and Connections tab. */
+.data-table td.row-num button,
+.data-table td .cell-link,
+.data-table td > a {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  line-height: 1.5;
+  vertical-align: middle;
+}
+/* The third column was forced wide for titles, which pushed short fields such as
+   party off-screen whenever it held a short value like name_first. Content still
+   widens a column up to the cell cap. */
+.data-table td:nth-child(3) {
+  min-width: 135px;
+}
+.table-toolbar .mobile-menu {
+  color: var(--primary);
+  border: 1px solid var(--border);
+  background: #fff;
+  font-size: 13px;
+  font-weight: 500;
+}
+.connection-counts-note {
+  font-size: 13px;
+  color: #5d6b5f;
+}
+.connection-rows {
+  font: 12px ui-monospace, monospace;
+  color: #5d6b5f;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.source-reference-field {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: #5d6b5f;
+}
+.record-sheet [data-slot="sheet-header"] .eyebrow {
+  padding-right: 44px;
+}
+.record-sheet [data-slot="sheet-title"] {
+  padding-right: 44px;
+  overflow-wrap: anywhere;
+}
+.record-sheet > button:last-child {
+  top: 10px;
+  right: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+}
+.record-fields + .record-connections {
+  margin-top: 12px;
+}
+@media (max-width: 640px) {
+  .table-toolbar .mobile-menu {
+    margin-left: 0;
+    font-size: 12px;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  .table-name {
+    display: none;
+  }
+  .toolbar-actions,
+  .pagination {
+    gap: 8px;
+  }
+}

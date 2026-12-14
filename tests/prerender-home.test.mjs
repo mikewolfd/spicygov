@@ -53,7 +53,10 @@ test('refuses shells and render output it cannot place safely', () => {
   const assets = { explorerLinkParams, ...homeAssets(manifest) };
   assert.throws(() => prerenderIndex(shell.replace('<div id="root"></div>', '<div id="root">x</div>'), { markup, ...assets }), /empty root/);
   assert.throws(() => prerenderIndex(shell, { markup: preload, ...assets }), /Unexpected prerendered/);
-  assert.throws(() => prerenderIndex(shell, { markup, ...assets, css: [] }), /one landing page stylesheet/);
+  assert.throws(() => prerenderIndex(shell, { markup, ...assets, css: [] }), /at least one landing page stylesheet/);
+  const multi = prerenderIndex(shell, { markup, ...assets, css: ['assets/site-header-A.css', 'assets/home-F.css'] });
+  assert.ok(multi.includes('href="/assets/site-header-A.css" data-home-css id="home-css"'));
+  assert.ok(multi.includes('href="/assets/home-F.css" data-home-css'));
 });
 
 test('inline explorer check agrees with isExplorerLink', () => {

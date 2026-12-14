@@ -4,7 +4,7 @@ import { isExplorerLink } from '../lib/explorer-location';
 if (isExplorerLink(window.location.search)) {
   // index.html carries the prerendered landing page and its global styles,
   // hidden for explorer links before first paint. Clear both before mounting.
-  document.getElementById('home-css')?.remove();
+  document.querySelectorAll('#home-css, [data-home-css]').forEach((el) => el.remove());
   document.getElementById('root')!.replaceChildren();
   document.documentElement.removeAttribute('data-explorer-link');
   void import('../main');

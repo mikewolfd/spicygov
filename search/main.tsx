@@ -12,6 +12,7 @@ import {
 import { createRoot } from 'react-dom/client';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, Check, Link2, Search, X } from 'lucide-react';
 import { CopyButton } from '../components/mcp-copy';
+import { SiteFooter, SiteHeader } from '../components/site-header';
 import { ProfilePage } from '../components/profile-page';
 import { recordTitle, text as displayText } from '../components/profiles/record-links';
 import '../components/profiles/profiles.css';
@@ -39,7 +40,7 @@ import {
   type SearchLocation,
   type TrailCrumb,
 } from '../lib/entity-search';
-import { explorerHref, makeHref } from '../lib/explorer-location';
+import { makeHref } from '../lib/explorer-location';
 import { parseProfileHref, resolveProfileInput } from '../lib/profile-keys';
 import { requiresCatalogReload } from '../lib/reader';
 import {
@@ -65,6 +66,18 @@ type ExampleLink = {
   column?: string;
   value?: string;
   searchFallback: string;
+};
+
+const identifierNoun: Record<IdentifierMatch['kind'], string> = {
+  member: 'a member ID',
+  committee: 'a committee code',
+  bill: 'a bill number',
+  docket: 'a rulemaking docket ID',
+  gao_report: 'a GAO report ID',
+  fr_citation: 'a Federal Register citation',
+  fr_document: 'a Federal Register document number',
+  rin: 'a Regulation Identifier Number',
+  crs_report: 'a CRS report ID',
 };
 
 type NavigableResult = {
@@ -1188,27 +1201,29 @@ function SearchApp() {
     return { href: searchUrl(example.searchFallback) };
   }
 
+  // An ID with the right shape that the loaded directory does not contain only "looks like" one.
+  const identifierVerb = useMemo(() => {
+    const absent =
+      (identifier?.kind === 'member' &&
+        store.members.status === 'ready' &&
+        !store.members.entries.some(e => e.id === identifier.bioguideId)) ||
+      (identifier?.kind === 'committee' &&
+        store.committees.status === 'ready' &&
+        !store.committees.entries.some(e => e.id.toLowerCase() === identifier.systemCode));
+    return absent ? 'looks like' : 'is';
+  }, [identifier, store.members, store.committees]);
+
   const summaryText = useMemo(() => {
     if (!loc.query) return isOpen ? `Showing dashboard for ${currentDashLabel}` : '';
     if (identifier) {
-      switch (identifier.kind) {
-        case 'member': return `“${loc.query}” is a member ID`;
-        case 'committee': return `“${loc.query}” is a committee code`;
-        case 'bill': return `“${loc.query}” is a bill number`;
-        case 'docket': return `“${loc.query}” is a rulemaking docket ID`;
-        case 'gao_report': return `“${loc.query}” is a GAO report ID`;
-        case 'fr_citation': return `“${loc.query}” is a Federal Register citation`;
-        case 'fr_document': return `“${loc.query}” is a Federal Register document number`;
-        case 'rin': return `“${loc.query}” is a Regulation Identifier Number`;
-        case 'crs_report': return `“${loc.query}” is a CRS report ID`;
-      }
+      return `“${loc.query}” ${identifierVerb} ${identifierNoun[identifier.kind]}`;
     }
     if (pastedProfile) return 'Dashboard link';
     if (totalMatches > 0) return `${count(totalMatches)} ${totalMatches === 1 ? 'dashboard matches' : 'dashboards match'} “${loc.query}”`;
     if (loadingKinds.length > 0) return `Searching dashboards for “${loc.query}”…`;
     if (hasCoverageGaps) return `No matches found for “${loc.query}” in the directories that loaded`;
     return `No dashboard is named “${loc.query}”`;
-  }, [loc.query, isOpen, currentDashLabel, identifier, pastedProfile, totalMatches, loadingKinds.length, hasCoverageGaps]);
+  }, [loc.query, isOpen, currentDashLabel, identifier, identifierVerb, pastedProfile, totalMatches, loadingKinds.length, hasCoverageGaps]);
 
   const handleSectionChange = useCallback(
     (tab: string) => {
@@ -1268,6 +1283,7 @@ function SearchApp() {
           <>
             <span className="pane-pos">
               {currentNavIndex + 1} of {count(navigableResults.length)}
+              {navigableResults.length < totalMatches && ' top matches'}
             </span>
             <button
               type="button"
@@ -1299,8 +1315,10 @@ function SearchApp() {
             className="pane-btn"
             href={exploreRecordHref}
             title="Open the full record table for this dashboard in Explore"
+            aria-label="View record in Explore"
           >
-            <span>View record<span className="wide"> in Explore</span></span>
+            <span className="wide">View record in Explore</span>
+            <span className="narrow">Record</span>
             <ArrowUpRight size={15} aria-hidden="true" />
           </a>
         )}
@@ -1369,31 +1387,7 @@ function SearchApp() {
   return (
     <div className={`search-page${hasSearchSplit ? ' is-open' : ''}${isOpen && !loc.query ? ' is-solo-open' : ''}`}>
       <a className="skip-link" href="#search-main">Skip to search</a>
-      <header>
-        <nav className="shell" aria-label="Main">
-          <a className="wordmark" href="/">spicygov<span aria-hidden="true">✳</span></a>
-          <a
-            href="/search/"
-            aria-current="page"
-            onClick={e => {
-              if (!isPlainLeftClick(e)) return;
-              e.preventDefault();
-              navigate('');
-            }}
-          >
-            Search
-          </a>
-          <a className="optional" href="/topics/">Topics</a>
-          <a className="optional" href="/sources/">All datasets</a>
-          <a className="optional" href="/mcp/">MCP</a>
-          <a className="optional" href="https://docs.spicygov.ai" target="_blank" rel="noopener noreferrer">
-            Data docs <ArrowUpRight size={16} aria-hidden="true" />
-          </a>
-          <a className="explore" href={explorerHref}>
-            Explore data <ArrowRight size={17} aria-hidden="true" />
-          </a>
-        </nav>
-      </header>
+      <SiteHeader active="search" onSamePageClick={() => navigate('')} />
 
       {/* Keep the search bar in the exact same tree position across landing, results, and split dashboard states. */}
       <section
@@ -1457,7 +1451,7 @@ function SearchApp() {
                   }}
                   onKeyDown={handleInputKeyDown}
                   aria-label="Name, bill number, docket or ID"
-                  placeholder="A member, bill, committee, judge, firm or docket ID"
+                  placeholder="Name, bill, committee, or ID"
                   autoComplete="off"
                   required
                 />
@@ -1466,6 +1460,7 @@ function SearchApp() {
                     type="button"
                     className="clear-btn"
                     aria-label="Clear search"
+                    onMouseDown={e => e.preventDefault()}
                     onClick={() => {
                       setDraft('');
                       setMenuOpen(false);
@@ -1660,23 +1655,7 @@ function SearchApp() {
                   {identifier ? (
                     <>
                       <q>{loc.query}</q>{' '}
-                      {identifier.kind === 'member'
-                        ? 'is a member ID'
-                        : identifier.kind === 'committee'
-                          ? 'is a committee code'
-                          : identifier.kind === 'bill'
-                            ? 'is a bill number'
-                            : identifier.kind === 'docket'
-                              ? 'is a rulemaking docket ID'
-                              : identifier.kind === 'gao_report'
-                                ? 'is a GAO report ID'
-                                : identifier.kind === 'fr_citation'
-                                  ? 'is a Federal Register citation'
-                                  : identifier.kind === 'fr_document'
-                                    ? 'is a Federal Register document number'
-                                    : identifier.kind === 'rin'
-                                      ? 'is a Regulation Identifier Number'
-                                      : 'is a CRS report ID'}
+                      {identifierVerb} {identifierNoun[identifier.kind]}
                     </>
                   ) : pastedProfile ? (
                     <>Dashboard link</>
@@ -1914,14 +1893,7 @@ function SearchApp() {
         )}
       </main>
 
-      <footer className="shell">
-        <span aria-hidden="true">✳</span>
-        <p>
-          Made by <a href="https://www.linkedin.com/in/michael-deeb/" target="_blank" rel="noopener noreferrer">Michael Deeb</a> at{' '}
-          <a href="https://tealwolf.consulting/" target="_blank" rel="noopener noreferrer">Tealwolf Consulting</a>,
-          with support from <a href="https://www.civictechdc.org/" target="_blank" rel="noopener noreferrer">Civic Tech DC</a>.
-        </p>
-      </footer>
+      <SiteFooter />
     </div>
   );
 }

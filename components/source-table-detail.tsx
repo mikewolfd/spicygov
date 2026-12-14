@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { InlineCodeText } from "./inline-code";
 import {
   count,
   publicationDate,
@@ -399,7 +400,7 @@ export function SourceTableDetail({
       </header>
       {availability && <BillAvailabilitySummary key={table.artifactDigest} availability={availability} />}
       <section className="source-details" aria-label="Details">
-        <p>{readableCopy(tableDescription(entry))}</p>
+        <p><InlineCodeText text={readableCopy(tableDescription(entry))} className="inline-code" /></p>
       <dl className="detail-facts">
         <div>
           <dt>Records</dt>
