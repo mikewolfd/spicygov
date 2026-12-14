@@ -84,6 +84,7 @@ export function Home() {
     <header>
       <nav aria-label="Main">
         <a className="wordmark" href="/">spicygov<span aria-hidden="true">✳</span></a>
+        <a href="/search/">Search</a>
         <a href="#connectors">Connectors</a>
         <a href="/sources/">All datasets</a>
         <a className="docs" href="https://docs.spicygov.ai" target="_blank" rel="noopener noreferrer">Data docs <ArrowUpRight size={16} aria-hidden="true" /></a>

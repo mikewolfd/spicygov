@@ -24,7 +24,7 @@ function TopicSearch() {
     <header className="topbar">
       <a className="wordmark" href="/">spicygov<span className="brand-star" aria-hidden="true">✳</span></a>
       <nav aria-label="Main">
-        <a href={explorerHref}>Explore</a><span className="nav-active" aria-current="page">Topics</span>
+        <a href="/search/">Search</a><a href={explorerHref}>Explore</a><span className="nav-active" aria-current="page">Topics</span>
         <a href="/sources/">Sources</a><a href="/mcp/">MCP</a>
       </nav>
       <IdSearch tables={tables} error={error} onOpen={() => setLookup(true)} onNavigate={href => window.location.assign(href)} />
