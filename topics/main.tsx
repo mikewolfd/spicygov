@@ -1,15 +1,12 @@
-import { explorerHref } from '../lib/explorer-location';
-import { useState } from 'react';
-import { IdSearch } from '../components/profiles/id-search';
 import { useCollection } from '../lib/use-collection';
 import { createRoot } from 'react-dom/client';
-import { ArrowRight, ArrowUpRight, Landmark, MessagesSquare, ScrollText, Search } from 'lucide-react';
+import { ArrowRight, Landmark, MessagesSquare, ScrollText, Search } from 'lucide-react';
 import { CongressTopicResults } from '../components/congress-topic-results';
 import { FederalRegisterSources } from '../components/federal-register-sources';
 import { FederalRuleResults } from '../components/federal-rule-results';
+import { SiteFooter, SiteHeader } from '../components/site-header';
 import { federalRegisterSources } from '../lib/source-links';
 import '../app/globals.css';
-import '../components/profiles/profiles.css';
 import './style.css';
 
 const starters: [string, string[]][] = [
@@ -22,28 +19,16 @@ function TopicSearch() {
   const params = new URLSearchParams(location.search);
   const query = (params.get('q') || '').trim();
   const congress = params.get('source') === 'congress';
-  const [lookup, setLookup] = useState(false);
-  const {tables, error} = useCollection(0, lookup || Boolean(query && (!congress || params.get('billSubject'))));
+  const {tables} = useCollection(0, Boolean(query && (!congress || params.get('billSubject'))));
   const questions = new URLSearchParams({ q: query });
   const register = congress ? undefined : federalRegisterSources(query);
   return <div className="sg-page topics-page">
     <a className="skip-link" href="#find-records">Skip to topic search</a>
-    <header className="sg-bar">
-      <nav className="sg-shell" aria-label="Main">
-        <a className="sg-wordmark" href="/">spicygov<span aria-hidden="true">✳</span></a>
-        <a href="/search/">Search</a>
-        <a href="/topics/" aria-current="page">Topics</a>
-        <a className="sg-optional" href="/sources/">All datasets</a>
-        <a href="/mcp/">MCP</a>
-        <a className="sg-optional" href="https://docs.spicygov.ai" target="_blank" rel="noopener noreferrer">Data docs <ArrowUpRight size={16} aria-hidden="true" /></a>
-        <IdSearch tables={tables} error={error} onOpen={() => setLookup(true)} onNavigate={href => window.location.assign(href)} />
-        <a className="sg-explore" href={explorerHref}>Explore data <ArrowRight size={17} aria-hidden="true" /></a>
-      </nav>
-    </header>
-    <main id="find-records" className="topic-content">
-      <p className="sg-eyebrow">Rules · Bills · Hearings · Testimony</p>
+    <SiteHeader active="topics" />
+    <main id="find-records" className={'topic-content' + (query ? ' has-query' : '')}>
+      {!query && <p className="sg-eyebrow">Rules · Bills · Hearings · Testimony</p>}
       <h1>Topic search</h1>
-      <p className="topic-lede">Search Federal Register rules, congressional bills, committee hearings, and witness testimony by subject, then open the official record.</p>
+      {!query && <p className="topic-lede">Search Federal Register rules, congressional bills, committee hearings, and witness testimony by subject, then open the official record.</p>}
       <form method="get" action="/topics/" className="sg-card topic-query" role="search">
         <Search size={22} aria-hidden="true" />
         <label htmlFor="record-query" className="sg-sr">Find rules, bills, hearings and testimony</label>
@@ -76,7 +61,7 @@ function TopicSearch() {
       </> : <>
         <nav className="topic-source-tabs" aria-label="Sources to search">
           <a aria-current={!congress ? 'page' : undefined} href={'/topics/?' + questions}>Federal rules</a>
-          <a aria-current={congress ? 'page' : undefined} href={'/topics/?' + questions + '&source=congress'}>Bills, hearings and testimony</a>
+          <a aria-current={congress ? 'page' : undefined} href={'/topics/?' + questions + '&source=congress'}>Bills &amp; hearings</a>
         </nav>
         <div className="topic-results">
           {register && register.locators.length > 0 && <FederalRegisterSources locators={register.locators} />}
@@ -84,6 +69,7 @@ function TopicSearch() {
         </div>
       </>}
     </main>
+    <SiteFooter />
   </div>;
 }
 

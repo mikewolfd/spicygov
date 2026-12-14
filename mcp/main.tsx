@@ -1,9 +1,9 @@
 import { briefingPrompt, originalBill } from '../lib/briefing';
-import { explorerHref } from '../lib/explorer-location';
 import { useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowRight, ArrowUpRight, ChevronDown, Plug } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, Plug } from 'lucide-react';
 import { CopyButton, endpoint } from '../components/mcp-copy';
+import { SiteFooter, SiteHeader } from '../components/site-header';
 import '../app/globals.css';
 import '../topics/style.css'; // shared .sg-* page chrome
 import './style.css';
@@ -38,6 +38,13 @@ function OmbLookup() {
   </section>;
 }
 
+function Checksum({ name, value }: { name: string; value: string }) {
+  return <details>
+    <summary>{name} SHA-256</summary>
+    <div className="mcp-command"><code>{value}</code><CopyButton value={value} label={'Copy ' + name + ' SHA-256'} /></div>
+  </details>;
+}
+
 function RefSpecLinks() {
   return <section id="refspec" className="mcp-section" aria-labelledby="refspec-heading">
     <p className="sg-eyebrow">For developers</p>
@@ -54,12 +61,12 @@ function RefSpecLinks() {
       <div className="sg-card">
         <dt><a className="mcp-text-link" href={`${dataRelease}/refspec-data-2026-11-30.1.zip`} target="_blank" rel="noopener noreferrer">Dated data ZIP <ArrowUpRight size={14} aria-hidden="true" /></a></dt>
         <dd>Analyze dated agency history, its supporting evidence, or Unified Agenda tables. Release <code>2026-11-30.1</code>.</dd>
-        <dd><details><summary>Data ZIP SHA-256</summary><code>0e2c0c3cd129c7de1cef5e707f5dd1e3a0a429e9d54714f8160b048880912052</code></details></dd>
+        <dd><Checksum name="Data ZIP" value="0e2c0c3cd129c7de1cef5e707f5dd1e3a0a429e9d54714f8160b048880912052" /></dd>
       </div>
       <div className="sg-card">
         <dt><a className="mcp-text-link" href={`${dataRelease}/refspec-0.1.0.dev30-spicygov.2-linux-x86_64.zip`} target="_blank" rel="noopener noreferrer">Offline installer <ArrowUpRight size={14} aria-hidden="true" /></a></dt>
         <dd>Install the Python readers and their dependencies without network access. Use RefSpec <code>0.1.0.dev30+spicygov.2</code> with CPython 3.12 on Linux x86-64.</dd>
-        <dd><details><summary>Offline installer SHA-256</summary><code>bf0abe28414efb8a161d8c9d3928e58eafa0986b39e4e3930554817384ab24d4</code></details></dd>
+        <dd><Checksum name="Offline installer" value="bf0abe28414efb8a161d8c9d3928e58eafa0986b39e4e3930554817384ab24d4" /></dd>
       </div>
       <div className="sg-card">
         <dt><a className="mcp-text-link" href="#server-heading">Hosted lookup tools</a></dt>
@@ -76,17 +83,7 @@ function McpGuide() {
 
   return <div className="sg-page mcp-page">
     <a href="#connect" className="skip-link">Skip to connection guide</a>
-    <header className="sg-bar">
-      <nav className="sg-shell" aria-label="Main">
-        <a className="sg-wordmark" href="/">spicygov<span aria-hidden="true">✳</span></a>
-        <a href="/search/">Search</a>
-        <a href="/topics/">Topics</a>
-        <a className="sg-optional" href="/sources/">All datasets</a>
-        <a href="/mcp/" aria-current="page">MCP</a>
-        <a className="sg-optional" href="https://docs.spicygov.ai" target="_blank" rel="noopener noreferrer">Data docs <ArrowUpRight size={16} aria-hidden="true" /></a>
-        <a className="sg-explore" href={explorerHref}>Explore data <ArrowRight size={17} aria-hidden="true" /></a>
-      </nav>
-    </header>
+    <SiteHeader active="mcp" />
     <main id="connect" className="sg-shell mcp-content">
       <div className="mcp-hero">
         <div>
@@ -131,8 +128,8 @@ function McpGuide() {
       </div>
       <OmbLookup />
       <RefSpecLinks />
-      <footer className="mcp-footer"><a href={explorerHref}>Explore the data yourself <span aria-hidden="true">→</span></a><a href="https://docs.spicygov.ai" target="_blank" rel="noopener noreferrer">Read the data docs <ArrowUpRight size={14} aria-hidden="true" /></a></footer>
     </main>
+    <SiteFooter />
   </div>;
 }
 

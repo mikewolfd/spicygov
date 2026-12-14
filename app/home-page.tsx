@@ -2,10 +2,10 @@ import { useState } from 'react';
 import { ArrowRight, ArrowUpRight, Check, ChevronDown, Landmark, Plug } from 'lucide-react';
 import { BrowserAccess, FindData } from '../components/access';
 import { CopyButton, endpoint } from '../components/mcp-copy';
+import { SiteFooter, SiteHeader } from '../components/site-header';
 import { examplePrompt, examples } from '../lib/briefing';
 import type { Citation } from '../lib/example-citations';
 import { ReadingPanel } from './reading-panel';
-import { explorerHref } from '../lib/explorer-location';
 // Display-sized copies of the capitol.webp master (1536 px), which is not shipped:
 // cwebp -q 82 -m 6 -resize <width> 0 app/capitol.webp -o app/capitol-<width>.webp
 import capitol560 from './capitol-560.webp';
@@ -81,17 +81,7 @@ function PolicyExample() {
 
 export function Home() {
   return <>
-    <header>
-      <nav aria-label="Main">
-        <a className="wordmark" href="/">spicygov<span aria-hidden="true">✳</span></a>
-        <a href="/search/">Search</a>
-        <a href="/topics/">Topics</a>
-        <a href="#connectors">Connectors</a>
-        <a href="/sources/">All datasets</a>
-        <a className="docs" href="https://docs.spicygov.ai" target="_blank" rel="noopener noreferrer">Data docs <ArrowUpRight size={16} aria-hidden="true" /></a>
-        <a className="explore" href={explorerHref}>Explore data <ArrowRight size={17} aria-hidden="true" /></a>
-      </nav>
-    </header>
+    <SiteHeader active="home" />
     <main>
       <section className="intro" aria-labelledby="message">
         <div className="pitch">
@@ -129,10 +119,6 @@ export function Home() {
       <FindData />
       <Connectors />
     </main>
-    <footer>
-      <span aria-hidden="true">✳</span>
-      <p>Made by <a href="https://www.linkedin.com/in/michael-deeb/" target="_blank" rel="noopener noreferrer">Michael Deeb</a> at <a href="https://tealwolf.consulting/" target="_blank" rel="noopener noreferrer">Tealwolf Consulting</a>,
-        with support from <a href="https://www.civictechdc.org/" target="_blank" rel="noopener noreferrer">Civic Tech DC</a>.</p>
-    </footer>
+    <SiteFooter />
   </>;
 }

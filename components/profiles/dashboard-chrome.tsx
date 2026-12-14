@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useContext, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Check, Copy, X } from 'lucide-react';
 import { count, publicationDate, tableMetadataMessage, type Dataset, type Filter, type Row } from '../../lib/catalog';
 import { partyAbbr, partyTone } from '../../lib/dashboard-summaries';
@@ -14,7 +14,6 @@ import { requiresCatalogReload } from '../../lib/reader';
 import { scoreSections } from '../../lib/scorecard-results';
 import { ProfileLink, RecordLink } from './record-links';
 import { Scores } from './scorecard-results';
-import { useContext, useLayoutEffect, useRef } from 'react';
 
 export function CopyChip({ label, value }: { label: string; value: string }) {
   const [copied, setCopied] = useState(false);
@@ -42,6 +41,29 @@ export function CopyChip({ label, value }: { label: string; value: string }) {
   );
 }
 
+/**
+ * On a narrow screen the panel a tab or figure opens sits below the fold, so the
+ * tap would appear to do nothing. Bring the panel under the tab strip and move
+ * focus to it, unless its top is already in view. `from` is the control tapped.
+ */
+export function revealPanel(from: Element) {
+  if (typeof window === 'undefined' || window.innerWidth > 900) return;
+  const dash = from.closest('.dr-dash');
+  // After the click's render commits, the panel is whatever now follows the tab strip.
+  requestAnimationFrame(() => {
+    const nav = dash?.querySelector<HTMLElement>('.dr-tabs-wrap');
+    const panel = nav?.nextElementSibling;
+    if (!nav || !(panel instanceof HTMLElement)) return;
+    const top = panel.getBoundingClientRect().top;
+    const navBottom = nav.getBoundingClientRect().bottom;
+    if (top >= navBottom - 1 && top < window.innerHeight * 0.6) return;
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    panel.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'start' });
+    if (!panel.hasAttribute('tabindex')) panel.tabIndex = -1;
+    panel.focus({ preventScroll: true });
+  });
+}
+
 export type FigureItem = {
   id: string;
   label: string;
@@ -58,9 +80,10 @@ export function FigureBar({ items, onSelect }: { items: FigureItem[]; onSelect: 
     <div className="dr-figures" role="group" aria-label="Key figures">
       {items.map(item => {
         const clickable = Boolean(item.onClick || item.sectionId);
-        const handleClick = () => {
+        const handleClick = (e: MouseEvent<HTMLElement>) => {
           if (item.onClick) item.onClick();
           else if (item.sectionId) onSelect(item.sectionId);
+          revealPanel(e.currentTarget);
         };
         const formatted = typeof item.value === 'number' ? count(item.value) : item.value;
         if (!clickable) {
@@ -117,6 +140,10 @@ export function TabBar({
     }
   }
   const rest = available.filter(s => !used.has(s.id));
+  const select = (id: string, e: MouseEvent<HTMLElement>) => {
+    onSelect(id);
+    revealPanel(e.currentTarget);
+  };
 
   return (
     <nav className="dr-tabs-wrap" aria-label="Dashboard sections">
@@ -125,7 +152,7 @@ export function TabBar({
           type="button"
           className={`dr-tab${!activeId ? ' is-active' : ''}`}
           aria-pressed={!activeId}
-          onClick={() => onSelect('')}
+          onClick={e => select('', e)}
         >
           Overview
         </button>
@@ -138,7 +165,7 @@ export function TabBar({
               type="button"
               className={`dr-tab${isActive ? ' is-active' : ''}`}
               aria-pressed={isActive}
-              onClick={() => onSelect(sec.id)}
+              onClick={e => select(sec.id, e)}
             >
               <span>{sec.label}</span>
               {n !== undefined && <span className="dr-tab-n">{count(n)}</span>}
@@ -159,7 +186,7 @@ export function TabBar({
                   type="button"
                   className={`dr-tab${isActive ? ' is-active' : ''}`}
                   aria-pressed={isActive}
-                  onClick={() => onSelect(sec.id)}
+                  onClick={e => select(sec.id, e)}
                 >
                   <span>{sec.label}</span>
                   {n !== undefined && <span className="dr-tab-n">{count(n)}</span>}
@@ -235,7 +262,14 @@ export function SectionCard({
       <div className="dr-card-body">{children}</div>
       {footerLabel && onFooterClick && (
         <footer className="dr-card-foot">
-          <button type="button" className="dr-browse-btn" onClick={onFooterClick}>
+          <button
+            type="button"
+            className="dr-browse-btn"
+            onClick={e => {
+              onFooterClick();
+              revealPanel(e.currentTarget);
+            }}
+          >
             <span>{footerLabel}</span>
             <ArrowRight size={15} aria-hidden="true" />
           </button>

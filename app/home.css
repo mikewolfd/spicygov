@@ -14,27 +14,22 @@
 * { box-sizing: border-box; }
 body, h1, h2, h3, p { margin: 0; }
 a { color: inherit; text-decoration: none; }
-a:hover { color: var(--green); text-decoration: underline; text-underline-offset: 4px; }
+main a:hover { color: var(--green); text-decoration: underline; text-underline-offset: 4px; }
 :focus-visible { outline: 3px solid var(--green); outline-offset: 4px; }
 svg { flex: none; }
 
-nav, main, footer {
+/* The header and footer come from components/site-header; element rules here stay inside main. */
+main {
   width: min(88%, 1200px);
   margin-inline: auto;
 }
 
-header { border-bottom: 1px solid var(--line); }
-nav, nav a, .connect h2, .connection > summary, .server, .help, .help > *, button, footer {
+.connect h2, .connection > summary, .server, .help, .help > *, main button {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-nav { min-height: 82px; gap: clamp(18px, 2.6vw, 38px); font-size: 15px; font-weight: 500; }
-.wordmark { margin-right: auto; font-size: 31px; font-weight: 800; letter-spacing: -.06em; }
-.wordmark span, footer > span { color: var(--green); font: 1.15em/1 Arial, sans-serif; }
-.wordmark:hover, .explore:hover, .connector-links a:hover { text-decoration: none; }
-.explore { border: 1px solid var(--green); color: var(--green); border-radius: 8px; padding: 11px 17px; font-weight: 600; }
-.explore:hover { background: #eaf1e5; }
+.connector-links a:hover { text-decoration: none; }
 
 .intro {
   display: grid;
@@ -101,7 +96,7 @@ em { color: var(--green); }
   box-shadow: 0 2px 4px #17281f08;
 }
 code { font: 15px/1.5 Menlo, Consolas, monospace; user-select: all; overflow-wrap: anywhere; }
-button {
+main button {
   justify-content: center;
   min-height: 44px;
   min-width: 118px;
@@ -116,9 +111,8 @@ button {
   font-size: 14px;
   font-weight: 600;
 }
-button:where(:hover) { background: var(--ink); }
+main button:where(:hover) { background: var(--ink); }
 .copy-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.copy-error { display: block; max-width: 118px; margin-top: 4px; font-size: 13px; }
 .help { justify-content: space-between; color: var(--secondary); font-size: 14px; }
 .help > * { gap: 5px; }
 .help a, .help svg { color: var(--green); font-weight: 600; }
@@ -143,12 +137,7 @@ button:where(:hover) { background: var(--ink); }
 h3 { font-size: 21px; letter-spacing: -.03em; line-height: 1.25; }
 .connector-links p { color: var(--secondary); line-height: 1.55; margin-top: 7px; max-width: 390px; }
 
-footer { border-top: 1px solid var(--line); padding-block: 26px; gap: 12px; color: var(--secondary); font-size: 14px; line-height: 1.6; }
-footer > span { font-size: 24px; }
-footer a { white-space: nowrap; color: var(--green); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
-
 .browser-access { margin-top: 20px; }
-.browser-help summary { cursor: pointer; font-size: 14px; color: var(--green); }
 .find-data {
   display: grid;
   grid-template-columns: 48% 52%;
@@ -282,19 +271,16 @@ body:has(.reading-panel[open]) { overflow: hidden; }
 }
 
 @media (max-width: 1020px) {
-  nav, main, footer { width: 92%; }
+  main { width: 92%; }
   .intro { grid-template-columns: 52% 48%; }
   .example h2 { font-size: 23px; }
   .connector-links a { padding: 20px; gap: 14px; }
   code { font-size: 13px; }
-  button { min-width: 100px; padding: 0 10px; }
+  main button { min-width: 100px; padding: 0 10px; }
 }
 
 @media (max-width: 800px) {
-  nav, main, footer { width: min(90%, 580px); }
-  nav { min-height: 70px; font-size: 14px; gap: 18px; }
-  .wordmark { font-size: 26px; gap: 5px; }
-  .docs, nav a[href="#connectors"] { display: none; }
+  main { width: min(90%, 580px); }
   .intro { grid-template-columns: 100%; grid-template-rows: auto; gap: 30px; padding-block: 40px 30px; }
   .illustration { grid-area: auto; }
   .intro img { max-width: 325px; }
@@ -309,20 +295,17 @@ body:has(.reading-panel[open]) { overflow: hidden; }
   .connector-links { grid-template-columns: 1fr; gap: 14px; }
   .connector-links span { width: 44px; height: 44px; }
   .connector-links span svg { width: 24px; }
-  footer { align-items: flex-start; }
 }
 
 @container (max-width: 400px) {
-  .example-footer { column-gap: 8px; }
+  /* Keeps the arrow; the pair wraps onto two rows when one row would crowd it. */
+  .example-footer { column-gap: 16px; }
   .example-footer button { font-size: 13px; gap: 5px; }
-  .example-footer .copy-control button { min-width: 15.75em; padding-inline: 6px; }
+  .example-footer .copy-control button { min-width: 0; padding-inline: 10px; }
   .example-footer .next-example { min-width: 0; }
-  .next-example svg { display: none; }
 }
 
 @media (max-width: 520px) {
-  nav a[href="/sources/"], nav a[href="/topics/"] { display: none; }
-  .explore { padding: 10px 12px; }
   .instruction { font-size: 14px; }
   .example { padding-left: 14px; }
   .example h2 { font-size: 23px; }
@@ -331,7 +314,7 @@ body:has(.reading-panel[open]) { overflow: hidden; }
   dialog { padding: 24px 20px; }
   code { font-size: clamp(11px, 3.1vw, 14px); }
   .help { font-size: 13px; }
-  button { font-size: 13px; min-width: 90px; gap: 5px; }
+  main button { font-size: 13px; min-width: 90px; gap: 5px; }
   .connector-links a { position: relative; display: block; padding: 18px; }
   .connector-links span { float: left; margin-right: 12px; }
   h3 { display: flex; align-items: center; min-height: 44px; margin-right: 18px; font-size: 18px; }
@@ -341,6 +324,6 @@ body:has(.reading-panel[open]) { overflow: hidden; }
 
 @media (max-width: 365px) {
   .server button svg { display: none; }
-  button { min-width: 76px; padding: 0 6px; }
+  main button { min-width: 76px; padding: 0 6px; }
   .help { font-size: 12px; }
 }

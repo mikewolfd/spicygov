@@ -469,6 +469,7 @@ const pageUrl = new URL('../app/page.tsx', import.meta.url);
 const { outputFiles: [explorerBundle] } = await build({
   stdin: { contents: readFileSync(pageUrl, 'utf8'), resolveDir: fileURLToPath(new URL('../app/', import.meta.url)), loader: 'tsx' },
   bundle: true, platform: 'node', format: 'cjs', jsx: 'automatic', write: false, keepNames: true,
+  loader: { '.css': 'empty' },
   define: { 'import.meta.url': JSON.stringify(pageUrl.href) },
   external: ['react', 'react/jsx-runtime', '@/lib/use-collection', '@/lib/webmcp'],
 });

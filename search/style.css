@@ -54,34 +54,7 @@ svg { flex: none; }
 .shell { width: min(88%, 1200px); margin-inline: auto; transition: width .2s; }
 .search-page.is-open .shell { width: min(94%, 1440px); }
 
-header { border-bottom: 1px solid var(--line); }
-header nav {
-  display: flex;
-  align-items: center;
-  gap: clamp(18px, 3vw, 42px);
-  min-height: 82px;
-  font-size: 15px;
-  font-weight: 500;
-}
-header nav a { display: flex; align-items: center; gap: 8px; }
-header nav a:hover { text-decoration: underline; text-underline-offset: 4px; }
-.wordmark { margin-right: auto; font-size: 31px; font-weight: 800; letter-spacing: -.06em; }
-.wordmark:hover { text-decoration: none; color: inherit; }
-.wordmark span { color: var(--green); font: 1.15em/1 Arial, sans-serif; }
-header nav [aria-current="page"] {
-  align-self: stretch;
-  border-bottom: 3px solid var(--green);
-  border-top: 3px solid transparent;
-  color: var(--green);
-}
-.explore {
-  border: 1px solid var(--green);
-  color: var(--green);
-  border-radius: 8px;
-  padding: 11px 17px;
-  font-weight: 600;
-}
-.explore:hover { background: var(--tint); text-decoration: none; }
+/* The header and footer come from components/site-header. */
 
 /* Search field */
 .field {
@@ -491,6 +464,7 @@ header nav [aria-current="page"] {
 .none p { margin-top: 8px; color: var(--secondary); }
 .none a { color: var(--green); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 .none code { font: 13px var(--mono); color: var(--ink); }
+.none h2 code { font-size: .9em; }
 
 /* ---------- Split view: compact results rail + inline dashboard pane ---------- */
 .search-page.is-open .columns {
@@ -624,7 +598,7 @@ header nav [aria-current="page"] {
 .pane-btn.icon { width: 36px; padding: 0; }
 .pane-btn.quiet { border-color: transparent; background: transparent; }
 .pane-btn.quiet:hover { background: var(--wash); }
-.back-mobile { display: none; }
+.back-mobile, .pane-btn .narrow { display: none; }
 
 /* In-pane drilldown breadcrumb trail */
 .crumbs {
@@ -692,27 +666,11 @@ header nav [aria-current="page"] {
 }
 .ai .copy-control button:hover { background: #dcebd4; }
 .copy-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.copy-error { display: block; margin-top: 6px; font-size: 13px; color: var(--secondary); }
 .copy-value { margin-top: 8px; font-size: 14px; user-select: all; color: var(--ink); }
-
-footer {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding-block: 26px;
-  border-top: 1px solid var(--line);
-  color: var(--secondary);
-  font-size: 14px;
-  line-height: 1.6;
-}
-footer > span { color: var(--green); font: 24px/1 Arial, sans-serif; }
-footer a { white-space: nowrap; color: var(--green); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 
 @media (max-width: 900px) {
   .shell, .search-page.is-open .shell { width: min(90%, 620px); }
-  header nav { min-height: 70px; font-size: 14px; }
-  .wordmark { font-size: 26px; }
-  header nav .optional, .ask-hint { display: none; }
+  .ask-hint { display: none; }
   .kinds { grid-template-columns: 1fr 1fr; }
   .elsewhere { grid-template-columns: 1fr; }
   .elsewhere a, .elsewhere a + a { padding: 18px 0; border-left: 0; }
@@ -721,20 +679,33 @@ footer a { white-space: nowrap; color: var(--green); font-weight: 600; text-deco
   /* One column on narrow screens: the dashboard replaces the list, with ← Results in the sticky bar. */
   .search-page.is-open .results { display: none; }
   .dash-pane { padding-left: 0; }
+  /* One row of chrome: ← Results · Copy link · Record ↗. The list, stepper and kind label return on wide screens. */
+  .pane-bar { flex-wrap: nowrap; gap: 6px; padding-block: 8px; }
   .back-mobile { display: inline-flex; }
-  .pane-kind { order: 5; width: 100%; margin: 0; }
-  .pane-pos { margin-left: auto; }
-  .pane-btn .wide, .pane-bar .quiet { display: none; }
+  .back-mobile, .back-solo { margin-right: auto; }
+  .pane-kind, .pane-pos, .pane-bar .icon, .pane-btn .wide { display: none; }
+  .pane-btn .narrow { display: inline; }
+  .pane-btn { padding: 0 9px; }
+  /* Party, years and ID need a second line once the kind column takes its share. */
+  .suggest-opt .s-detail {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+  }
+  .tries a, .kinds li a, .more { min-height: 36px; }
+  .kinds li a { align-items: center; }
+  .tries { align-items: center; }
+  .tries a { display: inline-flex; align-items: center; }
 }
 @media (max-width: 560px) {
   .kinds { grid-template-columns: 1fr; }
-  .explore { display: none; }
   .field button[type="submit"] { padding: 0 12px; }
   .ask .field { font-size: 17px; }
   .hit { grid-template-columns: 1fr; padding: 14px; }
   .hit h3 { font-size: 20px; }
   .hit .open { grid-area: auto; margin-top: 6px; }
-  footer { align-items: flex-start; }
 }
 @media (prefers-reduced-motion: reduce) {
   .shell { transition: none; }

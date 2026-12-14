@@ -13,7 +13,7 @@
 .mcp-content code { font-family: var(--mono); font-size: .92em; }
 .mcp-content :not(pre, .mcp-command, .mcp-copy-row, details) > code { border-radius: 4px; padding: 1px 5px; background: var(--tint); overflow-wrap: anywhere; }
 .mcp-text-link { display: inline-flex; gap: 5px; align-items: center; color: var(--green); font-weight: 600; }
-.mcp-text-link:hover, .mcp-footer a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.mcp-text-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 #check-omb-number, #refspec, #server-heading, #try-heading { scroll-margin-top: 24px; }
 
 /* Hero */
@@ -60,7 +60,6 @@
 }
 .copy-control button:hover { background: var(--green-deep); }
 .copy-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.copy-error { display: block; max-width: 118px; margin-top: 4px; font-size: 13px; }
 
 /* Start with a question */
 .mcp-try { margin-top: clamp(48px, 7vw, 88px); padding: 6px 0 6px clamp(20px, 3vw, 36px); border-left: 4px solid var(--amber); }
@@ -122,22 +121,9 @@
 .mcp-refspec-list > div:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .mcp-refspec-list dt a { font-size: 17px; }
 .mcp-refspec-list dd { margin: 6px 0 0; color: var(--muted); font-size: 15px; line-height: 1.6; }
-.mcp-refspec-list summary { color: var(--green); font-size: 14px; font-weight: 600; cursor: pointer; }
-.mcp-refspec-list details code { display: block; margin-top: 6px; border-radius: 6px; padding: 8px 10px; background: var(--paper); border: 1px solid var(--rule); font-size: 12.5px; overflow-wrap: anywhere; user-select: all; }
-
-.mcp-footer {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px 24px;
-  justify-content: space-between;
-  margin-top: clamp(48px, 7vw, 80px);
-  padding-top: 24px;
-  border-top: 1px solid var(--rule);
-  color: var(--green);
-  font-size: 15px;
-  font-weight: 600;
-}
-.mcp-footer a { display: inline-flex; gap: 8px; align-items: center; }
+.mcp-refspec-list summary { padding: 8px 0; color: var(--green); font-size: 14px; line-height: 22px; font-weight: 600; cursor: pointer; }
+.mcp-refspec-list .mcp-command { margin-top: 2px; }
+.mcp-refspec-list .mcp-command > code { font-size: 12.5px; }
 
 @media (max-width: 900px) {
   .mcp-hero, .mcp-omb, .mcp-technical { grid-template-columns: minmax(0, 1fr); }

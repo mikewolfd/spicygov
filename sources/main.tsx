@@ -1,7 +1,6 @@
-import { explorerHref } from "../lib/explorer-location";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowLeft, ArrowRight, ArrowUpRight, ChevronDown, Search, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, Search, X } from "lucide-react";
 import {
   count,
   publicationDate,
@@ -43,8 +42,7 @@ import { parseRegisterSourcePeriods, type RegisterSourcePeriods } from "../lib/r
 import "../app/globals.css";
 import "../components/profiles/profiles.css";
 import "./style.css";
-import { IdSearch } from "../components/profiles/id-search";
-import { profileDisposition } from "../lib/profile-keys";
+import { SiteFooter, SiteHeader } from "../components/site-header";
 
 const TableDetail = lazy(() =>
   import("../components/source-table-detail").then((module) => ({
@@ -66,20 +64,23 @@ type Result = {
   entry?: SourceEntry;
   collection?: CatalogCollection;
 };
-const views: { id: BrowserView; label: string; description: string }[] = [
+const views: { id: BrowserView; label: string; short: string; description: string }[] = [
   {
     id: "available",
     label: "Available data",
+    short: "Available",
     description: "Published datasets you can explore or download.",
   },
   {
     id: "catalog",
     label: "Public source catalog",
+    short: "Source catalog",
     description: "Original sources, saved files, and data dates.",
   },
   {
     id: "attention",
     label: "Gaps",
+    short: "Gaps",
     description:
       "Missing files, failed downloads, and issues that affect use.",
   },
@@ -92,6 +93,18 @@ function sourceGap(item: CatalogCollection): string | undefined {
   if (/incomplete/i.test(issue)) return "Incomplete data";
   if (/partial/i.test(issue)) return "Partial data";
   return issue;
+}
+
+/** Shorten a long comma-separated period label to its first and last whole
+    values. A label the tag builder already cut ends in "…" and may end
+    mid-value, so that final piece is dropped rather than shown. */
+function periodPillLabel(label: string): string {
+  if (label.length <= 48) return label;
+  const cut = label.endsWith("…");
+  const parts = (cut ? label.slice(0, -1) : label).split(", ");
+  if (cut) parts.pop();
+  if (parts.length < 3) return cut && parts.length ? `${parts.join(", ")}, …` : label;
+  return `${parts[0]}, … ${parts.at(-1)}${cut ? ", …" : ""}`;
 }
 
 function SourcesPage() {
@@ -366,7 +379,6 @@ function SourcesPage() {
     manifest ? "ready" : catalogError ? "unavailable" : "pending",
     error ? "unavailable" : publicationsPending ? "pending" : "ready");
   const busy = resultState === "pending";
-  const initialTable = location.table && tables.find(t => t.id === location.table && profileDisposition(t).kind === "record")?.id;
   const detailPending = location.table
     ? publicationsPending || (!entries.length && !error)
     : !manifest && !catalogError;
@@ -375,28 +387,7 @@ function SourcesPage() {
       <a href="#sources" className="skip-link">
         Skip to sources
       </a>
-      <header className="topbar">
-        <a className="wordmark" href="/">
-          spicygov
-          <span className="brand-star" aria-hidden="true">
-            ✳
-          </span>
-        </a>
-        <nav aria-label="Main">
-          <a href="/search/">Search</a>
-          <a href="/topics/">Topics</a>
-          <span className="nav-active" aria-current="page">
-            All datasets
-          </span>
-          <a href={explorerHref}>Explore</a>
-          <a href="/mcp/">MCP</a>
-          <a href="https://docs.spicygov.ai" target="_blank" rel="noopener noreferrer">
-            Data docs <ArrowUpRight size={15} aria-hidden="true" />
-          </a>
-        </nav>
-        <IdSearch key={initialTable ?? ""} tables={publicationsPending ? [] : tables} initialTable={initialTable}
-          error={error} onNavigate={href => window.location.assign(href)} />
-      </header>
+      <SiteHeader active="sources" />
       <main
         id="sources"
         className={`sources-content ${selected ? "is-detail" : ""}`}
@@ -517,8 +508,9 @@ function SourcesPage() {
                     filter({ view: view.id, topic: "", availability: "" })
                   }
                 >
-                  {view.label}
-                  <span>
+                  <span className="view-label-full">{view.label}</span>
+                  <span className="view-label-short">{view.short}</span>
+                  <span className="view-count">
                     {counts[view.id] === undefined
                       ? "…"
                       : count(counts[view.id]!)}
@@ -607,19 +599,20 @@ function SourcesPage() {
                     ? "Results unavailable"
                     : `${count(results.length)} ${location.view === "available" ? "datasets" : location.view === "catalog" ? "sources" : "items"}`}
                 {location.query && <> matching “{location.query}”</>}
+                {manifest && <span className="results-updated"> · Catalog updated {publicationDate(manifest.generatedAt)}</span>}
               </p>
-              <details className="directory-status">
-                <summary>Catalog status <ChevronDown size={14} aria-hidden="true" /></summary>
-                <div className="directory-status-panel">
-                {manifest && <p>Catalog updated {publicationDate(manifest.generatedAt)}.</p>}
-                {(publicationsPending || reviewPending) && <p>Checking dataset information…</p>}
-                {loadingPeriods && <p role="status">Loading source periods…</p>}
-                {coveragePending && <p role="status">Loading dataset periods…</p>}
-                {warnings.map(warning => <p key={warning}>{warning}</p>)}
-                {warnings.length > 0 && <button className="text-button" onClick={() => setRetry(retry + 1)}>Retry dataset information</button>}
-                </div>
-              </details>
+              {(publicationsPending || reviewPending || loadingPeriods || coveragePending) && (
+                <p className="results-progress" role="status">
+                  {publicationsPending || reviewPending ? "Checking dataset information…" : loadingPeriods ? "Loading source periods…" : "Loading dataset periods…"}
+                </p>
+              )}
             </div>
+            {warnings.length > 0 && (
+              <div className="directory-notices" role="status">
+                {warnings.map(warning => <p key={warning}>{warning}</p>)}
+                <button className="text-button" onClick={() => setRetry(retry + 1)}>Retry dataset information</button>
+              </div>
+            )}
             {(error || catalogError) && (
               <div className="directory-notices">
                 {error && (
@@ -697,7 +690,7 @@ function SourcesPage() {
                             {result.publisher.includes(";") ? "Multiple publishers" : result.publisher}
                           </span>}
                           {result.topic && <span className="result-topic">{result.topic}</span>}
-                          {tags.length > 0 && <span className="coverage-tags" aria-label="Recorded period coverage">{tags.map(tag => <span key={tag.label} className="coverage-tag" title={tag.detail} aria-label={`${tag.label}. ${tag.detail}`}>{tag.label}</span>)}</span>}
+                          {tags.length > 0 && <span className="coverage-tags" aria-label="Recorded period coverage">{tags.map(tag => <span key={tag.label} className="coverage-tag" title={`${tag.label}. ${tag.detail}`} aria-label={`${tag.label}. ${tag.detail}`}>{periodPillLabel(tag.label)}</span>)}</span>}
                           {location.view === "attention" && result.attention && <span className="result-attention">{readableCopy(result.attention)}</span>}
                         </span>
                       </span>
@@ -788,12 +781,10 @@ function SourcesPage() {
                 </button>
               </nav>
             )}
-            <footer className="directory-footer">
-              <a href="https://docs.spicygov.ai" target="_blank" rel="noopener noreferrer">Data documentation <ArrowUpRight size={14} aria-hidden="true" /></a>
-            </footer>
           </>
         )}
       </main>
+      <SiteFooter />
     </div>
   );
 }

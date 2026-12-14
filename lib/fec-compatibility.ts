@@ -127,10 +127,31 @@ export function validateCompatibility(value: unknown, tables: Dataset[], sha256:
     logicalColumns:value.logicalColumns,tableModes:value.tableModes,decisionProgram:value.decisionProgram,filerFields:value.filerFields,sha256};
 }
 
-export async function loadFecCompatibility(tables: Dataset[], base: string, signal?: AbortSignal): Promise<FecCompatibility|undefined> {
+/** One descriptor request per base and pin pair: every catalog load asks for the same
+    pair, and most releases answer 404. Settled answers (including "none") are kept;
+    failures are forgotten so a later load can retry. A caller that joined a request
+    cancelled by its owner's signal repeats it under its own signal. */
+const lookups=new Map<string,{result:Promise<FecCompatibility|undefined>;owner?:AbortSignal}>();
+export function loadFecCompatibility(tables: Dataset[], base: string, signal?: AbortSignal): Promise<FecCompatibility|undefined> {
   const {query,observations}=selected(tables);
-  if(!query || !observations || !digest(query.artifactDigest) || !digest(observations.artifactDigest))return;
-  const response=await fetch(`${base}/fec-compatibility/v1/${observations.artifactDigest.slice(7)}/${query.artifactDigest.slice(7)}.json`,{signal,cache:'force-cache'});
+  if(!query || !observations || !digest(query.artifactDigest) || !digest(observations.artifactDigest))return Promise.resolve(undefined);
+  const request=()=>fetchFecCompatibility(tables,base,query.artifactDigest!,observations.artifactDigest!,signal);
+  if(signal?.aborted)return request();
+  const key=`${base}|${observations.artifactDigest}|${query.artifactDigest}`;
+  const shared=lookups.get(key);
+  if(shared)return shared.result.catch(error=>{
+    if(!shared.owner?.aborted || signal?.aborted)throw error;
+    return loadFecCompatibility(tables,base,signal);
+  });
+  const entry={result:request(),owner:signal};
+  lookups.set(key,entry);
+  const forget=()=>{if(lookups.get(key)===entry)lookups.delete(key);};
+  signal?.addEventListener('abort',forget,{once:true});
+  entry.result.then(()=>signal?.removeEventListener('abort',forget),forget);
+  return entry.result;
+}
+async function fetchFecCompatibility(tables: Dataset[], base: string, queryDigest: string, observationsDigest: string, signal?: AbortSignal): Promise<FecCompatibility|undefined> {
+  const response=await fetch(`${base}/fec-compatibility/v1/${observationsDigest.slice(7)}/${queryDigest.slice(7)}.json`,{signal,cache:'force-cache'});
   if(response.status===404)return;
   if(!response.ok)throw new Error('Filing connections could not be checked for this release.');
   if(Number(response.headers.get('content-length'))>MAX_BYTES){await response.body?.cancel();throw new Error('FEC compatibility exceeds its size limit.');}

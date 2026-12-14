@@ -21,8 +21,8 @@ export function homeAssets(manifest, entry = 'app/home.tsx') {
     const chunk = manifest[key];
     if (!chunk?.file) throw Error(`Build manifest has no chunk for ${key}`);
     modules.push(chunk.file);
-    for (const file of chunk.css ?? []) css.add(file);
     for (const child of chunk.imports ?? []) visit(child);
+    for (const file of chunk.css ?? []) css.add(file);
   };
   visit(entry);
   return { modules, css: [...css] };
@@ -38,7 +38,7 @@ export function explorerLinkScript(params) {
 /** Insert the prerendered markup, its styles and module preloads into index.html. */
 export function prerenderIndex(html, { markup, css, modules, explorerLinkParams }) {
   if (html.split(emptyRoot).length !== 2) throw Error('index.html must contain exactly one empty root');
-  if (css.length !== 1) throw Error(`Expected one landing page stylesheet, found ${css.length}`);
+  if (!css.length) throw Error('Expected at least one landing page stylesheet, found 0');
   // React emits resource hints (the hero image preload) ahead of the markup.
   // Move them to <head>, where they belong and where hydration never sees them.
   const hints = markup.match(/^(?:<link rel="preload"[^>]*\/>)*/)[0];
@@ -51,7 +51,7 @@ export function prerenderIndex(html, { markup, css, modules, explorerLinkParams 
     // Runs before the stylesheet so it never waits for it.
     explorerLinkScript(explorerLinkParams),
     '<style>html[data-explorer-link] #root{visibility:hidden}</style>',
-    `<link rel="stylesheet" crossorigin href="/${css[0]}" id="home-css">`,
+    ...css.map((file, i) => `<link rel="stylesheet" crossorigin href="/${file}" data-home-css${i === 0 ? ' id="home-css"' : ''}>`),
   ];
   if (html.split('</head>').length !== 2) throw Error('index.html must contain one </head>');
   return html.replace('</head>', `  ${head.join('\n    ')}\n  </head>`)

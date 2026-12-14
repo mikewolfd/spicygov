@@ -1,6 +1,9 @@
 "use client";
 import { ProfilePage } from '../components/profile-page';
 import { IdSearch } from '../components/profiles/id-search';
+import { recordTitle } from '../components/profiles/record-links';
+import { SiteHeader } from '../components/site-header';
+import { InlineCodeText } from '../components/inline-code';
 import { parseProfileHref, type ProfileRoute } from '../lib/profile-keys';
 import { profileLinks } from '../lib/profile-links';
 import tablePolicy from '../lib/profile-table-policy.json';
@@ -112,11 +115,7 @@ function emptyExplanation(table: Dataset) {
   return table.emptyReason || "This publication contains no rows for this table.";
 }
 
-// Catalog prose marks identifiers with markdown backticks; show them as code, never as literal backticks.
-function inlineCode(text: string) {
-  return text.split(/`([^`]+)`/).map((part, i) =>
-    i % 2 ? <code key={i}>{part}</code> : part.replaceAll("`", ""));
-}
+const inlineCode = (text: string) => <InlineCodeText text={text} />;
 
 // Fades the table's right edge while columns remain clipped, so a cut-off header reads as scrollable.
 function ScrollCue({scrollRef}: {scrollRef: RefObject<HTMLDivElement | null>}) {
@@ -968,39 +967,27 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
       </div>
     </>
   );
+  // One header note replaces a "Not checked" pill and sentence on every card.
+  const uncheckedCount = (status: ReturnType<typeof connectionCountStatus>) => status.state === 'unknown' && status.label === 'Not checked';
+  const countsUnchecked = location.view === 'connections' && (
+    connections.some(j => {
+      const direction = isIncomingJoin(j, location.id) ? 'reverse' : 'forward';
+      return uncheckedCount(connectionCountStatus({direction, capability: j.directions?.[direction],
+        source: catalog.find(d => d.id === j.child), target: catalog.find(d => d.id === j.parent)}));
+    }) || sourceConnections.some(s => s.targets.some(target => target.table !== '@value' && (['forward', 'reverse'] as const).some(direction =>
+      (direction === 'forward' ? s.source === table?.id : target.table === table?.id)
+      && uncheckedCount(connectionCountStatus({direction, capability: target.directions?.[direction],
+        source: catalog.find(d => d.id === s.source), target: catalog.find(d => d.id === target.table),
+        external: target.table === '@url', available: s.available !== false && target.available !== false})))))
+  );
+  const drawerTitle = table && record ? recordTitle(table, record) : '';
   return (
     <div className="app-shell">
       <a href="#explorer" className="skip-link">
         Skip to records
       </a>
-      <header className="topbar">
-        <a className="wordmark" href="/">
-          spicygov
-          <span className="brand-star" aria-hidden="true">
-            ✳
-          </span>
-        </a>
-        <nav aria-label="Main">
-          <a href="/search/">Search</a>
-          <span className="nav-active" aria-current="page">Explore</span>
-          <a href="/topics/">Topics</a>
-          <a href="/sources/">Sources</a>
-          <a href="/mcp/">MCP</a>
-          <a href="https://docs.spicygov.ai" target="_blank" rel="noreferrer">
-            Data docs <ExternalLink size={13} />
-          </a>
-        </nav>
-        <IdSearch tables={profilePending ? [] : catalog} onNavigate={openProfile} />
-        <Button
-          className="mobile-menu"
-          variant="ghost"
-          size="icon"
-          aria-label="Browse datasets"
-          onClick={() => setMobile(true)}
-        >
-          <Menu />
-        </Button>
-      </header>
+      <SiteHeader active="explore" fullBleed
+        rightSlot={<IdSearch tables={profilePending ? [] : catalog} onNavigate={openProfile} />} />
       <div className="workspace">
         <aside className="sidebar" aria-label="Datasets">
           {sidebar}
@@ -1077,6 +1064,14 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
           {location.view === "records" && !location.detail && (
             <>
               <div className="table-toolbar">
+                <Button
+                  className="mobile-menu"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setMobile(true)}
+                >
+                  <Menu /> Datasets
+                </Button>
                 <span className="table-name">{table?.id ?? location.id}</span>
                 <div className="toolbar-actions">
                   <Popover open={filterOpen} onOpenChange={setFilterOpen}>
@@ -1316,7 +1311,7 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
                 <span aria-live="polite">
                   {displayBusy
                     ? "Reading…"
-                    : `${count(rows.length)} ${location.filters.length || location.connection ? "matching " : ""}records${done && !displayError ? " · End of results" : !done && !displayError && rows.length < 40 ? " · Search incomplete; choose Next" : ""}`}
+                    : `${count(rows.length)} ${location.filters.length || location.connection ? "matching " : ""}${rows.length === 1 ? "row" : "rows"} on this page${table ? ` · ${count(table.rows)} total` : ""}${done && !displayError ? " · End of results" : !done && !displayError && rows.length < 40 ? " · Search incomplete; choose Next" : ""}`}
                 </span>
                 <div className="pagination">
                   <Button
@@ -1347,6 +1342,7 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
                   Choose a dataset, or open a record to follow its matching
                   values.
                 </p>
+                {countsUnchecked && <p className="connection-counts-note">Matching counts are not precomputed for this publication.</p>}
               </div>
               <div className="connection-list">
                 {connections.map((j, i) => {
@@ -1374,11 +1370,12 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
                           </details>
                         )}
                         {!target && <p>Not in the current publication</p>}
-                        <small>{countStatus.detail}</small>
+                        {!uncheckedCount(countStatus) && <small>{countStatus.detail}</small>}
                       </div>
-                      <span className="relation-type">
+                      {target && <span className="connection-rows">{compact(target.rows)} rows</span>}
+                      {!uncheckedCount(countStatus) && <span className="relation-type">
                         {countStatus.label}
-                      </span>
+                      </span>}
                     </div>
                   );
                 })}
@@ -1393,6 +1390,7 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
                         const countStatus = connectionCountStatus({direction: selected, capability: target.directions?.[selected],
                           source: catalog.find(d=>d.id === s.source), target: catalog.find(d=>d.id === target.table),
                           external: target.table === '@url', available: s.available !== false && target.available !== false});
+                        if (uncheckedCount(countStatus)) return null;
                         return <p key={`${i}:${selected}`}><small>{directions.length > 1 && `${selected === 'forward' ? 'Outgoing' : 'Incoming'}: `}{targets.length > 1 && `${catalog.find(d=>d.id === target.table)?.label ?? pretty(target.table)}: `}{countStatus.label} · {countStatus.detail}</small></p>;
                       });
                     })}
@@ -1498,8 +1496,8 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
           }}
         >
           <SheetHeader>
-            <p className="eyebrow">PUBLIC RECORD</p>
-            <SheetTitle>{table?.label}</SheetTitle>
+            <p className="eyebrow">{table?.label ?? 'Public record'}</p>
+            <SheetTitle>{drawerTitle || table?.label}</SheetTitle>
             <SheetDescription>
               {location.detail&&lookup?.status==='found'?'One exact match in this publication.':'Follow the linked fields to keep exploring.'}
             </SheetDescription>
@@ -1594,23 +1592,6 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
               const passageCitations = citationsByField.get('record_entry_text') ?? [];
               const onInlineCiteClick = createCitationClickHandler(browse);
               return <>
-                {table && record && !recordBusy && (
-                  <SourceConnections
-                    key={`source:${table.id}`}
-                    table={table}
-                    catalog={catalog}
-                    row={record}
-                    joins={joins}
-                    navigation={navigation}
-                    onOpen={browse}
-                    parsedOutgoingOccurrences={parsedOutgoing}
-                    inlineCitations={passageCitations}
-                    mark={markedTarget?.target === 'passage' ? location.mark : undefined}
-                    markText={location.markText}
-                    enablePreviewLayer={false}
-                  />
-                )}
-                {table && record && !recordBusy && <SharedBrowse key={table.id} table={table} catalog={catalog} filters={location.filters} row={record} onOpen={browse} />}
                 <dl className="record-fields">
                   {table?.columns
                     .filter((c) => record && c.name in record)
@@ -1658,6 +1639,23 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
                       );
                     })}
                 </dl>
+                {table && record && !recordBusy && (
+                  <SourceConnections
+                    key={`source:${table.id}`}
+                    table={table}
+                    catalog={catalog}
+                    row={record}
+                    joins={joins}
+                    navigation={navigation}
+                    onOpen={browse}
+                    parsedOutgoingOccurrences={parsedOutgoing}
+                    inlineCitations={passageCitations}
+                    mark={markedTarget?.target === 'passage' ? location.mark : undefined}
+                    markText={location.markText}
+                    enablePreviewLayer={false}
+                  />
+                )}
+                {table && record && !recordBusy && <SharedBrowse key={table.id} table={table} catalog={catalog} filters={location.filters} row={record} onOpen={browse} />}
                 <CitationPreviewLayer containerRef={recordScrollRef} dismissRef={previewDismissRef} />
               </>;
             })()}

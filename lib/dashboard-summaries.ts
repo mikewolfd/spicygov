@@ -379,3 +379,38 @@ export function stateName(code: string | undefined | null): string {
   const c = (code ?? '').trim().toUpperCase();
   return fullStateNames[c] ?? c;
 }
+
+/**
+ * Some CRS summaries open with the bill title run straight into the first
+ * sentence. Drop that title only when whitespace alone separates the two.
+ */
+export function stripLeadingTitle(summary: string, title: string): string {
+  const t = title.trim();
+  if (!t || !summary.startsWith(t)) return summary;
+  const rest = summary.slice(t.length);
+  return /^\s+\S/.test(rest) ? rest.trimStart() : summary;
+}
+
+/** A cosponsor's name without the trailing `[R-SD]` or `[D-NY-14]` the party-state badge repeats. */
+export function stripPartyState(name: string): string {
+  return name.replace(/\s*\[[A-Z]+-[A-Z]{2}(?:-[^\]]*)?\]$/, '');
+}
+
+const versionCodes: Record<string, string> = {
+  ih: 'Introduced in House', is: 'Introduced in Senate', rh: 'Reported in House', rs: 'Reported in Senate',
+  eh: 'Engrossed in House', es: 'Engrossed in Senate', eah: 'Engrossed Amendment House',
+  eas: 'Engrossed Amendment Senate', rfh: 'Referred in House', rfs: 'Referred in Senate',
+  pcs: 'Placed on Calendar Senate', pch: 'Placed on Calendar House', rds: 'Received in Senate',
+  rdh: 'Received in House', ath: 'Agreed to House', ats: 'Agreed to Senate', cph: 'Considered and Passed House',
+  cps: 'Considered and Passed Senate', enr: 'Enrolled Bill', pl: 'Public Law',
+};
+
+/** A text version's reading label. A raw slug (`enr`, `reported_in_senate`) is named or spelled out. */
+export function versionLabel(label: string, code: string): string {
+  const l = label.trim();
+  if (l && !/^[a-z0-9]+(?:[_-][a-z0-9]+)*$/.test(l)) return l;
+  const known = versionCodes[(l || code).toLowerCase()] ?? versionCodes[code.trim().toLowerCase()];
+  if (known) return known;
+  const words = (l || code).trim().replace(/[_-]+/g, ' ');
+  return words ? words[0].toUpperCase() + words.slice(1) : 'Text version';
+}

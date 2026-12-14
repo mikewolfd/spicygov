@@ -1,8 +1,6 @@
 /* ── Shared page chrome for /topics/ and /mcp/ ─────────────────────────────
    mcp/main.tsx imports this file for the .sg-* rules, so the two pages cannot
-   drift apart. The header mirrors search/style.css (`header nav`, `.wordmark`,
-   `.explore`); class names are prefixed because app/globals.css still styles
-   the older `.topbar` / `.wordmark` for the Explorer. */
+   drift apart. The header and footer come from components/site-header. */
 .sg-page {
   --paper: #fcfcf7;
   --card: #fff;
@@ -26,39 +24,6 @@
 .sg-shell { width: min(100% - 40px, 1200px); margin-inline: auto; }
 .sg-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-.sg-bar { border-bottom: 1px solid var(--rule); }
-.sg-bar nav {
-  display: flex;
-  align-items: center;
-  gap: clamp(16px, 2.6vw, 40px);
-  min-height: 82px;
-  font-size: 15px;
-  font-weight: 500;
-}
-.sg-bar nav > a { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-.sg-bar nav > a:hover { color: var(--green); text-decoration: underline; text-underline-offset: 4px; }
-.sg-bar .sg-wordmark { margin-right: auto; font-size: 31px; font-weight: 800; letter-spacing: -.06em; }
-.sg-bar .sg-wordmark:hover { color: inherit; text-decoration: none; }
-.sg-wordmark span { color: var(--green); font: 1.15em/1 Arial, sans-serif; }
-.sg-bar nav > [aria-current='page'] {
-  align-self: stretch;
-  border-block: 3px solid transparent;
-  border-bottom-color: var(--green);
-  color: var(--green);
-}
-.sg-bar nav > .sg-explore {
-  border: 1px solid var(--green);
-  border-radius: 8px;
-  padding: 11px 17px;
-  color: var(--green);
-  font-weight: 600;
-}
-.sg-bar nav > .sg-explore:hover { background: var(--tint); text-decoration: none; }
-/* Find by ID stays one click away but reads as a utility, not a sixth destination. */
-.sg-bar .id-trigger { margin-left: 0; padding: 10px; border-color: var(--rule); border-radius: 8px; background: transparent; }
-.sg-bar .id-trigger:hover { background: var(--tint); }
-.sg-bar .id-trigger span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-
 .sg-eyebrow { color: var(--green); font: 12px/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; }
 .sg-card { background: var(--card); border: 1px solid var(--rule); border-radius: 12px; }
 .sg-btn {
@@ -76,19 +41,6 @@
 }
 .sg-btn:hover { background: var(--green-deep); }
 
-@media (max-width: 900px) {
-  .sg-bar nav { min-height: 70px; font-size: 14px; }
-  .sg-bar .sg-wordmark { font-size: 26px; }
-  .sg-bar nav > .sg-optional { display: none; }
-}
-@media (max-width: 560px) {
-  .sg-bar nav > .sg-explore { display: none; }
-}
-@media (max-width: 380px) {
-  .sg-bar nav { gap: 11px; font-size: 13px; }
-  .sg-bar .sg-wordmark { font-size: 21px; }
-  .sg-bar .id-trigger { padding: 8px; }
-}
 @media (prefers-reduced-motion: reduce) { .sg-btn { transition: none; } }
 
 /* ── Topic search ───────────────────────────────────────────────────────── */
@@ -146,6 +98,13 @@
 .topic-covers dt svg { color: var(--green); }
 .topic-covers dd { margin-top: 6px; color: var(--muted); font-size: 15px; line-height: 1.6; }
 
+/* Results state: the query is the headline, so the landing intro steps aside. */
+.topic-content.has-query { padding-top: clamp(20px, 4vw, 40px); }
+.topic-content.has-query h1 { margin-top: 0; font-size: clamp(26px, 4vw, 34px); letter-spacing: -.02em; }
+.topic-content.has-query .topic-query { margin-top: 16px; }
+.topic-content.has-query .topic-source-tabs { margin-top: 18px; }
+.topic-content.has-query .topic-results h2 { margin-top: 24px; }
+
 .topic-source-tabs {
   display: inline-flex;
   flex-wrap: wrap;
@@ -198,6 +157,14 @@
 .topic-panel { margin-top: 20px; padding: clamp(18px, 3vw, 28px); }
 .topic-subjects { margin-top: 16px; padding: 16px 18px; border-radius: 10px; background: #f3f6ee; }
 .topic-records { margin-top: 28px; }
+.topic-narrow { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 12px; }
+.topic-results .topic-narrow > p { margin-top: 14px; color: var(--muted); font-size: 14px; font-weight: 600; white-space: nowrap; }
+.topic-narrow .topic-choices { flex: 1; min-width: 0; margin-top: 10px; }
+.topic-results .topic-choices button { margin: 0; border: 0; border-radius: 999px; padding: 6px 13px; background: none; font-size: 15px; font-weight: 500; }
+.topic-results .topic-choices [aria-current] { border-radius: 999px; background: var(--green); color: #fff; }
+.topic-subjects[hidden] { display: none; }
+.topic-nowrap { white-space: nowrap; }
+.topic-results .topic-choices-more { display: none; }
 .topic-choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .topic-choices:empty { display: none; }
 .topic-choices li { display: inline-flex; align-items: center; max-width: 100%; border: 1px solid var(--rule); border-radius: 999px; background: #fff; }
@@ -213,7 +180,8 @@
 .topic-panel .topic-result-list > li { background: var(--paper); }
 .topic-result-list > li:hover { border-color: var(--field); }
 .topic-results .topic-record-title { display: block; margin: 4px 0 0; color: var(--ink); font: 19px/1.35 var(--serif); text-decoration: none; }
-.topic-results a.topic-record-title:hover { color: var(--green); text-decoration: underline; }
+.topic-results a.topic-record-title { text-decoration: underline; text-decoration-color: #9db9a4; text-decoration-thickness: 1px; }
+.topic-results a.topic-record-title:hover { color: var(--green); text-decoration-color: currentColor; }
 .topic-results .topic-record-reason { margin-top: 8px; }
 .topic-result-list ul { display: grid; gap: 8px; margin-top: 8px; }
 .topic-result-list ul > li { padding-left: 14px; border-left: 2px solid var(--rule); font-size: 15px; }
@@ -230,7 +198,19 @@
   .topic-query { flex-wrap: wrap; padding: 8px 8px 8px 14px; }
   .topic-query input { font-size: 17px; }
   .topic-query .sg-btn { flex: 1 0 100%; margin-left: -6px; }
-  .topic-source-tabs { display: flex; }
-  .topic-source-tabs a { flex: 1 1 auto; text-align: center; }
+  .topic-content.has-query .topic-query { flex-wrap: nowrap; padding-left: 12px; }
+  .topic-content.has-query .topic-query > svg { display: none; }
+  .topic-content.has-query .topic-query .sg-btn { flex: none; margin-left: 0; padding: 12px 14px; }
+  .topic-source-tabs { display: grid; grid-template-columns: 1fr 1fr; }
+  .topic-source-tabs a { padding-inline: 8px; text-align: center; }
+  .topic-narrow .topic-choices { flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; padding-bottom: 6px; scrollbar-width: thin; }
+  .topic-narrow .topic-choices li { flex: none; max-width: none; white-space: nowrap; }
+  .topic-choices.is-capped li:nth-child(n + 6) { display: none; }
+  .topic-results .topic-choices-more { display: inline-flex; }
+  /* Comfortable touch height for the links under each record. */
+  .topic-result-list > li > a:not(.topic-record-title),
+  .topic-record-reason a,
+  .topic-results .topic-choices a,
+  .topic-results .topic-choices button { display: inline-flex; align-items: center; min-height: 36px; }
 }
 @media (prefers-reduced-motion: reduce) { .topic-chip { transition: none; } }

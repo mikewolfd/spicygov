@@ -184,7 +184,9 @@ function Connections(props: ProfileViewProps) {
   const scores = page?.scores ?? context;
   if (!sections.length) return null;
   const reload = requiresCatalogReload(page?.error);
-  const showChoices = props.route.kind !== 'collection' && !(props.preparedTable && reload);
+  // A lone open section needs no tab strip: its heading already says the same thing.
+  const lone = !props.previews && sections.length === 1 && page?.id === sections[0].id && !sections[0].unavailable;
+  const showChoices = props.route.kind !== 'collection' && !(props.preparedTable && reload) && !lone;
   // A worker window cannot rule out another occurrence outside that window.
   // Filtering by a non-key field can also hide a duplicate under a different parent.
   // Reverse-only and conditional joins have filters even when no prepared index applies.
