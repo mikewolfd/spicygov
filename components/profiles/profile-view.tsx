@@ -364,11 +364,11 @@ export function ProfileView(props: ProfileViewProps) {
   const section=props.sections.find(s=>s.id===props.page?.id && !s.unavailable);
   return <ScoreProvider collection={props.collection} table={table.id} row={row} section={section?.table.id}>
     <article className="profile-screen" key={route.href}>
-    <div className="profile-toolbar">
+    {!props.hideToolbar && <div className="profile-toolbar">
       <span><BookOpen size={15}/> {grouped ? 'Collection' : table.id === 'members' ? 'Member of Congress' : table.id === 'congress_bills' ? 'Congressional bill' : table.label}</span>
       {!grouped && <ProfileLink href={detail} onNavigate={onNavigate}>View record <ArrowUpRight size={15}/></ProfileLink>}
       <CopyLink href={exact.href}/>
-    </div>
+    </div>}
     {row && !grouped && isScore && !comparisonTitle ? <ScorecardSummary table={table} row={row}/> :
       row && !grouped && table.id === 'members' ? <MemberSummary {...props} row={row}/> :
       row && !grouped && table.id === 'congress_bills' ? <BillSummary {...props} table={table} row={row}/> :
