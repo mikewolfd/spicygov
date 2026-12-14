@@ -5,12 +5,14 @@ import { PublicationChanged } from '../lib/prepared-objects';
 import { currentSources, readPreparedPage } from '../lib/prepared-tables';
 import { ProfileView } from './profiles/profile-view';
 import { profileSections, sectionBinding, sectionRequest } from '../lib/profile-sections';
+import { scorecardPage, scoreRequest } from '../lib/scorecard-results';
 import type { ProfilePageProps, SectionPage } from '../lib/profile-types';
 import type { Dataset } from '../lib/catalog';
 
 // A prepared cursor is a page number. A worker cursor is a physical row offset.
 type Position = {cursor: number; previous: number[]; pinned?: Dataset; dashboardCount?: number; prepared?: {count:number; etag:string}};
 const listPin=import.meta.env?.VITE_DASHBOARD_LISTS;
+const scorePin=import.meta.env?.VITE_SCORECARD_RELEASE;
 const start: Position = {cursor: 0, previous: []};
 
 function withVersion(table: Dataset, etag: string): Dataset {
@@ -71,6 +73,14 @@ export function ProfilePage(props: ProfilePageProps) {
     next.current = undefined;
     show(empty);
     const read = async () => {
+      if (scorePin && position.cursor === 0 && !position.previous.length && !position.pinned && !position.prepared &&
+          scoreRequest(table?.id, row, target.table.id)) {
+        // A scorecard list comes whole from the selected release. Otherwise the reader scans the links.
+        const timeout = AbortSignal.any([signal, AbortSignal.timeout(4000)]);
+        const list = await scorecardPage(scorePin, collection, table?.id, row, target, timeout).catch(() => undefined);
+        if (signal.aborted) return;
+        if (list) return finish({...empty, status: 'ready', ...list, done: true, count: list.rows.length});
+      }
       let scan = position;
       if (binding && table && !position.pinned && !position.prepared && route.kind==='profile') {
         // History stores no rows, scanner offsets or trusted counts. Recheck the

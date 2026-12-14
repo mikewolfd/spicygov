@@ -1,3 +1,4 @@
+import type { ScoreData } from './scorecard-results';
 import type { Collection, Dataset, Filter, Row } from './catalog';
 import type { PreparedProfile, PreparedTableRecord } from './prepared-profiles';
 import type { LookupResult } from './record-lookup';
@@ -42,6 +43,8 @@ export type SectionPage = {
   error?: string;
   progress: number;
   hasPrevious: boolean;
+  /** Results from the release that supplied this whole list. They describe exactly these rows. */
+  scores?: ScoreData;
 };
 export type ProfileViewProps = ProfilePageProps & {
   roll?: Row;

@@ -20,7 +20,9 @@ class ScorecardResults(unittest.TestCase):
         self.root = Path(tmp.name)
         self.tables = {}
         card = dict(scorecard_id="fund:118", snapshot_id="final")
-        self.add("scorecards", [dict(**card, publisher_name_text="Fund", title="Report")])
+        self.add("scorecards", [dict(**card, publisher_name_text="Fund", title="Report", congress_text=None,
+                                     year_text="2025", timespan_text=None,
+                                     periods=[dict(congress_text=None, year_text="2025")])])
         people = ["Senate:A", "Senate:B", "old", "uncertain"]
         self.add("scorecard_members", [dict(**card, publisher_member_key=k, member_name=k) for k in people])
         self.add("scorecard_member_links", [
@@ -69,7 +71,10 @@ class ScorecardResults(unittest.TestCase):
         member = self.read(manifest["members"]["M000001"])
         self.assertEqual(member["id"], "M000001")
         self.assertEqual([r["publisher_member_key"] for r in member["rows"]], ["Senate:A", "Senate:B"])
+        # The conflict is not a resolved link. The older snapshot stays visible without results.
+        self.assertEqual(member["stale"], [dict(scorecard_id="fund:118", publisher_member_key="old")])
         grades, missing = member["rows"]
+        self.assertEqual((grades["congress"], grades["basis"]), (119, "Placed by edition year 2025"))
         self.assertEqual(missing["ratings"], [])
         self.assertEqual([(r["metric_id"], r["value"], r["status"]) for r in grades["ratings"]],
                          [("Z", "0%", None), ("A", "13", None), ("B", None, "N/A")])
@@ -83,7 +88,39 @@ class ScorecardResults(unittest.TestCase):
             record = self.read(manifest[kind][key])
             self.assertEqual(record["kind"], kind)
             self.assertEqual([r["reference_id"] for r in record["rows"]], ["1", "2"])
+            self.assertEqual(record["stale"], [dict(scorecard_id="fund:118", item_id="Senate:A", reference_id="stale")])
             self.assertEqual(record["rows"][0]["position"], "No")
+            self.assertEqual(record["rows"][0]["congress"], 119)
+        self.assertNotIn("stale", self.read(manifest["editions"]["fund:118"]))
+
+    def test_subject_with_only_stale_links_has_a_file(self):
+        self.add("scorecard_member_links", [dict(scorecard_id="fund:118", source_snapshot_id="past",
+                                                 publisher_member_key="old", bioguide_id="M000002",
+                                                 resolution_status="resolved")])
+        member = self.read(self.build()["members"]["M000002"])
+        self.assertEqual((member["rows"], len(member["stale"])), ([], 1))
+
+    def test_place_edition_by_stated_congress_else_uncontradicted_year(self):
+        place = lambda congress=None, year=None, span=None, periods=(): producer["edition_period"](congress, year, span, list(periods))[0]
+        self.assertEqual(place("118"), 118)
+        self.assertEqual(place("118TH CONGRESS"), 118)
+        self.assertEqual(place("118", "2025", "January 3, 2023 to January 3, 2025"), 118)
+        self.assertEqual(place("117", periods=[dict(congress_text="118"), dict(congress_text="117")]), 117)
+        self.assertEqual(producer["edition_period"](None, "2023", None, None), (118, "Placed by edition year 2023"))
+        self.assertEqual(place(None, "2026", "Notes as of 9/15/26"), 119)
+        self.assertEqual(place(None, "1997", "Jan - Aug 1997", [dict(year_text="1997")]), 105)
+        self.assertEqual(place(None, "1972"), 92)
+        self.assertIsNone(place(None, "2026", None, [dict(congress_text="118"), dict(congress_text="119")]))
+        self.assertIsNone(place(None, "2016", "over the past eight years"))
+        self.assertIsNone(place(None, "2009", "May 2007 and September 2009"))
+        self.assertIsNone(place(None, "2010", "111th Congress 1st session 2009"))
+        self.assertIsNone(place("109th and 110th"))
+        self.assertIsNone(place(None, "2025-2026"))
+        self.assertIsNone(place(None, "١٩٩٧"))
+        self.assertEqual(place("\ufeff118\u3000"), 118)
+        self.assertIsNone(place("\x85118"))
+        self.assertEqual(producer["edition_period"](None, None, "LIFETIME", None), (None, "Publisher period: LIFETIME"))
+        self.assertEqual(producer["edition_period"](None, None, None, [None]), (None, "No single Congress stated"))
 
     def test_refuse_blank_edition_or_link_snapshot(self):
         for name, column in (("scorecards", "snapshot_id"), ("scorecard_member_links", "source_snapshot_id")):

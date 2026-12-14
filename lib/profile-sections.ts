@@ -36,7 +36,6 @@ const reverseLabels: Record<string,string> = {
   register_supporting_documents: 'Federal Register notices listing this supporting document',
   law_section_parent: 'Sections under this section',
 };
-const scorecardLists = new Set(Object.keys(reverseLabels).filter(id => id.startsWith('resolved_scorecard_')));
 const previewFields: Record<string,string[]> = {
   agenda_item_proceedings: ['rin','evidence_date','evidence_id'],
   lifecycle_events: ['stage','event_date','document_id'],
@@ -219,9 +218,6 @@ export async function sectionRequest(section: Section, cursor: number, pinned?: 
   const fields = previewFields[table.id] ?? defaultColumns(table);
   const columns = [...new Set([...(table.recordIdentity?.columns ?? []), ...fields])]
     .filter(name => table.columns.some(c => c.name === name));
-  // A scorecard list is grouped by Congress only when one read returns all of it.
-  // The largest subject has 226 matches. A longer list keeps paging in publication order.
-  const limit = section.navigation && scorecardLists.has(section.navigation.id) ? 500 : 10;
-  return {table, columns, cursor, limit, maxScanRows: 250000,
+  return {table, columns, cursor, limit: 10, maxScanRows: 250000,
     filters: section.filters, connection: section.connection, navigation: section.navigation};
 }

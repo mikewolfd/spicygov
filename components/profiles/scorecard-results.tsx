@@ -2,7 +2,6 @@ import {createContext, useContext, useEffect, useState, type ReactNode} from 're
 import type {Collection, Dataset, Row} from '../../lib/catalog';
 import type {NavigateProfile} from '../../lib/profile-types';
 import {loadScores, ratingValue, resolvedResult, scorecardItemTitle, scoreRequest, scoreVersions, type ScoreData} from '../../lib/scorecard-results';
-import {loadEditions} from '../../lib/scorecard-editions';
 import {profileLinks} from '../../lib/profile-links';
 import {ProfileLink} from './profile-link';
 
@@ -22,10 +21,8 @@ export function ScoreProvider({collection,table,section,row,children}:{
     if (!pin || !kind || !id) return;
     const controller=new AbortController();
     const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(4000)]);
-    // Edition periods only arrange a subject's list. Scores still show when that read fails.
-    const editions=kind==='editions' ? undefined : loadEditions(collection,signal).catch(()=>undefined);
-    Promise.all([loadScores(pin,versions,{kind,id},signal).catch(()=>undefined),editions]).then(([data,editions])=>{
-      if (!controller.signal.aborted) set({binding,data:data && {...data,editions}});
+    loadScores(pin,versions,{kind,id},signal).catch(()=>undefined).then(data=>{
+      if (!controller.signal.aborted) set({binding,data});
     });
     return ()=>controller.abort();
   },[binding,pin,versions,kind,id]);
@@ -106,7 +103,6 @@ export function ScorecardRow({table,row,collection,evidence,onNavigate,origin}:{
       return <li>{link(evidence,join(field('Match status',row.resolution_status),target)||'Match evidence')}</li>;
     }
     const r=resolvedResult(data,row);
-    const basis=data && data!=='loading' ? data.editions?.get(label(row.scorecard_id))?.basis : undefined;
     const dest=isMember?'scorecard_members':'scorecard_items';
     const route=evidence && profileLinks(collection,table)?.field(row,isMember?'publisher_member_key':'item_id');
     const href=route && route.kind==='profile' && route.id===dest ? route.href : undefined;
@@ -117,7 +113,7 @@ export function ScorecardRow({table,row,collection,evidence,onNavigate,origin}:{
       {isMember ? <Ratings card={r.scorecard_id} ratings={r.ratings as Row[]}/> :
         <><p><strong>{label(r.title)||label(r.roll)||'Scored action'}</strong></p><p>{join(r.kind,r.date)}</p>
           <p>{field('Publisher position on this item ·',r.position)||'No position stated for this item.'}</p></>}
-      {(basis || evidence) && <p className="profile-score-source">{basis}{basis && evidence && ' · '}{evidence && link(evidence,'View match evidence')}</p>}
+      {(label(r.basis) || evidence) && <p className="profile-score-source">{label(r.basis)}{label(r.basis) && evidence && ' · '}{evidence && link(evidence,'View match evidence')}</p>}
     </li>;
   }
   const {ed,item,person,metric}=details(data,row);
