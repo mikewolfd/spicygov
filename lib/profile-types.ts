@@ -1,5 +1,6 @@
 import type { ScoreData } from './scorecard-results';
 import type { Collection, Dataset, Filter, Row } from './catalog';
+import type { DashboardSummaryPayload } from './dashboard-summaries';
 import type { PreparedProfile, PreparedTableRecord } from './prepared-profiles';
 import type { LookupResult } from './record-lookup';
 import type { ProfileRoute } from './profile-keys';
@@ -22,6 +23,10 @@ export type ProfilePageProps = {
   onStop: () => void;
   onNavigate: NavigateProfile;
   hideToolbar?: boolean;
+  initialSection?: string;
+  initialCongress?: number;
+  onSectionChange?: (section: string) => void;
+  onCongressChange?: (congress?: number) => void;
 };
 export type ProfileSection = {
   id: string;
@@ -50,9 +55,12 @@ export type SectionPage = {
 export type ProfileViewProps = ProfilePageProps & {
   roll?: Row;
   contextFacts?: {label:string;value:string}[];
+  dashboardSummary?: DashboardSummaryPayload;
   supplementError?: string;
   sections: ProfileSection[];
   page?: SectionPage;
+  selectedCongress?: number;
+  onSelectCongress?: (congress?: number) => void;
   onSelect: (id: string) => void;
   onNext: () => void;
   onPrevious: () => void;

@@ -39,7 +39,7 @@ function Results<T>({ rows, render, empty, unit }: {
   const [limit, setLimit] = useState(10);
   if (!rows.length) return <p>{empty}</p>;
   return <>
-    <p className="topic-record-meta">{rows.length.toLocaleString()} {unit}</p>
+    <p className="topic-record-meta topic-count">{rows.length.toLocaleString()} {unit}</p>
     <ul className="topic-result-list">{rows.slice(0, limit).map(render)}</ul>
     {limit < rows.length && <button className="topic-paging" onClick={() => setLimit(limit + 10)}>Show more {unit}</button>}
   </>;
@@ -90,7 +90,7 @@ function Bills({ query, bills, hearings, testimony, table }: {
     [terms, subjectQuery, bills.rows, hearings.rows]);
   const matches = useMemo(() => selected && bills.rows ? filedBills(bills.rows, selected, billQuery, links, query) : [],
     [selected, bills.rows, billQuery, links, query]);
-  return <section aria-labelledby="congress-bill-heading">
+  return <section className="sg-card topic-panel" aria-labelledby="congress-bill-heading">
     <h3 id="congress-bill-heading">Bills by legislative subject</h3>
     <details className="topic-subjects" open={!selected}>
       <summary>Choose a legislative subject</summary>
@@ -137,7 +137,7 @@ function Titles({ query, hearings, testimony }: { query: string; hearings: ReadS
   const [words, setWords] = useState(query);
   const suggested = phraseInQuestion(words);
   const matches = useMemo(() => hearingTitles(hearings.rows || [], words), [hearings.rows, words]);
-  return <section aria-labelledby="congress-title-heading">
+  return <section className="sg-card topic-panel" aria-labelledby="congress-title-heading">
     <h3 id="congress-title-heading">Hearing titles</h3>
     <label htmlFor="congress-title">Words in the hearing title</label>
     <input type="search" id="congress-title" value={words} onChange={e => setWords(e.target.value)} />
@@ -153,7 +153,7 @@ function Testimony({ query, data, hearings }: { query: string; data: ReadState<S
   const [words, setWords] = useState(query);
   const suggested = phraseInQuestion(words);
   const hits = useMemo(() => findPassages(data.rows || [], words), [data.rows, words]);
-  return <section aria-labelledby="congress-passage-heading">
+  return <section className="sg-card topic-panel" aria-labelledby="congress-passage-heading">
     <h3 id="congress-passage-heading">Words in witness testimony</h3>
     <p className="topic-scope">Search PDF pages from witness statements attached to hearings with “{index.term}” in their titles.
       {' '}<a href={explorer + '?' + new URLSearchParams({ q: query, mode: 'passages' })} target="_blank" rel="noopener noreferrer">Search the broader Congress Explorer archive</a></p>

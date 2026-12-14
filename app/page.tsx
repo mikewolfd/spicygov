@@ -17,7 +17,7 @@ import { createCitationClickHandler, indexRecordInlineCitations, selectMarkedFie
 import { readNavigationSource } from '../lib/navigation';
 import { LOBBYING_TABLES, LOBBYING_BODY_NAVIGATION_ID } from '../lib/lobbying-navigation';
 import { connectionCountStatus } from '../lib/connection-counts';
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import {
   Database,
   Search,
@@ -110,6 +110,32 @@ function emptyExplanation(table: Dataset) {
     return "Amount pairing is disabled. See financial_from_amounts and financial_to_amounts in section_diff_items for the reported figures.";
   }
   return table.emptyReason || "This publication contains no rows for this table.";
+}
+
+// Catalog prose marks identifiers with markdown backticks; show them as code, never as literal backticks.
+function inlineCode(text: string) {
+  return text.split(/`([^`]+)`/).map((part, i) =>
+    i % 2 ? <code key={i}>{part}</code> : part.replaceAll("`", ""));
+}
+
+// Fades the table's right edge while columns remain clipped, so a cut-off header reads as scrollable.
+function ScrollCue({scrollRef}: {scrollRef: RefObject<HTMLDivElement | null>}) {
+  const [clipped, setClipped] = useState(false);
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const measure = () => setClipped(scroller.scrollLeft + scroller.clientWidth < scroller.scrollWidth - 1);
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroller);
+    if (scroller.firstElementChild) observer.observe(scroller.firstElementChild);
+    scroller.addEventListener("scroll", measure, { passive: true });
+    measure();
+    return () => {
+      observer.disconnect();
+      scroller.removeEventListener("scroll", measure);
+    };
+  }, [scrollRef]);
+  return <span className="scroll-cue" data-clipped={clipped || undefined} aria-hidden="true" />;
 }
 
 function shortSummary(table: Dataset) {
@@ -909,7 +935,9 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
       <div className="dataset-list" ref={listRef}>
         {datasetSections.map(
           ({ name: group, description }, index) => {
-            const items = matching.filter((t) => t.group === group);
+            // Published datasets lead; empty placeholders follow in their catalog order.
+            const inGroup = matching.filter((t) => t.group === group);
+            const items = [...inGroup.filter((t) => t.rows > 0), ...inGroup.filter((t) => !(t.rows > 0))];
             return items.length ? (
               <section key={group} data-section={index} aria-label={group}>
                 <div className="dataset-section-heading">
@@ -919,7 +947,7 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
                 {items.map((t) => (
                   <button
                     aria-current={t.id === location.id ? "page" : undefined}
-                    className={`dataset-item ${t.id === location.id ? "selected" : ""}`}
+                    className={`dataset-item${t.id === location.id ? " selected" : ""}${t.rows > 0 ? "" : " is-empty"}`}
                     key={t.id}
                     onClick={() => choose(t.id)}
                   >
@@ -1014,7 +1042,7 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
             </span>
           </div>
           <p className="intro">
-            {(table ? shortSummary(table) : undefined) ??
+            {(table ? inlineCode(shortSummary(table)) : undefined) ??
               (displayError
                 ? "Choose another dataset to keep exploring."
                 : "Loading the published collection…")}
@@ -1140,6 +1168,7 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
                 </div>
               )}
               {location.bounded && <p className="metadata-note">Each unsorted page checks up to 250,000 candidate rows. Sorting checks all matching files.</p>}
+              <div className="data-frame">
               <div className="data-scroll" aria-busy={displayBusy} ref={dataScrollRef}>
                 <table className="data-table">
                   <caption className="sr-only">
@@ -1281,6 +1310,8 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
                   </div>
                 )}
               </div>
+              <ScrollCue scrollRef={dataScrollRef} />
+              </div>
               <footer className="table-footer">
                 <span aria-live="polite">
                   {displayBusy
@@ -1379,7 +1410,7 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
               <div className="about-top">
                 <div>
                   <h2>What’s in this dataset</h2>
-                  <p>{table.summary || "A description is not yet available for this table."}</p>
+                  <p>{inlineCode(table.summary || "A description is not yet available for this table.")}</p>
                 </div>
                 <div className="publication-info">
                   <span>Published</span>
@@ -1394,16 +1425,16 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
                 </div>
               </div>
               <TableProvenance table={table} catalog={catalog} />
-              {table.rows === 0 && <p className="empty-publication">{emptyExplanation(table)}</p>}
+              {table.rows === 0 && <p className="empty-publication">{inlineCode(emptyExplanation(table))}</p>}
               <details className="coverage-note">
                 <summary>
                   Coverage & limitations <span>{table.kind}</span>
                 </summary>
                 <p>
-                  {table.coverage ||
-                    "No additional coverage description is available."}
+                  {inlineCode(table.coverage ||
+                    "No additional coverage description is available.")}
                 </p>
-                {table.quality && <p>{table.quality}</p>}
+                {table.quality && <p>{inlineCode(table.quality)}</p>}
               </details>
               <details className="coverage-note">
                 <summary>
@@ -1430,7 +1461,7 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
                     <code>{c.name}</code>
                     <span>{c.type}</span>
                     <p>
-                      {c.description || "No field description is available."}
+                      {inlineCode(c.description || "No field description is available.")}
                     </p>
                   </div>
                 ))}

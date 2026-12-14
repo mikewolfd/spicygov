@@ -24,11 +24,20 @@ export function ProfilePage(props: ProfilePageProps) {
   const {route, collection, row, table, lookup, busy, error} = props;
   const ready = !busy && !error && (route.kind === 'collection' || !!props.preparedTable || !!props.previews || lookup?.status === 'found');
   const sections = ready ? profileSections(collection, route, row) : [];
-  const [selected, select] = useState<string>(() => {
+  const [selected, select] = useState<string | undefined>(() => {
+    if (props.initialSection) return props.initialSection;
     if (typeof window === 'undefined' || !('href' in route)) return;
     const saved = window.history.state?.profileSection;
     return saved?.href === route.href && saved?.generation === table?.artifactDigest ? saved.id : undefined;
   });
+  const [selectedCongress, setSelectedCongress] = useState<number | undefined>(() => props.initialCongress);
+  // Sync external URL-driven tab/congress changes (e.g. popstate) into local state.
+  useEffect(() => {
+    if (props.initialSection !== undefined) select(props.initialSection || undefined);
+  }, [props.initialSection]);
+  useEffect(() => {
+    setSelectedCongress(props.initialCongress);
+  }, [props.initialCongress]);
   // Opening a publisher's member entry should show the scores immediately.
   const defaultSection = table?.id === 'scorecard_members' ? 'scorecard_member_ratings' : undefined;
   const active = route.kind === 'collection' ? sections[0] : sections.find(s => s.id === (selected ?? defaultSection));
@@ -162,17 +171,24 @@ export function ProfilePage(props: ProfilePageProps) {
   }, [identity, position]);
 
   function chooseSection(id: string) {
-    if (target?.id === id) return;
+    if ((selected ?? '') === id) return;
     move(start);
     setResult(undefined);
-    select(id);
-    if ('href' in route) {
+    select(id || undefined);
+    props.onSectionChange?.(id);
+    if ('href' in route && !props.onSectionChange) {
       const profileSection = {href: route.href, generation: table?.artifactDigest, id};
       window.history.replaceState({...window.history.state, profileSection}, '');
     }
   }
 
-  return <ProfileView {...props} {...supplement} sections={sections} page={page} onSelect={chooseSection}
+  function chooseCongress(congress?: number) {
+    setSelectedCongress(congress);
+    props.onCongressChange?.(congress);
+  }
+
+  return <ProfileView {...props} {...supplement} sections={sections} page={page}
+    selectedCongress={selectedCongress} onSelectCongress={chooseCongress} onSelect={chooseSection}
     onStopSection={() => cancel.current()} onRetrySection={() => move({...position})}
     onNext={() => {if (next.current) move(next.current);}}
     onPrevious={() => {

@@ -1,13 +1,14 @@
 import {dashboardSubject} from '../../lib/dashboard-subjects';
 import {loadReference} from './reference-preview';
 import {readDashboardFacts} from '../../lib/dashboard-facts';
+import {readDashboardSummary} from '../../lib/dashboard-summaries';
 import {useEffect, useState} from 'react';
 import {PublicationChanged} from '../../lib/prepared-objects';
 import {readDashboardPage} from '../../lib/prepared-lists';
 import {profileLinks} from '../../lib/profile-links';
 import type {ProfilePageProps, ProfileViewProps} from '../../lib/profile-types';
 
-type Supplement=Pick<ProfileViewProps,'roll'|'supplementError'|'contextFacts'> & Partial<Pick<ProfilePageProps,'row'>>;
+type Supplement=Pick<ProfileViewProps,'roll'|'supplementError'|'contextFacts'|'dashboardSummary'> & Partial<Pick<ProfilePageProps,'row'>>;
 
 export function useDashboardContext({table,collection,route,row}:ProfilePageProps,ready:boolean,listPin?:string) {
   const [loaded,setLoaded]=useState<{source:typeof row; collection:typeof collection; data:Supplement}>();
@@ -15,7 +16,7 @@ export function useDashboardContext({table,collection,route,row}:ProfilePageProp
   useEffect(()=>{
     if (!ready || !href || !row || !table) return;
     const controller=new AbortController();
-    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(4000)]);
+    const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(6000)]);
     async function load():Promise<Supplement|undefined> {
       if (!table || !row) return;
       const factsPin=import.meta.env?.VITE_DASHBOARD_FACTS;
@@ -38,6 +39,14 @@ export function useDashboardContext({table,collection,route,row}:ProfilePageProp
       if (!signal.aborted) setLoaded(old=>({source:row,collection,data:{
         ...(old?.source===row && old.collection===collection ? old.data : {}),...data,
       }}));
+    }
+    const summariesPin=import.meta.env?.VITE_DASHBOARD_SUMMARIES;
+    if (summariesPin && (table.id==='members' || table.id==='congress_bills' || table.id==='committees')) {
+      readDashboardSummary(collection,table,row,summariesPin,signal).then(summary=>{
+        if (summary) show({dashboardSummary:summary});
+      }).catch(error=>{
+        if (error instanceof PublicationChanged) show({supplementError:error.message});
+      });
     }
     if (listPin || import.meta.env?.VITE_DASHBOARD_FACTS) {
       dashboardSubject(collection,table,row,signal,loadReference).then(subject=>{

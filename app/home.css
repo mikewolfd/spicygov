@@ -1,13 +1,14 @@
 :root {
   --paper: #fcfcf7;
-  --ink: #17281f;
+  --ink: #1a211d;
   --green: #245c3a;
   --secondary: #4f6055;
-  --line: #d9dfd6;
+  --line: #dfe5dc;
   --serif: Georgia, 'Times New Roman', serif;
   color: var(--ink);
   background: var(--paper);
-  font-family: 'Helvetica Neue', Arial, sans-serif;
+  --sans: system-ui, -apple-system, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+  font-family: var(--sans);
 }
 
 * { box-sizing: border-box; }
@@ -28,7 +29,7 @@ nav, nav a, .connect h2, .connection > summary, .server, .help, .help > *, butto
   align-items: center;
   gap: 8px;
 }
-nav { min-height: 82px; gap: clamp(20px, 3vw, 42px); font-size: 15px; font-weight: 500; }
+nav { min-height: 82px; gap: clamp(18px, 2.6vw, 38px); font-size: 15px; font-weight: 500; }
 .wordmark { margin-right: auto; font-size: 31px; font-weight: 800; letter-spacing: -.06em; }
 .wordmark span, footer > span { color: var(--green); font: 1.15em/1 Arial, sans-serif; }
 .wordmark:hover, .explore:hover, .connector-links a:hover { text-decoration: none; }
@@ -173,7 +174,7 @@ footer a { white-space: nowrap; color: var(--green); font-weight: 600; text-deco
 }
 .request-link:hover, .dismiss:hover { background: transparent; color: var(--ink); text-decoration: underline; }
 .find-data [role="search"] { display: flex; align-items: center; gap: 12px; color: var(--secondary); margin: 0; }
-input, textarea { font: 16px/1.5 'Helvetica Neue', Arial, sans-serif; color: var(--ink); }
+input, textarea { font: 16px/1.5 var(--sans); color: var(--ink); }
 input[type="search"] { flex: 1; min-width: 0; border: none; padding: 6px 0; }
 dialog {
   width: min(94vw, 480px);
@@ -320,7 +321,7 @@ body:has(.reading-panel[open]) { overflow: hidden; }
 }
 
 @media (max-width: 520px) {
-  nav a[href="/sources/"] { display: none; }
+  nav a[href="/sources/"], nav a[href="/topics/"] { display: none; }
   .explore { padding: 10px 12px; }
   .instruction { font-size: 14px; }
   .example { padding-left: 14px; }

@@ -26,7 +26,8 @@ export function ScoreProvider({collection,table,section,row,children}:{
     });
     return ()=>controller.abort();
   },[binding,pin,versions,kind,id]);
-  const value=target && pin ? result?.binding===binding ? result.data : 'loading' : undefined;
+  const inherited=useContext(Scores);
+  const value=target && pin ? result?.binding===binding ? result.data : 'loading' : inherited;
   return <Scores.Provider value={value}>{children}</Scores.Provider>;
 }
 
