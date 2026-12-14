@@ -382,6 +382,7 @@ function SourcesPage() {
           </span>
         </a>
         <nav aria-label="Main">
+          <a href="/search/">Search</a>
           <a href={explorerHref}>Explore</a>
           <a href="/topics/">Topics</a>
           <span className="nav-active" aria-current="page">

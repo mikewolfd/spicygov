@@ -953,6 +953,7 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
           </span>
         </a>
         <nav aria-label="Main">
+          <a href="/search/">Search</a>
           <span className="nav-active" aria-current="page">Explore</span>
           <a href="/topics/">Topics</a>
           <a href="/sources/">Sources</a>

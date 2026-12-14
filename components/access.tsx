@@ -69,9 +69,9 @@ export function FindData() {
       <p className="instruction">Our goal is to connect the entire public record of Congress, the courts, and every federal agency.</p>
       <div className="request">Missing something? <RequestSource /></div>
     </div>
-    <form method="get" action="/sources/" role="search" aria-label="Published datasets">
+    <form method="get" action="/search/" role="search" aria-label="Search dashboards">
       <Search size={19} aria-hidden="true" />
-      <input type="search" name="q" aria-label="Find a dataset" placeholder="Try “Medicare”" />
+      <input type="search" name="q" aria-label="Search members, bills, committees, judges or firms" placeholder="Try “Elizabeth Warren” or “H.R. 1”" />
       <button>Search</button>
     </form>
   </section>;

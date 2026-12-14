@@ -72,6 +72,7 @@ function McpGuide() {
     <header className="topbar">
       <a className="wordmark" href="/">spicygov<span className="brand-star" aria-hidden="true">✳</span></a>
       <nav aria-label="Main">
+        <a href="/search/">Search</a>
         <a href={explorerHref}>Explore</a>
         <a href="/topics/">Topics</a>
         <a href="/sources/">Sources</a>

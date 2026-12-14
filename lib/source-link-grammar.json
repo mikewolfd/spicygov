@@ -1,6 +1,8 @@
 {
+  "billDesignator": "(?<![A-Za-z]\\.)(?<!U\\.\\s)(?<![A-Za-z])(?<!['\\u2019])(?:H\\.?\\s?R|[Hh][ \\t]*\\.[ \\t]*[Rr](?=\\.)|H\\.?\\s?J\\.?(?:\\s?|(?<=\\.)[ \\t]+)(?:Res|RES)|H\\.?\\s?(?:Con|CON)\\.?\\s?(?:Res|RES)|H\\.?(?:\\s?|(?<=\\.)[ \\t]+)(?:Res|RES)|S\\.?\\s?J\\.?\\s?(?:Res|RES)|S\\.?\\s?(?:Con|CON)\\.?\\s?(?:Res|RES)|S\\.?\\s?(?:Res|RES)|S)[.\\s](?:[ \\t]*\\r?\\n[ \\t]*|(?<=\\.)[ \\t\\u202f]+|[ \\t])?\\d{1,5}",
   "billIdentity": "([1-9][0-9]*)-(hconres|sconres|hjres|sjres|hres|sres|hr|s)-([1-9][0-9]*)",
   "billPackage": "BILLS-([1-9][0-9]*)(hconres|sconres|hjres|sjres|hres|sres|hr|s)([1-9][0-9]*)([a-z][a-z0-9]*)",
+  "billSpelledResolution": "^(House|Senate)\\s+(?:(Joint|Concurrent)\\s+)?Resolution\\s+(\\d{1,5})$",
   "billVersions": {
     "as": "as",
     "ash": "ash",
@@ -76,7 +78,12 @@
     "sas": "sas",
     "sc": "sc"
   },
+  "crsReport": "\\b(?:(?:(?:IF|TE)[1-9]\\d{4}|(?:R|RL|RS|IN|LSB|IG|MM)[1-9]\\d{3,5})|\\d{2}-\\d{2,4})\\b",
   "dashSpellings": "\u2010\u2011\u2012\u2013\u2014\u2015\u2212\u0096\u0097",
-  "federalRegister": "(?<![0-9A-Za-z])(?<!\\d-)(?<volume>[1-9]\\d{0,2})\\s*-?\\s*(?:FR|F[Ee][Dd]\\.?\\s?R[Ee][Gg]\\.?)\\s*-?\\s*(?<page>\\d{1,3},\\d{3}(?!\\d|,\\d)|\\d{1,6}(?!,\\d{3}(?!\\d)))(?![0-9A-Za-z])",
-  "sourceRevision": "0f0606f0984297a673444da49d30713bb6a8f2c0"
+  "federalRegister": "(?<![0-9A-Za-z])(?<!\\d-)(?<volume>[1-9]\\d{0,2})\\s*-?\\s*(?:(?:FR|F\\.[ \\t]*R\\.|F[Ee][Dd]\\.?[ \\t]*(?:\\r?\\n[ \\t]*)?R[Ee][Gg](?:[ \\t]*(?:\\r?\\n[ \\t]*)?\\.)?|(?:[Ff][Ee][Dd][Ee][Rr][Aa][Ll]\\s+[Rr][Ee][Gg][Ii][Ss][Tt][Ee][Rr])\\b)|(?<mixed>Fr))\\s*-?\\s*(?:(?:[Nn][Oo]\\.[ \\t]+[1-9]\\d{0,2},[ \\t]+[Pp][Aa][Gg][Ee][Ss]?)[ \\t]+)?(?<page>\\d{1,3},\\d{3}(?!\\d|,\\d)|\\d{1,6}(?!,\\d{3}(?!\\d)))(?![0-9A-Za-z])(?!\\s*(?:FR|F\\.[ \\t]*R\\.|F[Ee][Dd]\\.?[ \\t]*(?:\\r?\\n[ \\t]*)?R[Ee][Gg](?:[ \\t]*(?:\\r?\\n[ \\t]*)?\\.)?|(?:[Ff][Ee][Dd][Ee][Rr][Aa][Ll]\\s+[Rr][Ee][Gg][Ii][Ss][Tt][Ee][Rr])\\b)\\s*\\d)",
+  "federalRegisterDocument": "\\d{4}-\\d{3,5}",
+  "gaoReport": "(?:GAO-\\d{2}-\\d{2,6}(?:[A-Z]{1,3})?|(?:T-)?(?:AFMD|AIMD|CED|FGMSD|FPCD|GGD|HEHS|HRD|IMTEC|IPE|LCD|NSIAD|OCG|OCE|OGC|OIMC|OSI|PAD|PEMD|PLRD|PSAD|RCED)-(?:[789]\\d|00)-[1-9]\\d{0,4}(?:[A-Z]{1,3})?)",
+  "regsgovDocket": "(?<![A-Za-z0-9_-])(?<value>(?<organization>[A-Za-z]{2,6}(?:[-_][A-Za-z0-9]+)*(?<![-_]\\d{4})(?<![-_](?:[Ff][Rr][Dd][Oo][Cc])))[-_](?<year>(?:\\d{4}))[-_](?:(?<office>[A-Za-z]+(?:[-_][A-Za-z]+)*)[-_])?(?<sequence>\\d{3,5})(?:[-_](?<segment>NONRULEMAKING|RULEMAKING|NONRULE|RULE|DRAFT))?)(?![A-Za-z0-9_-])",
+  "rin": "\\d{4}-[A-Z]{2}\\d{2}",
+  "sourceRevision": "38d87f6a7da284dfe7555f3962f97d477b34f2c1"
 }
