@@ -1,32 +1,18 @@
 {
-  "state": "AUTHORIZED_RETAINED_PROFILE_REFRESH_20261214",
+  "state": "AUTHORIZED_RETAINED_DASHBOARD_REDESIGN_20261214",
   "upload_authorized": true,
   "deployment_authorized": true,
   "exclusive_writers_confirmed": true,
-  "expires_at": "2026-12-14T20:15:00+00:00",
+  "expires_at": "2026-12-14T21:24:25+00:00",
   "expected_current": {
-    "generic_id": 8526929042,
-    "sha": "09a89d8e3500f8efebbb2ff02fe436b1e7a6cdcb",
+    "generic_id": 8537677722,
+    "sha": "9605e7db78ed1bd091ed63d410118148be7396f0",
     "state": "success",
-    "pages_id": "09a89d8e3500f8efebbb2ff02fe436b1e7a6cdcb",
+    "pages_id": "9605e7db78ed1bd091ed63d410118148be7396f0",
     "pages_status": "succeed"
   },
   "roles": {
     "prior": {
-      "container": {
-        "filename": "artifact.tar.gz",
-        "bytes": 712545945,
-        "sha256": "236279ea01bdb9bf973332dd73d009a37a4776ed46b9a2ef2cd1cd64981691e4",
-        "url": "https://data.spicygov.ai/pages-retained/t01/236279ea01bdb9bf973332dd73d009a37a4776ed46b9a2ef2cd1cd64981691e4/artifact.tar.gz"
-      },
-      "map": {
-        "filename": "members.json",
-        "bytes": 246391,
-        "sha256": "71ce5b6c9b7262744dbd7b675810dfad18c9756b3bcc37850e1f4d8b391a6d1c",
-        "url": "https://data.spicygov.ai/pages-retained/t01/71ce5b6c9b7262744dbd7b675810dfad18c9756b3bcc37850e1f4d8b391a6d1c/members.json"
-      }
-    },
-    "forward": {
       "container": {
         "filename": "artifact.tar.gz",
         "bytes": 712683171,
@@ -38,6 +24,20 @@
         "bytes": 247129,
         "sha256": "80756f67b59fb8c7d6c9e354f64a2ca796651b512763efaabcada52c96b907a6",
         "url": "https://data.spicygov.ai/pages-retained/t01/80756f67b59fb8c7d6c9e354f64a2ca796651b512763efaabcada52c96b907a6/members.json"
+      }
+    },
+    "forward": {
+      "container": {
+        "filename": "artifact.tar.gz",
+        "bytes": 709033678,
+        "sha256": "eed4cad7708a39b197ed8e5f23a782d8330b7e82fc865fa5cbb409e44270a566",
+        "url": "https://data.spicygov.ai/pages-retained/t01/eed4cad7708a39b197ed8e5f23a782d8330b7e82fc865fa5cbb409e44270a566/artifact.tar.gz"
+      },
+      "map": {
+        "filename": "members.json",
+        "bytes": 227709,
+        "sha256": "e56dfa103ff4b55dcabd67506fff2fcf52537421cd904caff13036ef4f36e69e",
+        "url": "https://data.spicygov.ai/pages-retained/t01/e56dfa103ff4b55dcabd67506fff2fcf52537421cd904caff13036ef4f36e69e/members.json"
       }
     }
   },
