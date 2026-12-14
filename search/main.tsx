@@ -1,14 +1,29 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowRight, ArrowUpRight, Search, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, Check, Link2, Search, X } from 'lucide-react';
 import { CopyButton } from '../components/mcp-copy';
-import { count, uniqueTables } from '../lib/catalog';
+import { ProfilePage } from '../components/profile-page';
+import { recordTitle, text as displayText } from '../components/profiles/record-links';
+import '../components/profiles/profiles.css';
+import { count, uniqueTables, type Collection, type Dataset, type Row } from '../lib/catalog';
 import { congressTopicIndex } from '../lib/congress-topics';
 import {
+  advanceTrail,
   billShortCitation,
   dashboardHref,
   directories,
   highlightParts,
+  isProfileOrCollectionHref,
   keyHref,
   kindInfo,
   kindOrder,
@@ -22,9 +37,10 @@ import {
   type KindMatches,
   type SearchKind,
   type SearchLocation,
+  type TrailCrumb,
 } from '../lib/entity-search';
-import { explorerHref } from '../lib/explorer-location';
-import { resolveProfileInput } from '../lib/profile-keys';
+import { explorerHref, makeHref } from '../lib/explorer-location';
+import { parseProfileHref, resolveProfileInput } from '../lib/profile-keys';
 import { requiresCatalogReload } from '../lib/reader';
 import {
   buildSuggestions,
@@ -39,6 +55,7 @@ import {
   type SearchStore,
 } from '../lib/search-loader';
 import { useCollection } from '../lib/use-collection';
+import { useProfileLoader } from '../lib/use-profile-loader';
 import './style.css';
 
 type ExampleLink = {
@@ -48,6 +65,11 @@ type ExampleLink = {
   column?: string;
   value?: string;
   searchFallback: string;
+};
+
+type NavigableResult = {
+  href: string;
+  label: string;
 };
 
 const examplesByKind: Record<SearchKind, ExampleLink[]> = {
@@ -87,6 +109,46 @@ const tryQueries: { label: string; query: string; mono?: boolean }[] = [
   { label: 'EPA-HQ-OW-2017-0300', query: 'EPA-HQ-OW-2017-0300', mono: true },
 ];
 
+function isPlainLeftClick(event: ReactMouseEvent<HTMLAnchorElement>): boolean {
+  return !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && event.button === 0;
+}
+
+function readHistoryTrail(): TrailCrumb[] {
+  const raw = window.history.state?.searchTrail;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (item): item is TrailCrumb =>
+      Boolean(item) &&
+      typeof item === 'object' &&
+      typeof item.href === 'string' &&
+      isProfileOrCollectionHref(item.href) &&
+      typeof item.label === 'string' &&
+      item.label.length > 0,
+  );
+}
+
+function dashboardLabel(table: Dataset | undefined, row: Row | null, fallback?: string): string {
+  if (table && row) {
+    if (table.id === 'members') {
+      const full =
+        displayText(row.name_official_full) ||
+        [row.name_first, row.name_middle, row.name_last, row.name_suffix].map(displayText).filter(Boolean).join(' ') ||
+        displayText(row.bioguide_id);
+      if (full) return full;
+    }
+    const title = recordTitle(table, row);
+    if (title) return title;
+  }
+  return fallback || table?.label || 'Dashboard';
+}
+
+function dashboardKindEyebrow(table: Dataset | undefined, kind: 'profile' | 'collection' | undefined): string {
+  if (kind === 'collection') return 'Collection';
+  if (table?.id === 'members') return 'Member of Congress';
+  if (table?.id === 'congress_bills') return 'Congressional bill';
+  return table?.label || 'Dashboard';
+}
+
 function Highlighted({ text, query }: { text: string; query: string }) {
   const parts = useMemo(() => highlightParts(text, query), [text, query]);
   return (
@@ -101,19 +163,34 @@ function Highlighted({ text, query }: { text: string; query: string }) {
 function HitCard({
   entry,
   query,
-  href,
+  profileHref,
+  linkHref,
+  isCurrent,
   pending,
+  onOpen,
 }: {
   entry: Entry;
   query: string;
-  href?: string;
+  profileHref?: string;
+  linkHref?: string;
+  isCurrent?: boolean;
   pending?: boolean;
+  onOpen?: (profileHref: string, label: string) => void;
 }) {
   return (
-    <article className={`hit ${href ? 'is-linked' : 'is-unavailable'}`}>
+    <article className={`hit ${linkHref ? 'is-linked' : 'is-unavailable'}${isCurrent ? ' is-current' : ''}`}>
       <h3>
-        {href ? (
-          <a href={href}>
+        {linkHref && profileHref ? (
+          <a
+            href={linkHref}
+            data-profile-href={profileHref}
+            aria-current={isCurrent ? 'true' : undefined}
+            onClick={e => {
+              if (!onOpen || !isPlainLeftClick(e)) return;
+              e.preventDefault();
+              onOpen(profileHref, entry.name);
+            }}
+          >
             <Highlighted text={entry.name} query={query} />
           </a>
         ) : (
@@ -128,7 +205,7 @@ function HitCard({
           <li key={section}>{section}</li>
         ))}
       </ul>
-      {href ? (
+      {linkHref ? (
         <span className="open" aria-hidden="true">
           Open dashboard <ArrowRight size={16} />
         </span>
@@ -146,25 +223,46 @@ function SimpleLinkCard({
   byline,
   id,
   sections,
+  profileHref,
   href,
+  isCurrent = false,
   cta = 'Open dashboard',
   external = false,
   pending = false,
+  onOpen,
 }: {
   title: string;
   byline: string;
   id: string;
   sections?: string[];
+  profileHref?: string;
   href?: string;
+  isCurrent?: boolean;
   cta?: string;
   external?: boolean;
   pending?: boolean;
+  onOpen?: (profileHref: string, label: string) => void;
 }) {
   return (
-    <article className={`hit ${href ? 'is-linked' : 'is-unavailable'}`}>
+    <article className={`hit ${href ? 'is-linked' : 'is-unavailable'}${isCurrent ? ' is-current' : ''}`}>
       <h3>
         {href ? (
-          <a href={href} target={external ? '_blank' : undefined} rel={external ? 'noopener noreferrer' : undefined}>
+          <a
+            href={href}
+            data-profile-href={profileHref}
+            aria-current={isCurrent ? 'true' : undefined}
+            target={external ? '_blank' : undefined}
+            rel={external ? 'noopener noreferrer' : undefined}
+            onClick={
+              profileHref && onOpen && !external
+                ? e => {
+                    if (!isPlainLeftClick(e)) return;
+                    e.preventDefault();
+                    onOpen(profileHref, title);
+                  }
+                : undefined
+            }
+          >
             {title}
           </a>
         ) : (
@@ -175,7 +273,9 @@ function SimpleLinkCard({
       <p className="id">{id}</p>
       {sections && sections.length > 0 && (
         <ul className="has" aria-label="On this dashboard">
-          {sections.map(s => <li key={s}>{s}</li>)}
+          {sections.map(s => (
+            <li key={s}>{s}</li>
+          ))}
         </ul>
       )}
       {href ? (
@@ -198,6 +298,9 @@ function DirectMatch({
   tableMap,
   pendingCatalog,
   indexedBillIds,
+  anchorHref,
+  searchLinkFor,
+  onOpen,
 }: {
   identifier?: IdentifierMatch;
   pastedHref?: string;
@@ -205,6 +308,9 @@ function DirectMatch({
   tableMap: TableMap;
   pendingCatalog: boolean;
   indexedBillIds: ReadonlySet<string>;
+  anchorHref?: string;
+  searchLinkFor: (profileHref: string | undefined) => string | undefined;
+  onOpen: (profileHref: string, label: string) => void;
 }) {
   if (pastedHref && !identifier) {
     return (
@@ -214,7 +320,10 @@ function DirectMatch({
           title="Open linked dashboard"
           byline="Validated against the current publication"
           id={pastedHref}
-          href={pastedHref}
+          profileHref={pastedHref}
+          href={searchLinkFor(pastedHref)}
+          isCurrent={anchorHref === pastedHref}
+          onOpen={onOpen}
         />
       </div>
     );
@@ -223,9 +332,10 @@ function DirectMatch({
 
   if (identifier.kind === 'member') {
     const membersState = store.members;
-    const loaded = membersState.status === 'ready'
-      ? membersState.entries.find(e => e.id === identifier.bioguideId)
-      : undefined;
+    const loaded =
+      membersState.status === 'ready'
+        ? membersState.entries.find(e => e.id === identifier.bioguideId)
+        : undefined;
     if (membersState.status === 'ready' && !loaded) {
       return (
         <div className="none">
@@ -234,12 +344,20 @@ function DirectMatch({
         </div>
       );
     }
-    const href = keyHref(tableMap.get('members'), 'bioguide_id', identifier.bioguideId);
+    const profileHref = keyHref(tableMap.get('members'), 'bioguide_id', identifier.bioguideId);
     if (loaded) {
       return (
         <div className="exact">
           <p>Direct match for member ID <code>{identifier.bioguideId}</code>.</p>
-          <HitCard entry={loaded} query="" href={href} pending={pendingCatalog} />
+          <HitCard
+            entry={loaded}
+            query=""
+            profileHref={profileHref}
+            linkHref={searchLinkFor(profileHref)}
+            isCurrent={Boolean(profileHref && anchorHref === profileHref)}
+            pending={pendingCatalog}
+            onOpen={onOpen}
+          />
         </div>
       );
     }
@@ -252,9 +370,10 @@ function DirectMatch({
 
   if (identifier.kind === 'committee') {
     const committeesState = store.committees;
-    const loaded = committeesState.status === 'ready'
-      ? committeesState.entries.find(e => e.id.toLowerCase() === identifier.systemCode)
-      : undefined;
+    const loaded =
+      committeesState.status === 'ready'
+        ? committeesState.entries.find(e => e.id.toLowerCase() === identifier.systemCode)
+        : undefined;
     if (committeesState.status === 'ready' && !loaded) {
       return (
         <div className="none">
@@ -263,12 +382,20 @@ function DirectMatch({
         </div>
       );
     }
-    const href = keyHref(tableMap.get('committees'), 'system_code', identifier.systemCode);
+    const profileHref = keyHref(tableMap.get('committees'), 'system_code', identifier.systemCode);
     if (loaded) {
       return (
         <div className="exact">
           <p>Direct match for committee code <code>{identifier.systemCode}</code>.</p>
-          <HitCard entry={loaded} query="" href={href} pending={pendingCatalog} />
+          <HitCard
+            entry={loaded}
+            query=""
+            profileHref={profileHref}
+            linkHref={searchLinkFor(profileHref)}
+            isCurrent={Boolean(profileHref && anchorHref === profileHref)}
+            pending={pendingCatalog}
+            onOpen={onOpen}
+          />
         </div>
       );
     }
@@ -280,7 +407,7 @@ function DirectMatch({
   }
 
   if (identifier.kind === 'docket') {
-    const href = keyHref(tableMap.get('dockets'), 'docket_id', identifier.docketId);
+    const profileHref = keyHref(tableMap.get('dockets'), 'docket_id', identifier.docketId);
     return (
       <div className="exact">
         <p>Recognized Regulations.gov docket ID <code>{identifier.docketId}</code>.</p>
@@ -289,15 +416,18 @@ function DirectMatch({
           byline="Rulemaking docket"
           id={identifier.docketId}
           sections={['Documents', 'Public comments', 'Federal Register links']}
-          href={href}
+          profileHref={profileHref}
+          href={searchLinkFor(profileHref)}
+          isCurrent={Boolean(profileHref && anchorHref === profileHref)}
           pending={pendingCatalog}
+          onOpen={onOpen}
         />
       </div>
     );
   }
 
   if (identifier.kind === 'gao_report') {
-    const href = keyHref(tableMap.get('gao_reports'), 'report_id', identifier.reportId);
+    const profileHref = keyHref(tableMap.get('gao_reports'), 'report_id', identifier.reportId);
     return (
       <div className="exact">
         <p>Recognized GAO report ID <code>{identifier.reportId}</code>.</p>
@@ -306,8 +436,11 @@ function DirectMatch({
           byline="Government Accountability Office report"
           id={identifier.reportId}
           sections={['Recommendations']}
-          href={href}
+          profileHref={profileHref}
+          href={searchLinkFor(profileHref)}
+          isCurrent={Boolean(profileHref && anchorHref === profileHref)}
           pending={pendingCatalog}
+          onOpen={onOpen}
         />
       </div>
     );
@@ -385,13 +518,12 @@ function DirectMatch({
 
   // Bill citation / ID
   const billsState = store.congress_bills;
-  const loadedBill = billsState.status === 'ready'
-    ? billsState.entries.find(e => e.id === identifier.billId)
-    : undefined;
+  const loadedBill =
+    billsState.status === 'ready' ? billsState.entries.find(e => e.id === identifier.billId) : undefined;
   const billTable = tableMap.get('congress_bills');
-  const billHref = (billId: string) => keyHref(billTable, 'bill_id', billId);
+  const billProfileHref = (billId: string) => keyHref(billTable, 'bill_id', billId);
+  const primaryProfileHref = billProfileHref(identifier.billId);
   const cited = billShortCitation(identifier.billId);
-  // Keep any recent Congress links not already shown in the indexed "Earlier Congresses" list below.
   const extraOthers = identifier.others.filter(other => !indexedBillIds.has(other.billId));
 
   return (
@@ -407,24 +539,44 @@ function DirectMatch({
         )}
       </p>
       {loadedBill ? (
-        <HitCard entry={loadedBill} query="" href={billHref(identifier.billId)} pending={pendingCatalog} />
+        <HitCard
+          entry={loadedBill}
+          query=""
+          profileHref={primaryProfileHref}
+          linkHref={searchLinkFor(primaryProfileHref)}
+          isCurrent={Boolean(primaryProfileHref && anchorHref === primaryProfileHref)}
+          pending={pendingCatalog}
+          onOpen={onOpen}
+        />
       ) : (
         <SimpleLinkCard
           title={identifier.label}
           byline={cited ? `${cited.short} · ${ordinal(cited.congress)} Congress` : 'Congressional bill'}
           id={identifier.billId}
           sections={kindInfo.congress_bills.sections}
-          href={billHref(identifier.billId)}
+          profileHref={primaryProfileHref}
+          href={searchLinkFor(primaryProfileHref)}
+          isCurrent={Boolean(primaryProfileHref && anchorHref === primaryProfileHref)}
           pending={pendingCatalog}
+          onOpen={onOpen}
         />
       )}
       {extraOthers.length > 0 && (
         <div className="others">
           <span>Other recent Congresses:</span>
           {extraOthers.map(other => {
-            const href = billHref(other.billId);
-            return href ? (
-              <a key={other.billId} href={href}>
+            const pHref = billProfileHref(other.billId);
+            const sHref = searchLinkFor(pHref);
+            return pHref && sHref ? (
+              <a
+                key={other.billId}
+                href={sHref}
+                onClick={e => {
+                  if (!isPlainLeftClick(e)) return;
+                  e.preventDefault();
+                  onOpen(pHref, other.label);
+                }}
+              >
                 {ordinal(other.congress)} Congress
               </a>
             ) : (
@@ -437,8 +589,37 @@ function DirectMatch({
   );
 }
 
+function PaneCopyLink({ href }: { href: string }) {
+  const [status, setStatus] = useState<'idle' | 'copied' | 'error'>('idle');
+  useEffect(() => {
+    setStatus('idle');
+  }, [href]);
+  useEffect(() => {
+    if (status !== 'copied') return;
+    const timer = window.setTimeout(() => setStatus('idle'), 2000);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(new URL(href, window.location.origin).href);
+      setStatus('copied');
+    } catch {
+      setStatus('error');
+    }
+  }
+
+  return (
+    <button type="button" className="pane-btn" onClick={copy} aria-live="polite">
+      {status === 'copied' ? <Check size={15} aria-hidden="true" /> : <Link2 size={15} aria-hidden="true" />}
+      {status === 'copied' ? 'Copied' : status === 'error' ? 'Copy address bar' : 'Copy link'}
+    </button>
+  );
+}
+
 function SearchApp() {
   const [loc, setLoc] = useState<SearchLocation>(() => readSearchLocation(window.location.search));
+  const [trail, setTrail] = useState<TrailCrumb[]>(() => (readSearchLocation(window.location.search).open ? readHistoryTrail() : []));
   const [draft, setDraft] = useState(loc.query);
   const [activated, setActivated] = useState(Boolean(loc.query));
   const [catalogRetry, setCatalogRetry] = useState(0);
@@ -449,39 +630,56 @@ function SearchApp() {
   const [activeIndex, setActiveIndex] = useState(-1);
   const inputRef = useRef<HTMLInputElement>(null);
   const comboRef = useRef<HTMLDivElement>(null);
+  const askRef = useRef<HTMLElement>(null);
+  const paneRef = useRef<HTMLElement>(null);
+  const lastOpenedHrefRef = useRef<string | undefined>(undefined);
   const deferredDraft = useDeferredValue(draft);
 
-  const { tables, publicationsPending, error: catalogError } = useCollection(catalogRetry, true);
+  const { tables, joins, metadata, navigation, warnings, publicationsPending, error: catalogError } = useCollection(catalogRetry, true);
+  const collection = useMemo<Collection>(
+    () => ({ tables, joins, metadata, navigation, warnings, publicationsPending }),
+    [tables, joins, metadata, navigation, warnings, publicationsPending],
+  );
   const catalogReady = !publicationsPending && tables.length > 0;
   const tableMap = useMemo<TableMap>(() => uniqueTables(tables), [tables]);
+
+  const reloadCatalog = useCallback(() => setCatalogRetry(n => n + 1), []);
+  const loadedProfile = useProfileLoader(collection, loc.open, catalogError, reloadCatalog);
+
+  const isOpen = Boolean(loc.open);
+  const hasSearchSplit = Boolean(loc.query && isOpen);
+  const anchorHref = isOpen ? (trail[0]?.href ?? loc.open) : undefined;
+
+  // Keep --bar-h synced with the sticky search header height while a dashboard is open.
+  useEffect(() => {
+    if (!isOpen || !askRef.current) return;
+    const node = askRef.current;
+    const updateHeight = () => {
+      const h = Math.ceil(node.getBoundingClientRect().height);
+      if (h > 0) document.documentElement.style.setProperty('--bar-h', `${h}px`);
+    };
+    updateHeight();
+    const observer = new ResizeObserver(updateHeight);
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      document.documentElement.style.removeProperty('--bar-h');
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     const onPopState = () => {
       const next = readSearchLocation(window.location.search);
       setLoc(next);
       setDraft(next.query);
+      setTrail(next.open ? readHistoryTrail() : []);
       if (next.query) setActivated(true);
+      setMenuOpen(false);
+      setActiveIndex(-1);
       setExpandedLimit(25);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
-
-  useEffect(() => {
-    document.title = loc.query ? `${loc.query} | Search | SpicyGov` : 'Search | SpicyGov';
-  }, [loc.query]);
-
-  // "/" focuses the search box, matching keyboard-first dashboard navigation.
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
-      const tag = (document.activeElement as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      event.preventDefault();
-      inputRef.current?.focus();
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
   }, []);
 
   // Close autocomplete dropdown on outside pointer click.
@@ -520,8 +718,7 @@ function SearchApp() {
     return () => { active = false; };
   }, [activated, retryTick]);
 
-  // Wait for settled catalog metadata (!publicationsPending) before reading live R2 directories
-  // so missing/duplicated tables are surfaced explicitly and bindings include settled metadata.
+  // Wait for settled catalog metadata (!publicationsPending) before reading live R2 directories.
   useEffect(() => {
     if (!activated || !catalogReady) return;
     let active = true;
@@ -572,26 +769,76 @@ function SearchApp() {
     return new Set(store.committees.entries.map(e => e.id.toLowerCase()));
   }, [store.committees]);
 
-  function navigate(nextQuery: string, nextKind: SearchKind | 'all' = 'all') {
-    const trimmed = nextQuery.trim();
-    const resolvedKind = trimmed ? nextKind : 'all';
-    const nextUrl = searchUrl(trimmed, resolvedKind);
-    const currentUrl = window.location.pathname + window.location.search;
-    if (nextUrl !== currentUrl) {
-      window.history.pushState(null, '', nextUrl);
+  const navigate = useCallback(
+    (nextQuery: string, nextKind: SearchKind | 'all' = 'all', nextOpen?: string, options?: { replace?: boolean; trail?: TrailCrumb[] }) => {
+      const trimmed = nextQuery.trim();
+      const resolvedKind = trimmed ? nextKind : 'all';
+      const resolvedOpen = nextOpen && isProfileOrCollectionHref(nextOpen) ? nextOpen : undefined;
+      const nextTrail = resolvedOpen ? (options?.trail ?? []) : [];
+      const nextUrl = searchUrl(trimmed, resolvedKind, resolvedOpen);
+      const currentUrl = window.location.pathname + window.location.search;
+      const historyState = { ...(window.history.state ?? {}), searchTrail: nextTrail };
+      if (nextUrl !== currentUrl) {
+        if (options?.replace) {
+          window.history.replaceState(historyState, '', nextUrl);
+        } else {
+          window.history.pushState(historyState, '', nextUrl);
+        }
+      } else {
+        window.history.replaceState(historyState, '', nextUrl);
+      }
+      setLoc({ query: trimmed, kind: resolvedKind, open: resolvedOpen });
+      setTrail(nextTrail);
+      setDraft(trimmed);
+      setMenuOpen(false);
+      setActiveIndex(-1);
+      if (trimmed !== loc.query || resolvedKind !== loc.kind) {
+        setExpandedLimit(25);
+      }
+      if (trimmed) setActivated(true);
+      if (!resolvedOpen && nextUrl !== currentUrl) {
+        window.scrollTo(0, 0);
+      }
+    },
+    [loc.query, loc.kind],
+  );
+
+  const openDashboardFromResult = useCallback(
+    (profileHref: string, _label?: string) => {
+      const firstOpen = !loc.open;
+      lastOpenedHrefRef.current = profileHref;
+      navigate(loc.query, loc.kind, profileHref, { replace: !firstOpen, trail: [] });
+      if (firstOpen) {
+        window.setTimeout(() => {
+          paneRef.current?.focus({ preventScroll: true });
+        }, 0);
+      } else if (paneRef.current) {
+        const top = Math.max(0, paneRef.current.getBoundingClientRect().top + window.scrollY - 96);
+        if (window.scrollY > top) window.scrollTo({ top });
+      }
+    },
+    [loc.open, loc.query, loc.kind, navigate],
+  );
+
+  const closeDashboard = useCallback(() => {
+    const restoreHref = anchorHref ?? lastOpenedHrefRef.current;
+    navigate(loc.query, loc.kind, undefined, { trail: [] });
+    if (restoreHref && loc.query) {
+      window.setTimeout(() => {
+        const links = document.querySelectorAll<HTMLAnchorElement>('[data-profile-href]');
+        for (const link of links) {
+          if (link.dataset.profileHref === restoreHref) {
+            link.focus({ preventScroll: true });
+            break;
+          }
+        }
+      }, 0);
     }
-    setLoc({ query: trimmed, kind: resolvedKind });
-    setDraft(trimmed);
-    setMenuOpen(false);
-    setActiveIndex(-1);
-    setExpandedLimit(25);
-    if (trimmed) setActivated(true);
-    if (nextUrl !== currentUrl) window.scrollTo(0, 0);
-  }
+  }, [anchorHref, loc.query, loc.kind, navigate]);
 
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    navigate(draft, 'all');
+    navigate(draft, 'all', undefined, { trail: [] });
   }
 
   const autocomplete = useMemo(
@@ -619,9 +866,15 @@ function SearchApp() {
     if (item.href) {
       if (item.external) {
         window.open(item.href, '_blank', 'noopener,noreferrer');
-      } else {
-        window.location.assign(item.href);
+        return;
       }
+      if (isProfileOrCollectionHref(item.href)) {
+        lastOpenedHrefRef.current = item.href;
+        navigate(item.searchQuery, 'all', item.href, { trail: [] });
+        window.setTimeout(() => paneRef.current?.focus({ preventScroll: true }), 0);
+        return;
+      }
+      window.location.assign(item.href);
       return;
     }
     navigate(item.searchQuery, 'all');
@@ -633,6 +886,10 @@ function SearchApp() {
         event.preventDefault();
         setMenuOpen(false);
         setActiveIndex(-1);
+      } else if (isOpen) {
+        event.preventDefault();
+        inputRef.current?.blur();
+        closeDashboard();
       }
       return;
     }
@@ -682,7 +939,6 @@ function SearchApp() {
 
   const groupedResults = useMemo<KindMatches[]>(() => {
     if (!loc.query || pastedProfile) return [];
-    // When the query is an exact structured identifier (other than a bare bill number), DirectMatch handles it.
     if (identifier && (identifier.kind !== 'bill' || identifier.congressGiven)) return [];
     if (identifier?.kind === 'bill' && billSuffix) {
       const billsState = store.congress_bills;
@@ -732,6 +988,158 @@ function SearchApp() {
     loc.kind !== 'all' && groupedResults.some(g => g.kind === loc.kind) ? loc.kind : 'all';
   const visibleGroups = activeKind === 'all' ? groupedResults : groupedResults.filter(g => g.kind === activeKind);
 
+  // Ordered list of all currently visible dashboard-backed results for prev/next stepping and "1 of N" display.
+  const navigableResults = useMemo<NavigableResult[]>(() => {
+    if (!loc.query) return [];
+    const items: NavigableResult[] = [];
+    const seen = new Set<string>();
+    const add = (href: string | undefined, label: string) => {
+      if (!href || seen.has(href)) return;
+      seen.add(href);
+      items.push({ href, label });
+    };
+
+    if (pastedProfile && !identifier) {
+      add(pastedProfile, 'Linked dashboard');
+    } else if (identifier) {
+      if (identifier.kind === 'member') {
+        const loaded = store.members.status === 'ready' ? store.members.entries.find(e => e.id === identifier.bioguideId) : undefined;
+        if (loaded) add(keyHref(tableMap.get('members'), 'bioguide_id', identifier.bioguideId), loaded.name);
+      } else if (identifier.kind === 'committee') {
+        const loaded = store.committees.status === 'ready' ? store.committees.entries.find(e => e.id.toLowerCase() === identifier.systemCode) : undefined;
+        if (loaded) add(keyHref(tableMap.get('committees'), 'system_code', identifier.systemCode), loaded.name);
+      } else if (identifier.kind === 'docket') {
+        add(keyHref(tableMap.get('dockets'), 'docket_id', identifier.docketId), `Docket ${identifier.docketId}`);
+      } else if (identifier.kind === 'gao_report') {
+        add(keyHref(tableMap.get('gao_reports'), 'report_id', identifier.reportId), `GAO report ${identifier.reportId}`);
+      } else if (identifier.kind === 'bill') {
+        const billTable = tableMap.get('congress_bills');
+        const loaded = store.congress_bills.status === 'ready' ? store.congress_bills.entries.find(e => e.id === identifier.billId) : undefined;
+        add(keyHref(billTable, 'bill_id', identifier.billId), loaded?.name ?? identifier.label);
+      }
+    }
+
+    for (const group of visibleGroups) {
+      const showingAll = activeKind === group.kind;
+      const cap = showingAll ? expandedLimit : 5;
+      const table = tableMap.get(group.kind);
+      for (const entry of group.matches.slice(0, cap)) {
+        add(dashboardHref(table, entry.row), entry.name);
+      }
+    }
+    return items;
+  }, [loc.query, pastedProfile, identifier, store, tableMap, visibleGroups, activeKind, expandedLimit]);
+
+  const currentNavIndex = useMemo(
+    () => (anchorHref ? navigableResults.findIndex(item => item.href === anchorHref) : -1),
+    [anchorHref, navigableResults],
+  );
+
+  const stepResult = useCallback(
+    (delta: number) => {
+      if (currentNavIndex < 0) return;
+      const target = navigableResults[currentNavIndex + delta];
+      if (!target) return;
+      openDashboardFromResult(target.href, target.label);
+    },
+    [currentNavIndex, navigableResults, openDashboardFromResult],
+  );
+
+  // Scroll the highlighted compact row into view whenever the anchor changes in split view.
+  useEffect(() => {
+    if (!hasSearchSplit || !anchorHref) return;
+    document.querySelector('.results .hit.is-current')?.scrollIntoView({ block: 'nearest' });
+  }, [hasSearchSplit, anchorHref]);
+
+  const currentDashLabel = useMemo(() => {
+    const matched = loc.open ? navigableResults.find(item => item.href === loc.open)?.label : undefined;
+    return dashboardLabel(loadedProfile.table, loadedProfile.row, matched);
+  }, [loadedProfile.table, loadedProfile.row, loc.open, navigableResults]);
+
+  useEffect(() => {
+    if (isOpen && currentDashLabel && currentDashLabel !== 'Dashboard') {
+      document.title = loc.query ? `${currentDashLabel} | ${loc.query} | SpicyGov` : `${currentDashLabel} | Search | SpicyGov`;
+    } else {
+      document.title = loc.query ? `${loc.query} | Search | SpicyGov` : 'Search | SpicyGov';
+    }
+  }, [isOpen, currentDashLabel, loc.query]);
+
+  // Global keyboard shortcuts: "/" focuses search, and in split/open view Esc closes and ↑/↓/j/k step results.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const tag = (document.activeElement as HTMLElement | null)?.tagName;
+      const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      if (event.key === '/' && !typing) {
+        event.preventDefault();
+        inputRef.current?.focus();
+        inputRef.current?.select();
+        return;
+      }
+      if (!isOpen || menuOpen) return;
+      if (event.key === 'Escape' && !typing) {
+        event.preventDefault();
+        closeDashboard();
+        return;
+      }
+      if (!typing && hasSearchSplit && navigableResults.length > 1) {
+        if (event.key === 'ArrowDown' || event.key === 'j') {
+          event.preventDefault();
+          stepResult(1);
+        } else if (event.key === 'ArrowUp' || event.key === 'k') {
+          event.preventDefault();
+          stepResult(-1);
+        }
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, menuOpen, hasSearchSplit, navigableResults.length, closeDashboard, stepResult]);
+
+  // Handle links clicked inside the inline ProfilePage:
+  // - Valid profile/collection links stay inside /search/ with a breadcrumb trail.
+  // - Non-profile Explorer links (View record, matching source records, etc.) open Explorer.
+  const handleDashboardNavigate = useCallback(
+    (href: string) => {
+      if (!href.startsWith('/?')) {
+        window.location.assign(href);
+        return;
+      }
+      const parsed = parseProfileHref(tables, href);
+      if (parsed.kind === 'profile' || parsed.kind === 'collection') {
+        if (parsed.href === loc.open) return;
+        const nextTrail = loc.open
+          ? advanceTrail(trail, { href: loc.open, label: currentDashLabel }, parsed.href)
+          : [];
+        navigate(loc.query, loc.kind, parsed.href, { replace: false, trail: nextTrail });
+        window.setTimeout(() => {
+          paneRef.current?.focus({ preventScroll: true });
+          if (paneRef.current) {
+            const top = Math.max(0, paneRef.current.getBoundingClientRect().top + window.scrollY - 96);
+            if (window.scrollY > top) window.scrollTo({ top });
+          }
+        }, 0);
+        return;
+      }
+      window.location.assign(href);
+    },
+    [tables, loc.open, loc.query, loc.kind, trail, currentDashLabel, navigate],
+  );
+
+  const searchLinkFor = useCallback(
+    (profileHref: string | undefined) => (profileHref ? searchUrl(loc.query, loc.kind, profileHref) : undefined),
+    [loc.query, loc.kind],
+  );
+
+  const exploreRecordHref = useMemo(() => {
+    const { route, table } = loadedProfile;
+    if (!table || !route || !('filters' in route)) return undefined;
+    if (route.kind === 'profile') {
+      return makeHref({ id: table.id, view: 'records', cursor: 0, detail: true, filters: route.filters });
+    }
+    return makeHref({ id: table.id, view: 'records', cursor: 0, filters: route.filters });
+  }, [loadedProfile]);
+
   const singleTopName = useMemo(() => {
     if (pastedProfile) return 'this public record';
     if (identifier?.kind === 'member' && store.members.status === 'ready') {
@@ -754,21 +1162,21 @@ function SearchApp() {
   const aiPrompt = `What do the public records show about ${singleTopName}? Cite each source.`;
   const encodedQuery = new URLSearchParams({ q: loc.query }).toString();
 
-  function exampleHref(example: ExampleLink): string {
+  function exampleTarget(example: ExampleLink): { profileHref?: string; href: string } {
     if (example.column && example.value) {
       const verified = keyHref(tableMap.get(example.tableId), example.column, example.value);
-      if (verified) return verified;
+      if (verified) return { profileHref: verified, href: searchUrl('', 'all', verified) };
     }
     if (example.tableId === 'fjc_judges' && store.fjc_judges.status === 'ready') {
       const match = store.fjc_judges.entries.find(e => e.row.nid === example.id);
       const verified = match && dashboardHref(tableMap.get('fjc_judges'), match.row);
-      if (verified) return verified;
+      if (verified) return { profileHref: verified, href: searchUrl('', 'all', verified) };
     }
-    return searchUrl(example.searchFallback);
+    return { href: searchUrl(example.searchFallback) };
   }
 
   const summaryText = useMemo(() => {
-    if (!loc.query) return '';
+    if (!loc.query) return isOpen ? `Showing dashboard for ${currentDashLabel}` : '';
     if (identifier) {
       switch (identifier.kind) {
         case 'member': return `“${loc.query}” is a member ID`;
@@ -787,21 +1195,151 @@ function SearchApp() {
     if (loadingKinds.length > 0) return `Searching dashboards for “${loc.query}”…`;
     if (hasCoverageGaps) return `No matches found for “${loc.query}” in the directories that loaded`;
     return `No dashboard is named “${loc.query}”`;
-  }, [loc.query, identifier, pastedProfile, totalMatches, loadingKinds.length, hasCoverageGaps]);
+  }, [loc.query, isOpen, currentDashLabel, identifier, pastedProfile, totalMatches, loadingKinds.length, hasCoverageGaps]);
 
   const needsCatalogReload = Boolean(catalogError) || failedKinds.some(f => requiresCatalogReload(f.message));
+  const currentShareUrl = searchUrl(loc.query, loc.kind, loc.open);
+  const compactCount = totalMatches > 0 ? totalMatches : navigableResults.length;
+
+  const paneContent = isOpen && loc.open && (
+    <section
+      ref={paneRef}
+      tabIndex={-1}
+      className={`dash-pane${hasSearchSplit ? '' : ' is-solo'}`}
+      aria-label={`Dashboard: ${currentDashLabel}`}
+    >
+      <div className="pane-bar">
+        <button
+          type="button"
+          className={`pane-btn ${hasSearchSplit ? 'back-mobile' : 'back-solo'}`}
+          onClick={closeDashboard}
+        >
+          <ArrowLeft size={15} aria-hidden="true" />
+          {hasSearchSplit ? 'Results' : 'Search'}
+        </button>
+
+        <span className="pane-kind">
+          {dashboardKindEyebrow(
+            loadedProfile.table,
+            loadedProfile.route && 'href' in loadedProfile.route ? loadedProfile.route.kind : undefined,
+          )}
+        </span>
+
+        {hasSearchSplit && navigableResults.length > 1 && currentNavIndex >= 0 && (
+          <>
+            <span className="pane-pos">
+              {currentNavIndex + 1} of {count(navigableResults.length)}
+            </span>
+            <button
+              type="button"
+              className="pane-btn icon"
+              disabled={currentNavIndex <= 0}
+              aria-label="Previous result"
+              title="Previous result (↑ or k)"
+              onClick={() => stepResult(-1)}
+            >
+              <ArrowUp size={15} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="pane-btn icon"
+              disabled={currentNavIndex >= navigableResults.length - 1}
+              aria-label="Next result"
+              title="Next result (↓ or j)"
+              onClick={() => stepResult(1)}
+            >
+              <ArrowDown size={15} aria-hidden="true" />
+            </button>
+          </>
+        )}
+
+        <PaneCopyLink href={currentShareUrl} />
+
+        {exploreRecordHref && (
+          <a
+            className="pane-btn"
+            href={exploreRecordHref}
+            title="Open the full record table for this dashboard in Explore"
+          >
+            <span>View record<span className="wide"> in Explore</span></span>
+            <ArrowUpRight size={15} aria-hidden="true" />
+          </a>
+        )}
+
+        {hasSearchSplit && (
+          <button
+            type="button"
+            className="pane-btn icon quiet"
+            onClick={closeDashboard}
+            aria-label="Close dashboard"
+            title="Close dashboard (Esc)"
+          >
+            <X size={16} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+
+      {trail.length > 0 && (
+        <nav className="crumbs" aria-label="Opened from">
+          {trail.map((crumb, index) => (
+            <span key={crumb.href} className="crumb-item">
+              <button
+                type="button"
+                onClick={() => {
+                  const nextTrail = trail.slice(0, index);
+                  navigate(loc.query, loc.kind, crumb.href, { replace: false, trail: nextTrail });
+                }}
+              >
+                {crumb.label}
+              </button>
+              <span className="crumb-sep" aria-hidden="true">›</span>
+            </span>
+          ))}
+          <span aria-current="page">{currentDashLabel}</span>
+        </nav>
+      )}
+
+      {loadedProfile.route && (
+        <ProfilePage
+          key={loadedProfile.activeBinding ?? loc.open}
+          collection={collection}
+          route={loadedProfile.route}
+          table={loadedProfile.table}
+          tableManifest={loadedProfile.tableManifest}
+          row={loadedProfile.row}
+          previews={loadedProfile.previews}
+          preparedTable={loadedProfile.preparedTable}
+          lookup={loadedProfile.lookup}
+          progress={loadedProfile.progress}
+          busy={loadedProfile.busy}
+          error={loadedProfile.error}
+          onRetry={loadedProfile.retry}
+          onStop={loadedProfile.stop}
+          onContinue={loadedProfile.continueLookup}
+          onNavigate={handleDashboardNavigate}
+          hideToolbar
+        />
+      )}
+    </section>
+  );
 
   return (
-    <>
+    <div className={`search-page${hasSearchSplit ? ' is-open' : ''}${isOpen && !loc.query ? ' is-solo-open' : ''}`}>
       <a className="skip-link" href="#search-main">Skip to search</a>
       <header>
         <nav className="shell" aria-label="Main">
           <a className="wordmark" href="/">spicygov<span aria-hidden="true">✳</span></a>
-          <a href="/search/" aria-current="page" onClick={e => {
-            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-            e.preventDefault();
-            navigate('');
-          }}>Search</a>
+          <a
+            href="/search/"
+            aria-current="page"
+            onClick={e => {
+              if (!isPlainLeftClick(e)) return;
+              e.preventDefault();
+              navigate('');
+            }}
+          >
+            Search
+          </a>
           <a className="optional" href="/topics/">Topics</a>
           <a className="optional" href="/sources/">All datasets</a>
           <a className="optional" href="https://docs.spicygov.ai" target="_blank" rel="noopener noreferrer">
@@ -813,15 +1351,14 @@ function SearchApp() {
         </nav>
       </header>
 
-      <main id="search-main" className="shell">
-        {/* Persistent live region so screen readers announce the first search result too. */}
-        <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-          {summaryText}
-        </p>
-
-        {/* Keep the search form in the same tree position across landing -> results so focus is preserved. */}
-        <section className={`ask${loc.query ? ' is-results' : ''}`} aria-labelledby={loc.query ? undefined : 'ask-title'}>
-          {!loc.query && (
+      {/* Keep the search bar in the exact same tree position across landing, results, and split dashboard states. */}
+      <section
+        ref={askRef}
+        className={`ask${loc.query || isOpen ? ' is-results' : ''}${isOpen ? ' is-sticky' : ''}`}
+        aria-labelledby={!loc.query && !isOpen ? 'ask-title' : undefined}
+      >
+        <div className="shell">
+          {!loc.query && !isOpen && (
             <>
               <h1 id="ask-title" className="landing-title">Start with a name. <em>We’ll find the record.</em></h1>
               <p className="lede">
@@ -830,140 +1367,155 @@ function SearchApp() {
             </>
           )}
 
-          <div className="search-combo" ref={comboRef}>
-            <form className="field" role="search" aria-label="Search dashboards" method="get" action="/search/" onSubmit={handleSubmit}>
-              <Search size={loc.query ? 20 : 22} aria-hidden="true" />
-              <input
-                ref={inputRef}
-                type="search"
-                name="q"
-                value={draft}
-                role="combobox"
-                aria-autocomplete="list"
-                aria-expanded={Boolean(
-                  menuOpen &&
-                  draft.trim() &&
-                  (autocomplete.items.length > 0 ||
-                    autocomplete.hint ||
-                    autocomplete.missingIdNotice ||
-                    loadingKinds.length > 0),
-                )}
-                aria-controls="search-suggestions"
-                aria-activedescendant={
-                  menuOpen && activeIndex >= 0
-                    ? activeIndex < autocomplete.items.length
-                      ? `opt-${autocomplete.items[activeIndex].id}`
-                      : 'opt-search-all'
-                    : undefined
-                }
-                onFocus={() => {
-                  if (draft.trim()) {
-                    setActivated(true);
-                    setMenuOpen(true);
+          <div className="ask-row">
+            <div className="search-combo" ref={comboRef}>
+              <form className="field" role="search" aria-label="Search dashboards" method="get" action="/search/" onSubmit={handleSubmit}>
+                <Search size={loc.query || isOpen ? 20 : 22} aria-hidden="true" />
+                <input
+                  ref={inputRef}
+                  type="search"
+                  name="q"
+                  value={draft}
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-expanded={Boolean(
+                    menuOpen &&
+                    draft.trim() &&
+                    (autocomplete.items.length > 0 ||
+                      autocomplete.hint ||
+                      autocomplete.missingIdNotice ||
+                      loadingKinds.length > 0),
+                  )}
+                  aria-controls="search-suggestions"
+                  aria-activedescendant={
+                    menuOpen && activeIndex >= 0
+                      ? activeIndex < autocomplete.items.length
+                        ? `opt-${autocomplete.items[activeIndex].id}`
+                        : 'opt-search-all'
+                      : undefined
                   }
-                }}
-                onChange={e => {
-                  const next = e.target.value;
-                  setDraft(next);
-                  setActiveIndex(-1);
-                  if (next.trim()) {
-                    setActivated(true);
-                    setMenuOpen(true);
-                  } else {
-                    setMenuOpen(false);
-                  }
-                }}
-                onKeyDown={handleInputKeyDown}
-                aria-label="Name, bill number, docket or ID"
-                placeholder="A member, bill, committee, judge, firm or docket ID"
-                autoComplete="off"
-                required
-              />
-              {draft && (
-                <button
-                  type="button"
-                  className="clear-btn"
-                  aria-label="Clear search"
-                  onClick={() => {
-                    setDraft('');
-                    setMenuOpen(false);
-                    setActiveIndex(-1);
-                    inputRef.current?.focus();
+                  onFocus={() => {
+                    if (draft.trim()) {
+                      setActivated(true);
+                      setMenuOpen(true);
+                    }
                   }}
-                >
-                  <X size={16} aria-hidden="true" />
-                </button>
-              )}
-              <button type="submit">Search</button>
-            </form>
+                  onChange={e => {
+                    const next = e.target.value;
+                    setDraft(next);
+                    setActiveIndex(-1);
+                    if (next.trim()) {
+                      setActivated(true);
+                      setMenuOpen(true);
+                    } else {
+                      setMenuOpen(false);
+                    }
+                  }}
+                  onKeyDown={handleInputKeyDown}
+                  aria-label="Name, bill number, docket or ID"
+                  placeholder="A member, bill, committee, judge, firm or docket ID"
+                  autoComplete="off"
+                  required
+                />
+                {draft && (
+                  <button
+                    type="button"
+                    className="clear-btn"
+                    aria-label="Clear search"
+                    onClick={() => {
+                      setDraft('');
+                      setMenuOpen(false);
+                      setActiveIndex(-1);
+                      inputRef.current?.focus();
+                    }}
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </button>
+                )}
+                <button type="submit">Search</button>
+              </form>
 
-            {menuOpen && draft.trim() && (
-              autocomplete.items.length > 0 ||
-              autocomplete.hint ||
-              autocomplete.missingIdNotice ||
-              loadingKinds.length > 0
-            ) && (
-              <div className="suggest-panel" onMouseDown={e => e.preventDefault()}>
-                {autocomplete.hint && (
-                  <div className="suggest-hint">
-                    <strong>{autocomplete.hint.label}</strong>
-                    <span>Try <code>{autocomplete.hint.example}</code></span>
-                  </div>
-                )}
-                {autocomplete.missingIdNotice && (
-                  <div className="suggest-missing" role="status">
-                    {autocomplete.missingIdNotice}
-                  </div>
-                )}
-                {autocomplete.items.length > 0 && (
-                  <ul id="search-suggestions" className="suggest-list" role="listbox" aria-label="Matching dashboards and citations">
-                    {autocomplete.items.map((item, idx) => (
-                      <li
-                        key={item.id}
-                        id={`opt-${item.id}`}
-                        className="suggest-opt"
-                        role="option"
-                        aria-selected={activeIndex === idx}
-                        onMouseEnter={() => setActiveIndex(idx)}
-                        onClick={() => selectSuggestion(item)}
-                      >
-                        <span className="s-label">
-                          {item.highlight ? <Highlighted text={item.label} query={draft} /> : item.label}
+              {menuOpen &&
+                draft.trim() &&
+                (autocomplete.items.length > 0 ||
+                  autocomplete.hint ||
+                  autocomplete.missingIdNotice ||
+                  loadingKinds.length > 0) && (
+                  <div className="suggest-panel" onMouseDown={e => e.preventDefault()}>
+                    {autocomplete.hint && (
+                      <div className="suggest-hint">
+                        <strong>{autocomplete.hint.label}</strong>
+                        <span>
+                          Try <code>{autocomplete.hint.example}</code>
                         </span>
-                        <span className="s-detail">{item.detail}</span>
-                        <span className="s-kind">
-                          {item.kindLabel}
-                          {item.external ? <ArrowUpRight size={13} aria-hidden="true" /> : <ArrowRight size={13} aria-hidden="true" />}
-                        </span>
-                      </li>
-                    ))}
-                    {showSearchAllOption && (
-                      <li
-                        id="opt-search-all"
-                        className="suggest-opt is-all"
-                        role="option"
-                        aria-selected={activeIndex === autocomplete.items.length}
-                        onMouseEnter={() => setActiveIndex(autocomplete.items.length)}
-                        onClick={() => navigate(draft, 'all')}
-                      >
-                        <span className="s-label">Search all dashboards for “{draft.trim()}”</span>
-                        <span className="s-kind">
-                          All results <ArrowRight size={13} aria-hidden="true" />
-                        </span>
-                      </li>
+                      </div>
                     )}
-                  </ul>
+                    {autocomplete.missingIdNotice && (
+                      <div className="suggest-missing" role="status">
+                        {autocomplete.missingIdNotice}
+                      </div>
+                    )}
+                    {autocomplete.items.length > 0 && (
+                      <ul id="search-suggestions" className="suggest-list" role="listbox" aria-label="Matching dashboards and citations">
+                        {autocomplete.items.map((item, idx) => (
+                          <li
+                            key={item.id}
+                            id={`opt-${item.id}`}
+                            className="suggest-opt"
+                            role="option"
+                            aria-selected={activeIndex === idx}
+                            onMouseEnter={() => setActiveIndex(idx)}
+                            onClick={() => selectSuggestion(item)}
+                          >
+                            <span className="s-label">
+                              {item.highlight ? <Highlighted text={item.label} query={draft} /> : item.label}
+                            </span>
+                            <span className="s-detail">{item.detail}</span>
+                            <span className="s-kind">
+                              {item.kindLabel}
+                              {item.external ? <ArrowUpRight size={13} aria-hidden="true" /> : <ArrowRight size={13} aria-hidden="true" />}
+                            </span>
+                          </li>
+                        ))}
+                        {showSearchAllOption && (
+                          <li
+                            id="opt-search-all"
+                            className="suggest-opt is-all"
+                            role="option"
+                            aria-selected={activeIndex === autocomplete.items.length}
+                            onMouseEnter={() => setActiveIndex(autocomplete.items.length)}
+                            onClick={() => navigate(draft, 'all')}
+                          >
+                            <span className="s-label">Search all dashboards for “{draft.trim()}”</span>
+                            <span className="s-kind">
+                              All results <ArrowRight size={13} aria-hidden="true" />
+                            </span>
+                          </li>
+                        )}
+                      </ul>
+                    )}
+                    {autocomplete.items.length === 0 && !autocomplete.missingIdNotice && loadingKinds.length > 0 && (
+                      <p className="suggest-status" role="status">
+                        Loading suggestions…
+                      </p>
+                    )}
+                  </div>
                 )}
-                {autocomplete.items.length === 0 && !autocomplete.missingIdNotice && loadingKinds.length > 0 && (
-                  <p className="suggest-status" role="status">
-                    Loading suggestions…
-                  </p>
+            </div>
+
+            {isOpen && (
+              <span className="ask-hint">
+                {hasSearchSplit && navigableResults.length > 1 && (
+                  <>
+                    <kbd>↑</kbd> <kbd>↓</kbd> next result ·{' '}
+                  </>
                 )}
-              </div>
+                <kbd>Esc</kbd> {hasSearchSplit ? 'back to results' : 'back to search'}
+              </span>
             )}
           </div>
 
-          {!loc.query ? (
+          {!loc.query && !isOpen && (
             <p className="tries">
               Try{' '}
               {tryQueries.map(item => (
@@ -971,7 +1523,7 @@ function SearchApp() {
                   key={item.query}
                   href={searchUrl(item.query)}
                   onClick={e => {
-                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    if (!isPlainLeftClick(e)) return;
                     e.preventDefault();
                     navigate(item.query);
                   }}
@@ -980,90 +1532,16 @@ function SearchApp() {
                 </a>
               ))}
             </p>
-          ) : (
-            <>
-              <h1 className="summary">
-                {identifier ? (
-                  <>
-                    <q>{loc.query}</q>{' '}
-                    {identifier.kind === 'member' ? 'is a member ID' :
-                     identifier.kind === 'committee' ? 'is a committee code' :
-                     identifier.kind === 'bill' ? 'is a bill number' :
-                     identifier.kind === 'docket' ? 'is a rulemaking docket ID' :
-                     identifier.kind === 'gao_report' ? 'is a GAO report ID' :
-                     identifier.kind === 'fr_citation' ? 'is a Federal Register citation' :
-                     identifier.kind === 'fr_document' ? 'is a Federal Register document number' :
-                     identifier.kind === 'rin' ? 'is a Regulation Identifier Number' :
-                     'is a CRS report ID'}
-                  </>
-                ) : pastedProfile ? (
-                  <>Dashboard link</>
-                ) : totalMatches > 0 ? (
-                  <>{count(totalMatches)} {totalMatches === 1 ? 'dashboard matches' : 'dashboards match'} <q>{loc.query}</q></>
-                ) : loadingKinds.length > 0 ? (
-                  <>Searching dashboards for <q>{loc.query}</q>…</>
-                ) : hasCoverageGaps ? (
-                  <>No matches in the directories that loaded for <q>{loc.query}</q></>
-                ) : (
-                  <>No dashboard is named <q>{loc.query}</q></>
-                )}
-              </h1>
-
-              {loadingKinds.length > 0 && (
-                <p className="load-status" role="status">
-                  Checking {loadingKinds.map(k => kindInfo[k].title.toLowerCase()).join(', ')}…
-                </p>
-              )}
-
-              {hasCoverageGaps && (
-                <div className="load-errors" role="alert">
-                  <div>
-                    <strong>Search coverage is incomplete.</strong>
-                    <ul>
-                      {catalogError && <li>Published catalog: {catalogError}</li>}
-                      {failedKinds.map(f => (
-                        <li key={f.kind}>{kindInfo[f.kind].title}: {f.message}</li>
-                      ))}
-                    </ul>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (needsCatalogReload) setCatalogRetry(n => n + 1);
-                      setRetryTick(n => n + 1);
-                    }}
-                  >
-                    Retry
-                  </button>
-                </div>
-              )}
-
-              {groupedResults.length > 1 && (
-                <div className="filters" role="group" aria-label="Filter by dashboard kind">
-                  <button
-                    type="button"
-                    aria-pressed={activeKind === 'all'}
-                    onClick={() => navigate(loc.query, 'all')}
-                  >
-                    All<span>{count(totalMatches)}</span>
-                  </button>
-                  {groupedResults.map(group => (
-                    <button
-                      key={group.kind}
-                      type="button"
-                      aria-pressed={activeKind === group.kind}
-                      onClick={() => navigate(loc.query, group.kind)}
-                    >
-                      {kindInfo[group.kind].shortTitle}<span>{count(group.total)}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </>
           )}
-        </section>
+        </div>
+      </section>
 
-        {!loc.query ? (
+      <main id="search-main" className="shell">
+        <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {summaryText}
+        </p>
+
+        {!loc.query && !isOpen ? (
           <>
             <section className="starts" aria-labelledby="starts-title">
               <h2 id="starts-title">Or open one to see what’s inside</h2>
@@ -1082,17 +1560,22 @@ function SearchApp() {
                       {info.scopeNote && <p className="scope-note">{info.scopeNote}</p>}
                       <ul>
                         {examplesByKind[kind].map(ex => {
-                          const href = exampleHref(ex);
-                          const isInternalSearch = href.startsWith('/search/');
+                          const target = exampleTarget(ex);
                           return (
                             <li key={ex.id}>
                               <a
-                                href={href}
-                                onClick={isInternalSearch ? e => {
-                                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                                href={target.href}
+                                onClick={e => {
+                                  if (!isPlainLeftClick(e)) return;
                                   e.preventDefault();
-                                  navigate(ex.searchFallback);
-                                } : undefined}
+                                  if (target.profileHref) {
+                                    lastOpenedHrefRef.current = target.profileHref;
+                                    navigate('', 'all', target.profileHref, { trail: [] });
+                                    window.setTimeout(() => paneRef.current?.focus({ preventScroll: true }), 0);
+                                  } else {
+                                    navigate(ex.searchFallback);
+                                  }
+                                }}
                               >
                                 <span>{ex.label}</span>
                                 <small>{ex.id}</small>
@@ -1123,125 +1606,267 @@ function SearchApp() {
               </a>
             </section>
           </>
+        ) : !loc.query && isOpen ? (
+          paneContent
         ) : (
-          <div className="columns">
-            <div>
-              <DirectMatch
-                identifier={identifier}
-                pastedHref={pastedProfile}
-                store={store}
-                tableMap={tableMap}
-                pendingCatalog={!catalogReady && !catalogError}
-                indexedBillIds={indexedEarlierBillIds}
-              />
+          <>
+            {!hasSearchSplit && (
+              <div className="results-header">
+                <h1 className="summary">
+                  {identifier ? (
+                    <>
+                      <q>{loc.query}</q>{' '}
+                      {identifier.kind === 'member'
+                        ? 'is a member ID'
+                        : identifier.kind === 'committee'
+                          ? 'is a committee code'
+                          : identifier.kind === 'bill'
+                            ? 'is a bill number'
+                            : identifier.kind === 'docket'
+                              ? 'is a rulemaking docket ID'
+                              : identifier.kind === 'gao_report'
+                                ? 'is a GAO report ID'
+                                : identifier.kind === 'fr_citation'
+                                  ? 'is a Federal Register citation'
+                                  : identifier.kind === 'fr_document'
+                                    ? 'is a Federal Register document number'
+                                    : identifier.kind === 'rin'
+                                      ? 'is a Regulation Identifier Number'
+                                      : 'is a CRS report ID'}
+                    </>
+                  ) : pastedProfile ? (
+                    <>Dashboard link</>
+                  ) : totalMatches > 0 ? (
+                    <>
+                      {count(totalMatches)} {totalMatches === 1 ? 'dashboard matches' : 'dashboards match'} <q>{loc.query}</q>
+                    </>
+                  ) : loadingKinds.length > 0 ? (
+                    <>
+                      Searching dashboards for <q>{loc.query}</q>…
+                    </>
+                  ) : hasCoverageGaps ? (
+                    <>
+                      No matches in the directories that loaded for <q>{loc.query}</q>
+                    </>
+                  ) : (
+                    <>
+                      No dashboard is named <q>{loc.query}</q>
+                    </>
+                  )}
+                </h1>
 
-              {visibleGroups.map(group => {
-                const info = kindInfo[group.kind];
-                const showingAll = activeKind === group.kind;
-                const cap = showingAll ? expandedLimit : 5;
-                const slice = group.matches.slice(0, cap);
-                const remaining = group.total - slice.length;
-                return (
-                  <section className="group" key={group.kind}>
-                    <h2>
-                      {identifier?.kind === 'bill' ? 'Earlier Congresses' : info.title}
-                      <span>
-                        {identifier?.kind === 'bill'
-                          ? `${count(group.total)} indexed ${group.total === 1 ? 'bill' : 'bills'} with this number`
-                          : `${count(group.total)} ${group.kind === 'congress_bills'
-                              ? `matching ${group.total === 1 ? 'title' : 'titles'} (from ${count(congressTopicIndex.assets.legislative_subjects.rows)} indexed bills)`
-                              : `matching ${group.total === 1 ? 'name' : 'names'}`}`}
-                      </span>
-                    </h2>
-                    {slice.map(entry => (
-                      <HitCard
-                        key={entry.key}
-                        entry={entry}
-                        query={loc.query}
-                        href={dashboardHref(tableMap.get(entry.kind), entry.row)}
-                        pending={!catalogReady && !catalogError}
-                      />
-                    ))}
-                    {remaining > 0 && (
+                {loadingKinds.length > 0 && (
+                  <p className="load-status" role="status">
+                    Checking {loadingKinds.map(k => kindInfo[k].title.toLowerCase()).join(', ')}…
+                  </p>
+                )}
+
+                {hasCoverageGaps && (
+                  <div className="load-errors" role="alert">
+                    <div>
+                      <strong>Search coverage is incomplete.</strong>
+                      <ul>
+                        {catalogError && <li>Published catalog: {catalogError}</li>}
+                        {failedKinds.map(f => (
+                          <li key={f.kind}>
+                            {kindInfo[f.kind].title}: {f.message}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (needsCatalogReload) setCatalogRetry(n => n + 1);
+                        setRetryTick(n => n + 1);
+                      }}
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
+
+                {groupedResults.length > 1 && (
+                  <div className="filters" role="group" aria-label="Filter by dashboard kind">
+                    <button
+                      type="button"
+                      aria-pressed={activeKind === 'all'}
+                      onClick={() => navigate(loc.query, 'all')}
+                    >
+                      All<span>{count(totalMatches)}</span>
+                    </button>
+                    {groupedResults.map(group => (
                       <button
+                        key={group.kind}
                         type="button"
-                        className="more"
-                        onClick={() => {
-                          if (!showingAll) {
-                            navigate(loc.query, group.kind);
-                          } else {
-                            setExpandedLimit(limit => limit + 25);
-                          }
-                        }}
+                        aria-pressed={activeKind === group.kind}
+                        onClick={() => navigate(loc.query, group.kind)}
                       >
-                        {showingAll
-                          ? `Show more ${info.title.toLowerCase()} (${count(remaining)} remaining)`
-                          : `Show all ${count(group.total)} ${info.title.toLowerCase()}`}
-                        <ArrowRight size={15} aria-hidden="true" />
+                        {kindInfo[group.kind].shortTitle}
+                        <span>{count(group.total)}</span>
                       </button>
-                    )}
-                  </section>
-                );
-              })}
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
-              {!identifier && !pastedProfile && totalMatches === 0 && loadingKinds.length === 0 && !hasCoverageGaps && (
-                <div className="none">
-                  <h2>It may be a topic instead.</h2>
-                  <p>
-                    Dashboards match names, {count(congressTopicIndex.assets.legislative_subjects.rows)} indexed bill titles, bill numbers and citation IDs.
-                    To find records <em>about</em> {loc.query},{' '}
-                    <a href={`/topics/?${encodedQuery}`}>search rules, bills, hearings and testimony</a>.
-                  </p>
-                  <p>
-                    Know an ID? Try a member ID (<code>E000295</code>), committee code (<code>hsag00</code>), bill (<code>H.R. 1</code>, <code>118-hr-8467</code>),
-                    docket (<code>EPA-HQ-OW-2017-0300</code>), GAO report (<code>GAO-24-106123</code>), or citation (<code>89 FR 31962</code>).
-                  </p>
-                </div>
+            <div className="columns">
+              <div className="results" aria-label="Search results">
+                {hasSearchSplit && (
+                  <div className="list-head">
+                    <span>
+                      {compactCount > 0 ? (
+                        <>
+                          <strong>
+                            {count(compactCount)} {compactCount === 1 ? 'result' : 'results'}
+                          </strong>{' '}
+                          for <q>{loc.query}</q>
+                        </>
+                      ) : loadingKinds.length > 0 ? (
+                        <>Searching for <q>{loc.query}</q>…</>
+                      ) : (
+                        <>Results for <q>{loc.query}</q></>
+                      )}
+                    </span>
+                    <button type="button" className="linkish" onClick={closeDashboard}>
+                      Expand results
+                    </button>
+                  </div>
+                )}
+
+                <DirectMatch
+                  identifier={identifier}
+                  pastedHref={pastedProfile}
+                  store={store}
+                  tableMap={tableMap}
+                  pendingCatalog={!catalogReady && !catalogError}
+                  indexedBillIds={indexedEarlierBillIds}
+                  anchorHref={anchorHref}
+                  searchLinkFor={searchLinkFor}
+                  onOpen={openDashboardFromResult}
+                />
+
+                {visibleGroups.map(group => {
+                  const info = kindInfo[group.kind];
+                  const showingAll = activeKind === group.kind;
+                  const cap = showingAll ? expandedLimit : 5;
+                  const slice = group.matches.slice(0, cap);
+                  const remaining = group.total - slice.length;
+                  return (
+                    <section className="group" key={group.kind}>
+                      <h2>
+                        {identifier?.kind === 'bill' ? 'Earlier Congresses' : info.title}
+                        <span>
+                          {identifier?.kind === 'bill'
+                            ? `${count(group.total)} indexed ${group.total === 1 ? 'bill' : 'bills'} with this number`
+                            : `${count(group.total)} ${
+                                group.kind === 'congress_bills'
+                                  ? `matching ${group.total === 1 ? 'title' : 'titles'} (from ${count(congressTopicIndex.assets.legislative_subjects.rows)} indexed bills)`
+                                  : `matching ${group.total === 1 ? 'name' : 'names'}`
+                              }`}
+                        </span>
+                      </h2>
+                      {slice.map(entry => {
+                        const pHref = dashboardHref(tableMap.get(entry.kind), entry.row);
+                        return (
+                          <HitCard
+                            key={entry.key}
+                            entry={entry}
+                            query={loc.query}
+                            profileHref={pHref}
+                            linkHref={searchLinkFor(pHref)}
+                            isCurrent={Boolean(pHref && anchorHref === pHref)}
+                            pending={!catalogReady && !catalogError}
+                            onOpen={openDashboardFromResult}
+                          />
+                        );
+                      })}
+                      {remaining > 0 && (
+                        <button
+                          type="button"
+                          className="more"
+                          onClick={() => {
+                            if (!showingAll) {
+                              navigate(loc.query, group.kind, loc.open, { replace: Boolean(loc.open), trail });
+                            } else {
+                              setExpandedLimit(limit => limit + 25);
+                            }
+                          }}
+                        >
+                          {showingAll
+                            ? `Show more ${info.title.toLowerCase()} (${count(remaining)} remaining)`
+                            : `Show all ${count(group.total)} ${info.title.toLowerCase()}`}
+                          <ArrowRight size={15} aria-hidden="true" />
+                        </button>
+                      )}
+                    </section>
+                  );
+                })}
+
+                {!identifier && !pastedProfile && totalMatches === 0 && loadingKinds.length === 0 && !hasCoverageGaps && (
+                  <div className="none">
+                    <h2>It may be a topic instead.</h2>
+                    <p>
+                      Dashboards match names, {count(congressTopicIndex.assets.legislative_subjects.rows)} indexed bill titles, bill numbers and citation IDs.
+                      To find records <em>about</em> {loc.query},{' '}
+                      <a href={`/topics/?${encodedQuery}`}>search rules, bills, hearings and testimony</a>.
+                    </p>
+                    <p>
+                      Know an ID? Try a member ID (<code>E000295</code>), committee code (<code>hsag00</code>), bill (<code>H.R. 1</code>, <code>118-hr-8467</code>),
+                      docket (<code>EPA-HQ-OW-2017-0300</code>), GAO report (<code>GAO-24-106123</code>), or citation (<code>89 FR 31962</code>).
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {hasSearchSplit ? (
+                paneContent
+              ) : (
+                <aside className="rail" aria-labelledby="rail-title">
+                  <h2 id="rail-title">Search what the records say</h2>
+                  <p>Dashboards match names, numbers and indexed bill titles. These search full regulatory and congressional text.</p>
+                  <ul>
+                    <li>
+                      <a href={`/topics/?${encodedQuery}`}>
+                        <strong>Federal rules</strong>
+                        <span>Rules filed under or mentioning “{loc.query}”</span>
+                        <ArrowRight size={16} aria-hidden="true" />
+                      </a>
+                    </li>
+                    <li>
+                      <a href={`/topics/?${encodedQuery}&source=congress`}>
+                        <strong>Bills, hearings and testimony</strong>
+                        <span>Subjects, hearing titles and witness statements</span>
+                        <ArrowRight size={16} aria-hidden="true" />
+                      </a>
+                    </li>
+                    <li>
+                      <a href={`/sources/?${encodedQuery}`}>
+                        <strong>All datasets</strong>
+                        <span>Published tables and downloads matching “{loc.query}”</span>
+                        <ArrowRight size={16} aria-hidden="true" />
+                      </a>
+                    </li>
+                  </ul>
+                  <div className="ai">
+                    <p>
+                      <strong>Ask your AI</strong>
+                      “{aiPrompt}”
+                    </p>
+                    <CopyButton
+                      key={aiPrompt}
+                      value={aiPrompt}
+                      label="Copy question for your AI assistant"
+                      text="Copy question"
+                      copiedText="Copied! Paste into chat"
+                      showValueOnError
+                    />
+                  </div>
+                </aside>
               )}
             </div>
-
-            <aside className="rail" aria-labelledby="rail-title">
-              <h2 id="rail-title">Search what the records say</h2>
-              <p>Dashboards match names, numbers and indexed bill titles. These search full regulatory and congressional text.</p>
-              <ul>
-                <li>
-                  <a href={`/topics/?${encodedQuery}`}>
-                    <strong>Federal rules</strong>
-                    <span>Rules filed under or mentioning “{loc.query}”</span>
-                    <ArrowRight size={16} aria-hidden="true" />
-                  </a>
-                </li>
-                <li>
-                  <a href={`/topics/?${encodedQuery}&source=congress`}>
-                    <strong>Bills, hearings and testimony</strong>
-                    <span>Subjects, hearing titles and witness statements</span>
-                    <ArrowRight size={16} aria-hidden="true" />
-                  </a>
-                </li>
-                <li>
-                  <a href={`/sources/?${encodedQuery}`}>
-                    <strong>All datasets</strong>
-                    <span>Published tables and downloads matching “{loc.query}”</span>
-                    <ArrowRight size={16} aria-hidden="true" />
-                  </a>
-                </li>
-              </ul>
-              <div className="ai">
-                <p>
-                  <strong>Ask your AI</strong>
-                  “{aiPrompt}”
-                </p>
-                <CopyButton
-                  key={aiPrompt}
-                  value={aiPrompt}
-                  label="Copy question for your AI assistant"
-                  text="Copy question"
-                  copiedText="Copied! Paste into chat"
-                  showValueOnError
-                />
-              </div>
-            </aside>
-          </div>
+          </>
         )}
       </main>
 
@@ -1253,7 +1878,7 @@ function SearchApp() {
           with support from <a href="https://www.civictechdc.org/" target="_blank" rel="noopener noreferrer">Civic Tech DC</a>.
         </p>
       </footer>
-    </>
+    </div>
   );
 }
 

@@ -257,3 +257,47 @@ test('bill title entries load from the verified shipped Congress topic asset and
   assert.equal(hits.matches[0].id, '118-hr-1');
   assert.equal(hits.matches[0].byline, 'H.R. 1 · 118th Congress');
 });
+
+test('inline dashboard URLs validate open profile/collection links and advanceTrail unwinds cycles', () => {
+  const warrenHref = '/?table=members&where=%5B%7B%22column%22%3A%22bioguide_id%22%2C%22value%22%3A%22W000817%22%7D%5D&view=profile';
+  const billHref = '/?table=congress_bills&where=%5B%7B%22column%22%3A%22bill_id%22%2C%22value%22%3A%22119-s-1234%22%7D%5D&view=profile';
+  const collectionHref = '/?table=fec_candidate_history&where=%5B%7B%22column%22%3A%22candidate_id%22%2C%22value%22%3A%22S2MA00170%22%7D%5D&view=collection';
+  const explorerHref = '/?table=members&view=records&detail=1';
+
+  assert.equal(search.isProfileOrCollectionHref(warrenHref), true);
+  assert.equal(search.isProfileOrCollectionHref(collectionHref), true);
+  assert.equal(search.isProfileOrCollectionHref(explorerHref), false);
+  assert.equal(search.isProfileOrCollectionHref('https://evil.example/?view=profile'), false);
+  assert.equal(search.isProfileOrCollectionHref('javascript:alert(1)'), false);
+
+  // Round-trip split view URL with query, kind, and open profile.
+  const splitUrl = search.searchUrl('warren', 'members', warrenHref);
+  assert(splitUrl.startsWith('/search/?'));
+  const parsedSplit = search.readSearchLocation(splitUrl.slice('/search/'.length));
+  assert.deepEqual(parsedSplit, { query: 'warren', kind: 'members', open: warrenHref });
+
+  // Direct dashboard URL without query preserves open and omits kind.
+  const soloUrl = search.searchUrl('', 'members', collectionHref);
+  const parsedSolo = search.readSearchLocation(soloUrl.slice('/search/'.length));
+  assert.deepEqual(parsedSolo, { query: '', kind: 'all', open: collectionHref });
+
+  // Non-profile open parameters are rejected safely.
+  assert.equal(search.searchUrl('warren', 'all', explorerHref), '/search/?q=warren');
+  assert.deepEqual(
+    search.readSearchLocation(`?q=warren&open=${encodeURIComponent(explorerHref)}`),
+    { query: 'warren', kind: 'all' },
+  );
+
+  // Breadcrumb drilldown appends and unwinds cycles back to earlier crumbs.
+  const t1 = search.advanceTrail([], { href: warrenHref, label: 'Elizabeth Warren' }, billHref);
+  assert.deepEqual(t1, [{ href: warrenHref, label: 'Elizabeth Warren' }]);
+  const t2 = search.advanceTrail(t1, { href: billHref, label: 'Ultra-Millionaire Tax Act' }, collectionHref);
+  assert.deepEqual(t2, [
+    { href: warrenHref, label: 'Elizabeth Warren' },
+    { href: billHref, label: 'Ultra-Millionaire Tax Act' },
+  ]);
+  // Navigating back to Warren unwinds the trail to empty instead of looping.
+  assert.deepEqual(search.advanceTrail(t2, { href: collectionHref, label: 'S2MA00170' }, warrenHref), []);
+  // Clicking the current dashboard does not mutate the trail.
+  assert.deepEqual(search.advanceTrail(t1, { href: billHref, label: 'Ultra-Millionaire Tax Act' }, billHref), t1);
+});

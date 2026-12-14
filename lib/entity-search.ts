@@ -639,22 +639,49 @@ export function keyHref(table: Dataset | undefined, column: string, value: strin
   return route?.kind === 'profile' ? route.href : undefined;
 }
 
-export type SearchLocation = { query: string; kind: SearchKind | 'all' };
+export type SearchLocation = { query: string; kind: SearchKind | 'all'; open?: string };
+
+export function isProfileOrCollectionHref(href: string | undefined): boolean {
+  if (!href || !href.startsWith('/?')) return false;
+  try {
+    const view = new URL(href, 'https://spicygov.ai').searchParams.get('view');
+    return view === 'profile' || view === 'collection';
+  } catch {
+    return false;
+  }
+}
 
 export function readSearchLocation(search: string): SearchLocation {
   const params = new URLSearchParams(search);
   const query = (params.get('q') ?? '').trim();
   const rawKind = params.get('kind') ?? 'all';
   const kind = kindOrder.includes(rawKind as SearchKind) ? (rawKind as SearchKind) : 'all';
-  return { query, kind };
+  const rawOpen = (params.get('open') ?? '').trim();
+  const open = isProfileOrCollectionHref(rawOpen) ? rawOpen : undefined;
+  return open ? { query, kind, open } : { query, kind };
 }
 
-export function searchUrl(query: string, kind: SearchKind | 'all' = 'all'): string {
+export function searchUrl(query: string, kind: SearchKind | 'all' = 'all', open?: string): string {
   const params = new URLSearchParams();
-  if (query.trim()) params.set('q', query.trim());
-  if (query.trim() && kind !== 'all') params.set('kind', kind);
+  const trimmed = query.trim();
+  if (trimmed) params.set('q', trimmed);
+  if (trimmed && kind !== 'all') params.set('kind', kind);
+  if (open && isProfileOrCollectionHref(open)) params.set('open', open);
   const encoded = params.toString();
   return encoded ? `/search/?${encoded}` : '/search/';
+}
+
+export type TrailCrumb = { href: string; label: string };
+
+/**
+ * Advance the in-pane drilldown trail when navigating from `current` to `targetHref`.
+ * Returning to an earlier crumb unwinds the trail instead of creating loops.
+ */
+export function advanceTrail(trail: TrailCrumb[], current: TrailCrumb, targetHref: string): TrailCrumb[] {
+  if (targetHref === current.href) return trail;
+  const priorIndex = trail.findIndex(item => item.href === targetHref);
+  if (priorIndex >= 0) return trail.slice(0, priorIndex);
+  return [...trail, current];
 }
 
 export type HighlightPart = { text: string; match: boolean };

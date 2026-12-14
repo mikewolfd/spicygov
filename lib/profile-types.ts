@@ -21,6 +21,7 @@ export type ProfilePageProps = {
   onContinue: () => void;
   onStop: () => void;
   onNavigate: NavigateProfile;
+  hideToolbar?: boolean;
 };
 export type ProfileSection = {
   id: string;
