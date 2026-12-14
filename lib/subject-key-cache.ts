@@ -4,7 +4,8 @@ import { NULL_TAG, keyRule } from './profile-key-rules';
 import { filterKey, keyType, rowKey } from './filter-values';
 import { checkMemberCounts, subjectBinding, versionBound } from './reader-binding';
 
-const MAX_ROWS = 500000, MAX_BYTES = 128 * 1024 * 1024;
+export const KEY_MAP_ROWS = 500000;
+const MAX_BYTES = 128 * 1024 * 1024;
 type KeyCache = { binding: string; positions: Map<string, number[]>; estimatedBytes: number };
 let retained: KeyCache | undefined;
 /** Binding of a population already measured over MAX_BYTES; lookups keep bounded continuation without another projection. */
@@ -24,7 +25,7 @@ export async function recordKeyCache(table: Dataset, onProgress: (n: number) => 
   checkMemberCounts(table);
   const names = table.recordIdentity?.columns ?? [];
   const types = names.map(n => table.columns.find(c => c.name === n)?.type ?? '');
-  if (!names.length || new Set(names).size !== names.length || table.rows > MAX_ROWS ||
+  if (!names.length || new Set(names).size !== names.length || table.rows > KEY_MAP_ROWS ||
       !versionBound(table) || !types.every(keyType)) return;
   const binding = JSON.stringify([subjectBinding(table), names]), prior = retained;
   if (oversized === binding) return;
@@ -37,7 +38,7 @@ export async function recordKeyCache(table: Dataset, onProgress: (n: number) => 
   const nullable = keyRule(table.id)?.null;
   const positions = new Map<string, number[]>();
   let position = 0, estimatedBytes = 0;
-  const result = await readColumnBatches(table, names, MAX_ROWS, rows => {
+  const result = await readColumnBatches(table, names, KEY_MAP_ROWS, rows => {
     for (const row of rows) {
       const components = names.map((n, i) => row[n] === null && nullable?.includes(n) ? NULL_TAG : rowKey(row[n], types[i]));
       if (components.every(c => c !== undefined)) {

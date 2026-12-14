@@ -1,14 +1,39 @@
 import type {Dataset,Filter,Row} from './catalog';
-import {readPage,renewTableVersion} from './reader';
-import {recordKeyCache,identityKey} from './subject-key-cache';
+import {identityOrdered,plannedCandidateRows,readPage,renewTableVersion} from './reader';
+import {KEY_MAP_ROWS,recordKeyCache,identityKey} from './subject-key-cache';
 import {subjectBinding,versionBound} from './reader-binding';
 import {allowedKey,legacyCboTable} from './profile-key-rules';
-import {validFilter} from './filter-values';
+import {parquetFilter,validFilter} from './filter-values';
+import {lookupKeyIndex} from './key-index';
 export type LookupResult={status:'found'|'missing'|'ambiguous'|'incomplete';cursor:number;positions:number[];row?:Row};
 let continuation:{request:string;table:Dataset;cursor:number;positions:number[]}|undefined;
 const memo = new Map<string, {status: LookupResult['status']; cursor: number; positions: number[]; bytes: number}>();
 let memoBinding = '', memoBytes = 0;
 const MEMO_BYTES = 1024 * 1024, MEMO_ENTRIES = 128;
+const ORDERED_CANDIDATE_MAX = 131072;
+let ordered: { binding: string; value: boolean } | undefined;
+
+async function orderedByIdentity(table: Dataset, filters: Filter[], binding: string): Promise<boolean> {
+  const identity = table.recordIdentity!.columns;
+  if (table.rows > KEY_MAP_ROWS || table.fecCompatibility) return false;
+  const pruning = parquetFilter(filters, table.columns) as { $and?: unknown[] } | undefined;
+  if (pruning?.$and?.length !== identity.length) return false;
+  if (ordered?.binding !== binding) ordered = { binding, value: await identityOrdered(table, identity) };
+  if (!ordered.value) return false;
+  return (await plannedCandidateRows(table, filters)) <= ORDERED_CANDIDATE_MAX;
+}
+
+function rememberLookup(query: string, result: LookupResult) {
+  const bytes = 256 + query.length * 2;
+  if (bytes > MEMO_BYTES) return;
+  while (memo.size && (memo.size >= MEMO_ENTRIES || memoBytes + bytes > MEMO_BYTES)) {
+    const key = memo.keys().next().value!;
+    memoBytes -= memo.get(key)!.bytes;
+    memo.delete(key);
+  }
+  memo.set(query, { status: result.status, cursor: result.cursor, positions: [...result.positions], bytes });
+  memoBytes += bytes;
+}
 export function completeIdentity(table:Dataset,filters:Filter[]):boolean {
   const identity=table.recordIdentity?.columns;
   return !!identity?.length && new Set(identity).size===identity.length && identity.length===filters.length &&
@@ -66,19 +91,32 @@ export async function locateRecord(table:Dataset,filters:Filter[],cursor=0,previ
     memo.set(query,saved);memoBytes+=saved.bytes;continuation=undefined;
     return result;
   }
-  const cache=cursor===0?await recordKeyCache(bound,onProgress):undefined;
+  if (cursor === 0) {
+    const indexed = await lookupKeyIndex(bound, filters);
+    if (indexed) {
+      continuation = undefined;
+      if (indexed.positions.length === 1) {
+        const result = await locatedDetail(bound, filters, indexed.positions, bound.rows);
+        if (bound.members.length > 1) await renewTableVersion(bound);
+        rememberLookup(query, result);
+        return result;
+      }
+      await renewTableVersion(bound);
+      const result: LookupResult = indexed.positions.length === 0
+        ? { status: 'missing', cursor: bound.rows, positions: [] }
+        : { status: 'ambiguous', cursor: bound.rows, positions: indexed.positions.slice(0, 2) };
+      rememberLookup(query, result);
+      return result;
+    }
+  }
+  const pruned = cursor === 0 && await orderedByIdentity(bound, filters, binding);
+  const cache = cursor === 0 && !pruned ? await recordKeyCache(bound, onProgress) : undefined;
   if(!cache){
     const result=await lookupRecord(bound,filters,cursor,previous,onProgress);
     continuation=result.status==='incomplete'?{request,table:bound,cursor:result.cursor,positions:[...result.positions]}:undefined;
     if(result.status!=='incomplete'){
-      await renewTableVersion(bound);
-      const bytes=256+query.length*2;
-      if(bytes<=MEMO_BYTES){
-        while(memo.size&&(memo.size>=MEMO_ENTRIES||memoBytes+bytes>MEMO_BYTES)){
-          const key=memo.keys().next().value!;memoBytes-=memo.get(key)!.bytes;memo.delete(key);
-        }
-        memo.set(query,{status:result.status,cursor:result.cursor,positions:[...result.positions],bytes});memoBytes+=bytes;
-      }
+      if (!(result.status === 'found' && bound.members.length === 1)) await renewTableVersion(bound);
+      rememberLookup(query, result);
     }
     return result;
   }

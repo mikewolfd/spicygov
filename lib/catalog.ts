@@ -11,6 +11,14 @@ export { DATA_BASE } from './publication-evidence';
 export type Row = Record<string, unknown>;
 export type Filter = { column: string; value: string; values?: string[]; isNull?: true };
 export type Member = { url: string; rows: number; byteSize: number; sha256?: string; etag?: string };
+export type KeyIndexRef = {
+  url: string;
+  byteSize: number;
+  rows: number;
+  sha256: string;
+  etag?: string;
+  columns: string[];
+};
 export type MemberManifestRef = { key: string; sha256: string; byteSize: number };
 export type CoverageInput = { id: string; url: string; rows: number; byteSize: number; sha256: string; etag: string };
 export type RulemakingSnapshot = {
@@ -55,6 +63,7 @@ export type Dataset = {
   joinAudit?: { status: string; reason: string };
   connectionNotes: string[];
   recordIdentity?: import('./metadata').RecordIdentity;
+  keyIndex?: KeyIndexRef;
   group: string;
   family: string;
 };
