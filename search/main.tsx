@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ArrowRight, ArrowUpRight, Search, X } from 'lucide-react';
 import { CopyButton } from '../components/mcp-copy';
-import { count, uniqueTables, type Dataset } from '../lib/catalog';
+import { count, uniqueTables } from '../lib/catalog';
 import { congressTopicIndex } from '../lib/congress-topics';
 import {
   billShortCitation,
@@ -23,9 +23,15 @@ import {
   type SearchKind,
   type SearchLocation,
 } from '../lib/entity-search';
-import { explorerHref, initial, makeHref } from '../lib/explorer-location';
+import { explorerHref } from '../lib/explorer-location';
 import { resolveProfileInput } from '../lib/profile-keys';
 import { requiresCatalogReload } from '../lib/reader';
+import {
+  buildSuggestions,
+  explorerFilterHref,
+  type Suggestion,
+  type TableMap,
+} from '../lib/search-autocomplete';
 import {
   emptyStore,
   loadBillTitleEntries,
@@ -34,8 +40,6 @@ import {
 } from '../lib/search-loader';
 import { useCollection } from '../lib/use-collection';
 import './style.css';
-
-type TableMap = Map<string, Dataset | undefined>;
 
 type ExampleLink = {
   label: string;
@@ -185,12 +189,6 @@ function SimpleLinkCard({
       )}
     </article>
   );
-}
-
-function explorerFilterHref(table: Dataset | undefined, column: string, value: string): string | undefined {
-  if (!table || table.recordsAvailable === false) return undefined;
-  if (!table.columns.some(c => c.name === column)) return undefined;
-  return makeHref({ ...initial, id: table.id, filters: [{ column, value }] });
 }
 
 function DirectMatch({
@@ -447,7 +445,11 @@ function SearchApp() {
   const [retryTick, setRetryTick] = useState(0);
   const [store, setStore] = useState<SearchStore>(emptyStore);
   const [expandedLimit, setExpandedLimit] = useState(25);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const inputRef = useRef<HTMLInputElement>(null);
+  const comboRef = useRef<HTMLDivElement>(null);
+  const deferredDraft = useDeferredValue(draft);
 
   const { tables, publicationsPending, error: catalogError } = useCollection(catalogRetry, true);
   const catalogReady = !publicationsPending && tables.length > 0;
@@ -481,6 +483,19 @@ function SearchApp() {
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  // Close autocomplete dropdown on outside pointer click.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (comboRef.current && !comboRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+        setActiveIndex(-1);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [menuOpen]);
 
   // Load the verified shipped bill-title index once search is active.
   useEffect(() => {
@@ -567,6 +582,8 @@ function SearchApp() {
     }
     setLoc({ query: trimmed, kind: resolvedKind });
     setDraft(trimmed);
+    setMenuOpen(false);
+    setActiveIndex(-1);
     setExpandedLimit(25);
     if (trimmed) setActivated(true);
     if (nextUrl !== currentUrl) window.scrollTo(0, 0);
@@ -575,6 +592,76 @@ function SearchApp() {
   function handleSubmit(event: FormEvent) {
     event.preventDefault();
     navigate(draft, 'all');
+  }
+
+  const autocomplete = useMemo(
+    () =>
+      menuOpen && deferredDraft.trim()
+        ? buildSuggestions(deferredDraft, {
+            store,
+            tableMap,
+            latestCongress: latestIndexedCongress,
+            committeeCodes,
+            limit: 7,
+          })
+        : { items: [] as Suggestion[] },
+    [menuOpen, deferredDraft, store, tableMap, latestIndexedCongress, committeeCodes],
+  );
+
+  const showSearchAllOption = Boolean(
+    menuOpen && draft.trim().length >= 2 && !autocomplete.missingIdNotice && autocomplete.items.length > 0,
+  );
+  const totalOptions = autocomplete.items.length + (showSearchAllOption ? 1 : 0);
+
+  function selectSuggestion(item: Suggestion) {
+    setMenuOpen(false);
+    setActiveIndex(-1);
+    if (item.href) {
+      if (item.external) {
+        window.open(item.href, '_blank', 'noopener,noreferrer');
+      } else {
+        window.location.assign(item.href);
+      }
+      return;
+    }
+    navigate(item.searchQuery, 'all');
+  }
+
+  function handleInputKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'Escape') {
+      if (menuOpen) {
+        event.preventDefault();
+        setMenuOpen(false);
+        setActiveIndex(-1);
+      }
+      return;
+    }
+    if (event.key === 'ArrowDown') {
+      if (!draft.trim()) return;
+      event.preventDefault();
+      if (!menuOpen) {
+        setMenuOpen(true);
+        setActivated(true);
+        setActiveIndex(0);
+      } else if (totalOptions > 0) {
+        setActiveIndex(prev => (prev + 1 >= totalOptions ? -1 : prev + 1));
+      }
+      return;
+    }
+    if (event.key === 'ArrowUp') {
+      if (!menuOpen || totalOptions === 0) return;
+      event.preventDefault();
+      setActiveIndex(prev => (prev <= -1 ? totalOptions - 1 : prev - 1));
+      return;
+    }
+    if (event.key === 'Enter' && menuOpen && activeIndex >= 0 && activeIndex < totalOptions) {
+      event.preventDefault();
+      if (activeIndex < autocomplete.items.length) {
+        selectSuggestion(autocomplete.items[activeIndex]);
+      } else {
+        navigate(draft, 'all');
+      }
+    }
   }
 
   const identifier = useMemo(
@@ -743,37 +830,138 @@ function SearchApp() {
             </>
           )}
 
-          <form className="field" role="search" aria-label="Search dashboards" method="get" action="/search/" onSubmit={handleSubmit}>
-            <Search size={loc.query ? 20 : 22} aria-hidden="true" />
-            <input
-              ref={inputRef}
-              type="search"
-              name="q"
-              value={draft}
-              onChange={e => {
-                setDraft(e.target.value);
-                if (e.target.value.trim()) setActivated(true);
-              }}
-              aria-label="Name, bill number, docket or ID"
-              placeholder="A member, bill, committee, judge, firm or docket ID"
-              autoComplete="off"
-              required
-            />
-            {draft && (
-              <button
-                type="button"
-                className="clear-btn"
-                aria-label="Clear search"
-                onClick={() => {
-                  setDraft('');
-                  inputRef.current?.focus();
+          <div className="search-combo" ref={comboRef}>
+            <form className="field" role="search" aria-label="Search dashboards" method="get" action="/search/" onSubmit={handleSubmit}>
+              <Search size={loc.query ? 20 : 22} aria-hidden="true" />
+              <input
+                ref={inputRef}
+                type="search"
+                name="q"
+                value={draft}
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={Boolean(
+                  menuOpen &&
+                  draft.trim() &&
+                  (autocomplete.items.length > 0 ||
+                    autocomplete.hint ||
+                    autocomplete.missingIdNotice ||
+                    loadingKinds.length > 0),
+                )}
+                aria-controls="search-suggestions"
+                aria-activedescendant={
+                  menuOpen && activeIndex >= 0
+                    ? activeIndex < autocomplete.items.length
+                      ? `opt-${autocomplete.items[activeIndex].id}`
+                      : 'opt-search-all'
+                    : undefined
+                }
+                onFocus={() => {
+                  if (draft.trim()) {
+                    setActivated(true);
+                    setMenuOpen(true);
+                  }
                 }}
-              >
-                <X size={16} aria-hidden="true" />
-              </button>
+                onChange={e => {
+                  const next = e.target.value;
+                  setDraft(next);
+                  setActiveIndex(-1);
+                  if (next.trim()) {
+                    setActivated(true);
+                    setMenuOpen(true);
+                  } else {
+                    setMenuOpen(false);
+                  }
+                }}
+                onKeyDown={handleInputKeyDown}
+                aria-label="Name, bill number, docket or ID"
+                placeholder="A member, bill, committee, judge, firm or docket ID"
+                autoComplete="off"
+                required
+              />
+              {draft && (
+                <button
+                  type="button"
+                  className="clear-btn"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    setDraft('');
+                    setMenuOpen(false);
+                    setActiveIndex(-1);
+                    inputRef.current?.focus();
+                  }}
+                >
+                  <X size={16} aria-hidden="true" />
+                </button>
+              )}
+              <button type="submit">Search</button>
+            </form>
+
+            {menuOpen && draft.trim() && (
+              autocomplete.items.length > 0 ||
+              autocomplete.hint ||
+              autocomplete.missingIdNotice ||
+              loadingKinds.length > 0
+            ) && (
+              <div className="suggest-panel" onMouseDown={e => e.preventDefault()}>
+                {autocomplete.hint && (
+                  <div className="suggest-hint">
+                    <strong>{autocomplete.hint.label}</strong>
+                    <span>Try <code>{autocomplete.hint.example}</code></span>
+                  </div>
+                )}
+                {autocomplete.missingIdNotice && (
+                  <div className="suggest-missing" role="status">
+                    {autocomplete.missingIdNotice}
+                  </div>
+                )}
+                {autocomplete.items.length > 0 && (
+                  <ul id="search-suggestions" className="suggest-list" role="listbox" aria-label="Matching dashboards and citations">
+                    {autocomplete.items.map((item, idx) => (
+                      <li
+                        key={item.id}
+                        id={`opt-${item.id}`}
+                        className="suggest-opt"
+                        role="option"
+                        aria-selected={activeIndex === idx}
+                        onMouseEnter={() => setActiveIndex(idx)}
+                        onClick={() => selectSuggestion(item)}
+                      >
+                        <span className="s-label">
+                          {item.highlight ? <Highlighted text={item.label} query={draft} /> : item.label}
+                        </span>
+                        <span className="s-detail">{item.detail}</span>
+                        <span className="s-kind">
+                          {item.kindLabel}
+                          {item.external ? <ArrowUpRight size={13} aria-hidden="true" /> : <ArrowRight size={13} aria-hidden="true" />}
+                        </span>
+                      </li>
+                    ))}
+                    {showSearchAllOption && (
+                      <li
+                        id="opt-search-all"
+                        className="suggest-opt is-all"
+                        role="option"
+                        aria-selected={activeIndex === autocomplete.items.length}
+                        onMouseEnter={() => setActiveIndex(autocomplete.items.length)}
+                        onClick={() => navigate(draft, 'all')}
+                      >
+                        <span className="s-label">Search all dashboards for “{draft.trim()}”</span>
+                        <span className="s-kind">
+                          All results <ArrowRight size={13} aria-hidden="true" />
+                        </span>
+                      </li>
+                    )}
+                  </ul>
+                )}
+                {autocomplete.items.length === 0 && !autocomplete.missingIdNotice && loadingKinds.length > 0 && (
+                  <p className="suggest-status" role="status">
+                    Loading suggestions…
+                  </p>
+                )}
+              </div>
             )}
-            <button type="submit">Search</button>
-          </form>
+          </div>
 
           {!loc.query ? (
             <p className="tries">
