@@ -60,16 +60,48 @@ record still uses that record's actual sort value as the boundary.
 
 The focused tests are `bill-lookup-harness.test.mjs`,
 `exact-record-lookup.test.mjs`, `fec-compatibility.test.mjs`,
-`navigation-reader.test.mjs`, `reader-cache.test.mjs`, `reader.test.mjs` and
-`worker-lifecycle.test.mjs` under `tests/`. Real Parquet fixtures exercise range
-transport and multipart values. Constructed reader-adapter fixtures cover the
-above-threshold algorithms and count decoded rows without corpus downloads.
-Those constructed counts establish bounded algorithm behavior, not live latency
-or a production performance rate.
+`navigation-reader.test.mjs`, `ordered-lookup.test.mjs`, `reader-cache.test.mjs`,
+`reader.test.mjs` and `worker-lifecycle.test.mjs` under `tests/`. Real Parquet
+fixtures exercise range transport and multipart values. Constructed
+reader-adapter fixtures cover the above-threshold algorithms and count decoded
+rows without corpus downloads. Those constructed counts establish bounded
+algorithm behavior, not live latency or a production performance rate.
+
+## Footer cache, coalesced ranges, ordered tables and key-locator indexes
+
+`lib/reader.ts` caches parsed Parquet footers in a module-level LRU keyed by
+`(member url, strong ETag, byteSize)` up to 8 MiB of serialized footers (128
+entries, skipping footers over 2 MiB) using a 256 KiB initial footer fetch (64
+KiB for key-locator indexes). Because a cached footer makes no network request,
+any code path that finishes with a member without reading a data range issues a
+one-byte conditional `If-Match` confirmation (`file.confirm()`). Concurrent
+range requests within the same microtask on one `remoteFile` handle are
+coalesced across gaps up to 32 KiB (2 MiB max span) while isolating `bytes=0-0`
+version renewals and preserving exact `If-Match` / `Content-Range` checks.
+
+Before building the in-memory `recordKeyCache`, `locateRecord` checks two
+low-cost paths for fully prunable exact identities:
+
+1. **Key-locator index (`lib/key-index.ts`):** When a table has a verified
+   sorted key-locator Parquet index (`keyIndex` or `${DATA_BASE}/key-indexes.v1.json`)
+   whose `spicy_regs.key_index.v1` footer metadata pins the exact ordered target
+   `members` (`sha256`, `rows`, `byteSize`) and `identity`, the worker reads
+   the pruned index page(s) to obtain exact global `__row_pos` position(s).
+   Unique hits jump straight to `locatedDetail` (which re-verifies `If-Match`
+   and exact filter equality on the real table row); missing, ambiguous and
+   multi-member hits renew all target member versions (`missing`/`ambiguous`
+   rely on the verified immutable index content matching the pinned target
+   member SHA-256 digests and physical schema types). Any missing/stale digest
+   or unreadable index falls back transparently.
+2. **Directly ordered tables (`lib/identity-order.ts`):** When every non-empty
+   member footer proves rows are ordered by `identity` (via `sorting_columns`
+   with present `min_value`/`max_value` statistics, or 2+ disjoint leading-key
+   row groups, rejecting deprecated `min`/`max` and lossy `U+FFFD` bounds) and
+   footer-only `parquetScan` leaves at most 131,072 candidate rows,
+   `locateRecord` skips `recordKeyCache` and delegates to `lookupRecord`.
 
 There is one supported in-process locator representation: typed canonical
 composite keys mapped to witnessed physical positions. The comparison harness
 uses that representation directly. Earlier raw bill-key experiment files are
-not inputs to it. The experimental sorted file is not a runtime publication
-input. Bounded scans and heaps remain current-format algorithms for inputs
-outside retention limits.
+not inputs to it. Bounded scans and heaps remain current-format algorithms for
+inputs outside retention limits or without an ordered/indexed fast path.
