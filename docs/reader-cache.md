@@ -89,8 +89,10 @@ low-cost paths for fully prunable exact identities:
    the pruned index page(s) to obtain exact global `__row_pos` position(s).
    Unique hits jump straight to `locatedDetail` (which re-verifies `If-Match`
    and exact filter equality on the real table row); missing, ambiguous and
-   multi-member hits renew all target member versions. Any stale digest or
-   unreadable index falls back transparently.
+   multi-member hits renew all target member versions (`missing`/`ambiguous`
+   rely on the verified immutable index content matching the pinned target
+   member SHA-256 digests and physical schema types). Any missing/stale digest
+   or unreadable index falls back transparently.
 2. **Directly ordered tables (`lib/identity-order.ts`):** When every non-empty
    member footer proves rows are ordered by `identity` (via `sorting_columns`
    with present `min_value`/`max_value` statistics, or 2+ disjoint leading-key

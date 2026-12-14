@@ -23,7 +23,7 @@ const { outputFiles } = await build({
 });
 
 const mod = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`);
-const { footerOrderedBy, locateRecord, readPage, resetKeyIndexCache } = mod;
+const { footerOrderedBy, locateRecord, parseKeyIndexManifest, readPage, resetKeyIndexCache, resolveKeyIndex } = mod;
 
 const FIXTURE_NAMES = [
   'ordered-keys',
@@ -277,6 +277,77 @@ try {
     changed = 'empty';
     await assert.rejects(readPage({ table, columns: ['id'], filters: [], cursor: 0, limit: 10 }), /identity could not be checked/);
     changed = '';
+  });
+
+  await test('key-index security/integrity guards: missing member sha256, digest-path mismatch, HEAD pin, index 412 fallback, and schema mismatch', async () => {
+    resetKeyIndexCache();
+    const idx = files['unsorted-multipart.key_index'];
+    const validSha = idx.sha256;
+    const validKey = `key-indexes/v1/${validSha.slice(7)}.parquet`;
+    const memberBindings = [
+      { sha256: files['unsorted-multipart-0'].sha256, rows: files['unsorted-multipart-0'].rows, byteSize: files['unsorted-multipart-0'].buf.length },
+      { sha256: files['unsorted-multipart-1'].sha256, rows: files['unsorted-multipart-1'].rows, byteSize: files['unsorted-multipart-1'].buf.length },
+    ];
+
+    // Digest-path mismatch is rejected by parseKeyIndexManifest.
+    const badManifest = parseKeyIndexManifest({
+      format: 'spicy-regs-key-indexes',
+      version: 1,
+      tables: {
+        bad: { key: `key-indexes/v1/${'a'.repeat(64)}.parquet`, sha256: validSha, byteSize: idx.buf.length, rows: idx.rows, identity: ['id'], members: memberBindings },
+        good: { key: validKey, sha256: validSha, byteSize: idx.buf.length, rows: idx.rows, identity: ['id'], members: memberBindings },
+      },
+    });
+    assert.equal(badManifest.tables.bad, undefined);
+    assert.ok(badManifest.tables.good);
+
+    // Missing member.sha256 must decline keyIndex and fall back cleanly.
+    const noShaTable = {
+      id: 'multipart-indexed',
+      rows: idx.rows,
+      publicationIdentity: 'multipart-no-sha',
+      columns: [{ name: 'id', type: 'VARCHAR' }, { name: 'payload', type: 'VARCHAR' }],
+      members: [memberFor('unsorted-multipart-0', { sha256: undefined }), memberFor('unsorted-multipart-1')],
+      recordIdentity: { columns: ['id'], basis: 'declared_main_key', uniqueness: 'unknown' },
+      keyIndex: { url: `${base}/unsorted-multipart.key_index`, byteSize: idx.buf.length, rows: idx.rows, sha256: validSha, columns: ['id'] },
+    };
+    assert.equal(await resolveKeyIndex(noShaTable), undefined);
+    reqLog = [];
+    const noShaHit = await locateRecord(noShaTable, [{ column: 'id', value: 'rec-0001-hi' }]);
+    assert.equal(noShaHit.status, 'found');
+    assert.ok(!reqLog.some(r => r.name === 'unsorted-multipart.key_index'));
+
+    // Unpinned keyIndex (no etag) pins via HEAD, and a 412 on the index falls back seamlessly!
+    const headPinnedTable = {
+      ...noShaTable,
+      publicationIdentity: 'multipart-head-pin',
+      members: [memberFor('unsorted-multipart-0'), memberFor('unsorted-multipart-1')],
+      keyIndex: { url: `${base}/unsorted-multipart.key_index`, byteSize: idx.buf.length, rows: idx.rows, sha256: validSha, columns: ['id'] },
+    };
+    reqLog = [];
+    const headHit = await locateRecord(headPinnedTable, [{ column: 'id', value: 'rec-0001-hi' }]);
+    assert.equal(headHit.status, 'found');
+    assert.ok(reqLog.some(r => r.method === 'HEAD' && r.name === 'unsorted-multipart.key_index'));
+
+    // Simulate index ETag changing (412 on index read) -> falls back to target table cleanly.
+    changed = 'unsorted-multipart.key_index';
+    const fallback412 = await locateRecord(
+      { ...headPinnedTable, publicationIdentity: 'multipart-idx-412' },
+      [{ column: 'id', value: 'rec-9998-hi' }],
+    );
+    changed = '';
+    assert.equal(fallback412.status, 'found');
+    assert.equal(fallback412.row.payload, 'm1-swap-250');
+
+    // Schema type mismatch (table declares INTEGER while index has VARCHAR) declines index cleanly.
+    const wrongTypeTable = {
+      ...headPinnedTable,
+      publicationIdentity: 'multipart-wrong-type',
+      columns: [{ name: 'id', type: 'INTEGER' }, { name: 'payload', type: 'VARCHAR' }],
+      keyIndex: { ...headPinnedTable.keyIndex, etag: '"unsorted-multipart.key_index"' },
+    };
+    const { lookupKeyIndex } = mod;
+    assert.equal(await lookupKeyIndex(wrongTypeTable, [{ column: 'id', value: '123' }]), undefined);
   });
 } finally {
   server.closeAllConnections();

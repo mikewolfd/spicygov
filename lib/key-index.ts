@@ -58,12 +58,12 @@ function membersMatchBindings(members: readonly Member[], bindings: readonly Key
   for (let i = 0; i < members.length; i++) {
     const member = members[i], binding = bindings[i];
     if (member.rows !== binding.rows || member.byteSize !== binding.byteSize) return false;
-    if (member.sha256 !== undefined && member.sha256 !== binding.sha256) return false;
+    if (!member.sha256 || member.sha256 !== binding.sha256) return false;
   }
   return true;
 }
 
-function parseManifest(raw: unknown): KeyIndexManifest | null {
+export function parseKeyIndexManifest(raw: unknown): KeyIndexManifest | null {
   if (!isObject(raw) || raw.format !== 'spicy-regs-key-indexes' || raw.version !== 1 || !isObject(raw.tables)) {
     return null;
   }
@@ -71,8 +71,10 @@ function parseManifest(raw: unknown): KeyIndexManifest | null {
   for (const [id, entry] of Object.entries(raw.tables)) {
     if (
       !isObject(entry)
-      || typeof entry.key !== 'string' || !SAFE_INDEX_PATH.test(entry.key)
       || typeof entry.sha256 !== 'string' || !SHA256_DIGEST.test(entry.sha256)
+      || typeof entry.key !== 'string'
+      || !SAFE_INDEX_PATH.test(entry.key)
+      || entry.key !== `key-indexes/v1/${entry.sha256.slice(7)}.parquet`
       || typeof entry.byteSize !== 'number' || !Number.isSafeInteger(entry.byteSize) || entry.byteSize <= 0
       || typeof entry.rows !== 'number' || !Number.isSafeInteger(entry.rows) || entry.rows <= 0
       || !Array.isArray(entry.identity) || !entry.identity.length || !entry.identity.every(c => typeof c === 'string')
@@ -90,37 +92,52 @@ function parseManifest(raw: unknown): KeyIndexManifest | null {
   return { tables };
 }
 
-async function loadKeyIndexManifest(dataBase = DATA_BASE): Promise<KeyIndexManifest | null> {
-  if (manifestBase !== dataBase) {
+async function loadKeyIndexManifest(dataBase = DATA_BASE, forceRefresh = false): Promise<KeyIndexManifest | null> {
+  if (manifestBase !== dataBase || forceRefresh) {
     manifestBase = dataBase;
     manifestPromise = undefined;
   }
   if (!manifestPromise) {
-    manifestPromise = fetch(`${dataBase}/key-indexes.v1.json`, { cache: 'no-store' })
-      .then(async response => (response.ok ? parseManifest(await response.json()) : null))
-      .catch(() => null);
+    const pending = fetch(`${dataBase}/key-indexes.v1.json`, { cache: 'no-store' })
+      .then(async response => {
+        if (response.status === 404) return null;
+        if (!response.ok) {
+          if (manifestPromise === pending) manifestPromise = undefined;
+          return null;
+        }
+        return parseKeyIndexManifest(await response.json());
+      })
+      .catch(() => {
+        if (manifestPromise === pending) manifestPromise = undefined;
+        return null;
+      });
+    manifestPromise = pending;
   }
   return manifestPromise;
 }
 
 /** Resolve a verified KeyIndexRef for `table` if explicitly attached or published in key-indexes.v1.json. */
-export async function resolveKeyIndex(table: Dataset): Promise<KeyIndexRef | undefined> {
+export async function resolveKeyIndex(table: Dataset, dataBase = DATA_BASE): Promise<KeyIndexRef | undefined> {
   const identity = table.recordIdentity?.columns;
   if (!identity?.length || !table.rows || !table.members.length) return undefined;
+  if (!table.members.every(m => typeof m.sha256 === 'string' && SHA256_DIGEST.test(m.sha256))) return undefined;
   if (table.keyIndex) {
     const ref = table.keyIndex;
     if (ref.rows === table.rows && ref.byteSize > 0 && sameStrings(ref.columns, identity)) return ref;
     return undefined;
   }
-  if (!table.members.every(m => m.url.startsWith(`${DATA_BASE}/`) && typeof m.sha256 === 'string')) {
-    return undefined;
+  if (!table.members.every(m => m.url.startsWith(`${dataBase}/`))) return undefined;
+  let manifest = await loadKeyIndexManifest(dataBase);
+  let entry = manifest?.tables[table.id];
+  // If a cached manifest holds an older binding after a catalog reload, refresh once.
+  if (entry && (!membersMatchBindings(table.members, entry.members) || entry.rows !== table.rows)) {
+    manifest = await loadKeyIndexManifest(dataBase, true);
+    entry = manifest?.tables[table.id];
   }
-  const manifest = await loadKeyIndexManifest(DATA_BASE);
-  const entry = manifest?.tables[table.id];
   if (!entry || entry.rows !== table.rows || !sameStrings(entry.identity, identity)) return undefined;
   if (!membersMatchBindings(table.members, entry.members)) return undefined;
   return {
-    url: `${DATA_BASE}/${entry.key}`,
+    url: `${dataBase}/${entry.key}`,
     byteSize: entry.byteSize,
     rows: entry.rows,
     sha256: entry.sha256,
@@ -128,9 +145,37 @@ export async function resolveKeyIndex(table: Dataset): Promise<KeyIndexRef | und
   };
 }
 
+function schemaTypeMatches(element: FileMetaData['schema'][number] | undefined, declaredType: string): boolean {
+  if (!element || element.num_children) return false;
+  const type = declaredType.toUpperCase();
+  if (type === 'VARCHAR' || type === 'STRING') {
+    return element.type === 'BYTE_ARRAY' && (element.converted_type === 'UTF8' || element.logical_type?.type === 'STRING');
+  }
+  if (type === 'BIGINT') return element.type === 'INT64';
+  if (type === 'INTEGER' || type === 'SMALLINT' || type === 'TINYINT') return element.type === 'INT32';
+  if (type === 'DATE') return element.type === 'INT32' && (element.converted_type === 'DATE' || element.logical_type?.type === 'DATE');
+  if (type === 'BOOLEAN') return element.type === 'BOOLEAN';
+  if (type === 'DOUBLE') return element.type === 'DOUBLE';
+  if (type === 'FLOAT' || type === 'REAL') return element.type === 'FLOAT';
+  return false;
+}
+
 function verifyIndexFooter(metadata: FileMetaData, table: Dataset, identity: string[]): boolean {
   if (Number(metadata.num_rows) !== table.rows) return false;
   if (!footerOrderedBy(metadata, identity)) return false;
+  const root = metadata.schema?.[0];
+  if (!root || root.num_children !== identity.length + 1) return false;
+  const fields = metadata.schema.slice(1);
+  if (fields.length !== identity.length + 1) return false;
+  for (let i = 0; i < identity.length; i++) {
+    const field = fields[i];
+    const tableCol = table.columns.find(c => c.name === identity[i]);
+    if (!tableCol || field.name !== identity[i] || !schemaTypeMatches(field, tableCol.type)) return false;
+  }
+  const posField = fields[identity.length];
+  if (!posField || posField.name !== KEY_INDEX_ROW_POS || posField.type !== 'INT64' || posField.repetition_type === 'REPEATED') {
+    return false;
+  }
   const kv = metadata.key_value_metadata?.find(entry => entry.key === KEY_INDEX_FOOTER_KEY)?.value;
   if (!kv) return false;
   let parsed: unknown;
