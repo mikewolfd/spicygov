@@ -26,9 +26,6 @@ function Pepper() {
 }
 
 const relatedTables = [
-  { id: 'state-actions', label: 'Virginia regulatory actions' },
-  { id: 'state-stages', label: 'Virginia rulemaking stages' },
-  { id: 'state-comments', label: 'Public comments in Virginia' },
   { id: 'state-program-approvals', label: 'Federal rules and proposals for state programs' },
   { id: 'docket-daily-comment-volume', label: 'Comments posted each day by federal docket' },
 ];

@@ -13,7 +13,7 @@ const loaded = { exports: {} };
 new Function('require', 'module', 'exports', outputFiles[0].text)(createRequire(import.meta.url), loaded, loaded.exports);
 const { explorerLinkParams, isExplorerLink, render } = loaded.exports;
 
-test('the homepage keeps both connectors and links each SpicyRegs label to its current table', () => {
+test('the homepage keeps both connectors and links only the two federal SpicyRegs tables', () => {
   const connectors = render().match(/<section id="connectors".*?<\/section>/s)?.[0];
   assert.ok(connectors?.includes('href="https://spicy-regs.dev/about"'));
   assert.ok(connectors.includes('href="https://civictechdc.github.io/congressional-tech/archive/"'));
@@ -21,9 +21,6 @@ test('the homepage keeps both connectors and links each SpicyRegs label to its c
   assert.ok(nav, 'SpicyRegs table links must be in the initial HTML');
   const links = [...nav.matchAll(/<a [^>]*href="([^"]+)"[^>]*>([^<]+)/g)];
   const expected = [
-    ['Virginia regulatory actions', 'state-actions'],
-    ['Virginia rulemaking stages', 'state-stages'],
-    ['Public comments in Virginia', 'state-comments'],
     ['Federal rules and proposals for state programs', 'state-program-approvals'],
     ['Comments posted each day by federal docket', 'docket-daily-comment-volume'],
   ];
