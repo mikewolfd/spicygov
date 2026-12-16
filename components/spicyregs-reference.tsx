@@ -71,7 +71,7 @@ function ReferenceRows({ table }: { table: ReferenceTable }) {
     </div>}
     <a className="inline-flex items-center gap-1 text-primary underline underline-offset-4"
       href={sourceLink(table, version)} target="_blank" rel="noopener noreferrer">
-      View source in DDK <ExternalLink size={14} aria-hidden="true" />
+      Open live table in DDK <ExternalLink size={14} aria-hidden="true" />
     </a>
   </>;
 }
