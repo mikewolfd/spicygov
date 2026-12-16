@@ -1,13 +1,35 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import { build } from 'esbuild';
 import { explorerLinkScript, homeAssets, prerenderIndex } from '../scripts/prerender-home.mjs';
 
 const { outputFiles } = await build({
-  stdin: { contents: "export { explorerLinkParams, isExplorerLink } from './lib/explorer-location';", resolveDir: process.cwd() },
-  bundle: true, platform: 'node', format: 'esm', write: false,
+  stdin: { contents: "export * from './app/home-render'; export { isExplorerLink } from './lib/explorer-location';", resolveDir: process.cwd() },
+  bundle: true, platform: 'node', format: 'cjs', write: false, packages: 'external',
+  loader: { '.webp': 'empty', '.css': 'empty' }, external: ['./home-data'],
 });
-const { explorerLinkParams, isExplorerLink } = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'));
+const loaded = { exports: {} };
+new Function('require', 'module', 'exports', outputFiles[0].text)(createRequire(import.meta.url), loaded, loaded.exports);
+const { explorerLinkParams, isExplorerLink, render } = loaded.exports;
+
+test('the homepage keeps both connectors and links each SpicyRegs label to its current table', () => {
+  const connectors = render().match(/<section id="connectors".*?<\/section>/s)?.[0];
+  assert.ok(connectors?.includes('href="https://spicy-regs.dev/about"'));
+  assert.ok(connectors.includes('href="https://civictechdc.github.io/congressional-tech/archive/"'));
+  const nav = connectors.match(/<nav\b.*?<\/nav>/s)?.[0];
+  assert.ok(nav, 'SpicyRegs table links must be in the initial HTML');
+  const links = [...nav.matchAll(/<a [^>]*href="([^"]+)"[^>]*>([^<]+)/g)];
+  const expected = [
+    ['Virginia regulatory actions', 'state-actions'],
+    ['Virginia rulemaking stages', 'state-stages'],
+    ['Public comments in Virginia', 'state-comments'],
+    ['Federal rules and proposals for state programs', 'state-program-approvals'],
+    ['Daily comment counts by federal docket', 'docket-daily-comment-volume'],
+  ];
+  assert.deepEqual(links.map(([, href, label]) => [label.trim(), href.replaceAll('&amp;', '&')]),
+    expected.map(([label, id]) => [label, `https://ddk.spicygov.ai/?catalog=spicyregs&dataset=urn%3Addk%3Adataset%3A${id}&tab=Data`]));
+});
 
 const shell = `<!doctype html>
 <html lang="en">

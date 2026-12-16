@@ -29,7 +29,6 @@ main {
   align-items: center;
   gap: 8px;
 }
-.connector-links a:hover { text-decoration: none; }
 
 .intro {
   display: grid;
@@ -119,8 +118,8 @@ main button:where(:hover) { background: var(--ink); }
 
 #connectors { padding-block: 36px 48px; }
 #connector-title, .find-data h2 { font: normal 34px/1.2 var(--serif); letter-spacing: -.035em; }
-.connector-links { display: grid; grid-template-columns: repeat(2, 1fr); gap: 22px; margin-top: 20px; }
-.connector-links a {
+.connector-links { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px 5%; margin-top: 20px; }
+.connector-links > a {
   display: flex;
   gap: 20px;
   align-items: flex-start;
@@ -129,13 +128,28 @@ main button:where(:hover) { background: var(--ink); }
   background: white;
   border: 1px solid var(--line);
 }
-.connector-links a:hover { border-color: var(--green); }
-.connector-links a > svg { color: var(--green); width: 21px; margin-left: auto; }
+.connector-links > a:hover { border-color: var(--green); text-decoration: none; }
+.connector-links > a > svg { color: var(--green); width: 21px; margin-left: auto; }
 .connector-links span { display: grid; place-items: center; flex: none; width: 58px; height: 58px; border-radius: 50%; }
 .pepper { background: #ffede1; color: #b83e21; }
 .congress { background: #e3efdf; color: var(--green); }
 h3 { font-size: 21px; letter-spacing: -.03em; line-height: 1.25; }
-.connector-links p { color: var(--secondary); line-height: 1.55; margin-top: 7px; max-width: 390px; }
+.connector-links > a p { color: var(--secondary); line-height: 1.55; margin-top: 7px; max-width: 390px; }
+.related-data { grid-area: 1 / 2 / 3 / 3; align-self: center; }
+.related-data p { margin: 5px 0 14px; font-size: 15px; color: var(--secondary); }
+.related-data a {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding-block: 10px;
+  border-top: 1px solid var(--line);
+  color: var(--green);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+}
 
 .browser-access { margin-top: 20px; }
 .find-data {
@@ -274,7 +288,7 @@ body:has(.reading-panel[open]) { overflow: hidden; }
   main { width: 92%; }
   .intro { grid-template-columns: 52% 48%; }
   .example h2 { font-size: 23px; }
-  .connector-links a { padding: 20px; gap: 14px; }
+  .connector-links > a { padding: 20px; gap: 14px; }
   code { font-size: 13px; }
   main button { min-width: 100px; padding: 0 10px; }
 }
@@ -293,6 +307,7 @@ body:has(.reading-panel[open]) { overflow: hidden; }
   #connectors { padding-block: 28px 34px; }
   #connector-title, .find-data h2 { font-size: 30px; }
   .connector-links { grid-template-columns: 1fr; gap: 14px; }
+  .related-data { grid-area: auto; margin: 10px 18px; }
   .connector-links span { width: 44px; height: 44px; }
   .connector-links span svg { width: 24px; }
 }
@@ -315,11 +330,12 @@ body:has(.reading-panel[open]) { overflow: hidden; }
   code { font-size: clamp(11px, 3.1vw, 14px); }
   .help { font-size: 13px; }
   main button { font-size: 13px; min-width: 90px; gap: 5px; }
-  .connector-links a { position: relative; display: block; padding: 18px; }
+  .connector-links > a { position: relative; display: block; padding: 18px; }
   .connector-links span { float: left; margin-right: 12px; }
-  h3 { display: flex; align-items: center; min-height: 44px; margin-right: 18px; font-size: 18px; }
-  .connector-links a > svg { position: absolute; top: 28px; right: 14px; }
-  .connector-links p { font-size: 15px; margin-top: 12px; }
+  h3 { font-size: 18px; }
+  .connector-links > a h3 { display: flex; align-items: center; min-height: 44px; margin-right: 18px; }
+  .connector-links > a > svg { position: absolute; top: 28px; right: 14px; }
+  .connector-links > a p { font-size: 15px; margin-top: 12px; }
 }
 
 @media (max-width: 365px) {

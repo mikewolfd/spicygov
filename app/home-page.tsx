@@ -25,6 +25,27 @@ function Pepper() {
   </svg>;
 }
 
+const relatedTables = [
+  { id: 'state-actions', label: 'Virginia regulatory actions' },
+  { id: 'state-stages', label: 'Virginia rulemaking stages' },
+  { id: 'state-comments', label: 'Public comments in Virginia' },
+  { id: 'state-program-approvals', label: 'Federal rules and proposals for state programs' },
+  { id: 'docket-daily-comment-volume', label: 'Daily comment counts by federal docket' },
+];
+
+function RelatedData() {
+  return <nav className="related-data" aria-labelledby="related-title">
+    <h3 id="related-title">Browse SpicyRegs tables</h3>
+    <p>Each link opens in a new tab.</p>
+    {relatedTables.map(({ id, label }) => {
+      const query = new URLSearchParams({ catalog: 'spicyregs', dataset: `urn:ddk:dataset:${id}`, tab: 'Data' });
+      return <a key={id} href={`https://ddk.spicygov.ai/?${query}`} target="_blank" rel="noopener noreferrer">
+        {label} <ArrowUpRight size={17} aria-hidden="true" />
+      </a>;
+    })}
+  </nav>;
+}
+
 function Connectors() {
   return <section id="connectors" aria-labelledby="connector-title">
     <h2 id="connector-title">Follow an issue further</h2>
@@ -37,6 +58,7 @@ function Connectors() {
         </div>
         <ArrowUpRight aria-hidden="true" />
       </a>
+      <RelatedData />
       <a href="https://civictechdc.github.io/congressional-tech/archive/" target="_blank" rel="noopener noreferrer">
         <span className="congress"><Landmark size={29} strokeWidth={1.6} aria-hidden="true" /></span>
         <div>
