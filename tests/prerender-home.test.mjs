@@ -25,7 +25,7 @@ test('the homepage keeps both connectors and links each SpicyRegs label to its c
     ['Virginia rulemaking stages', 'state-stages'],
     ['Public comments in Virginia', 'state-comments'],
     ['Federal rules and proposals for state programs', 'state-program-approvals'],
-    ['Daily comment counts by federal docket', 'docket-daily-comment-volume'],
+    ['Comments posted each day by federal docket', 'docket-daily-comment-volume'],
   ];
   assert.deepEqual(links.map(([, href, label]) => [label.trim(), href.replaceAll('&amp;', '&')]),
     expected.map(([label, id]) => [label, `https://ddk.spicygov.ai/?catalog=spicyregs&dataset=urn%3Addk%3Adataset%3A${id}&tab=Data`]));

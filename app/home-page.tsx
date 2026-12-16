@@ -30,7 +30,7 @@ const relatedTables = [
   { id: 'state-stages', label: 'Virginia rulemaking stages' },
   { id: 'state-comments', label: 'Public comments in Virginia' },
   { id: 'state-program-approvals', label: 'Federal rules and proposals for state programs' },
-  { id: 'docket-daily-comment-volume', label: 'Daily comment counts by federal docket' },
+  { id: 'docket-daily-comment-volume', label: 'Comments posted each day by federal docket' },
 ];
 
 function RelatedData() {
