@@ -22,7 +22,6 @@ import { LOBBYING_TABLES, LOBBYING_BODY_NAVIGATION_ID } from '../lib/lobbying-na
 import { connectionCountStatus } from '../lib/connection-counts';
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import {
-  Database,
   Search,
   Table2,
   Network,
@@ -42,6 +41,7 @@ import {
   ArrowUpDown,
 } from "lucide-react";
 import { useCollection } from "@/lib/use-collection";
+import { SpicyRegsReference } from "@/components/spicyregs-reference";
 import { SharedBrowse } from "@/components/shared-browse";
 import { TableProvenance } from "@/components/table-provenance";
 import { createExplorerOpenHandler, useExplorerTools } from "@/lib/webmcp";
@@ -962,9 +962,7 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
           <p className="small-empty">No datasets match “{search}”.</p>
         )}
       </div>
-      <div className="sidebar-foot">
-        <Database size={15} /> Straight from the source.
-      </div>
+      <SpicyRegsReference />
     </>
   );
   // One header note replaces a "Not checked" pill and sentence on every card.

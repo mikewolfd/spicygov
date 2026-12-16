@@ -644,6 +644,8 @@ export function defaultColumns(table: Dataset): string[] {
     fr_docket_links: ['document_number','publication_date','docket_source_ordinal','docket_id','link_source','title'],
     public_activity_events: ['bill_id','event_type','subject_id','occurred_at','title'],
     comments_index: ['agency_code','docket_id','year','month','row_count'],
+    docket_daily_comment_volume: ['docket_id','agency_code','day','comment_count'],
+    state_program_approvals: ['jurisdiction','publication_date','document_type','title','action','document_number','citation_status'],
     sec_issuer_sources: ['cik','kind','continuation','observed_at'],
     bill_committee_activities: ['bill_id','system_code','activity_name','activity_date','occurrence'],
     treaties: ['congress_received','number','suffix','update_date','short_title','source_revision_sha256'],

@@ -71,7 +71,11 @@ for name,kind in [('wrong-type',pa.int64()),('wrong-nullability',None)]:
     output[name]={'body':base64.b64encode(stream.getvalue()).decode(),'rows':1}
 
 def encode_custom(rows_in, drop=(), extra_fields=()):
+    # Build the same legacy layout with the pinned writer and its newer slim default.
     base_schema=schema(generation,'fixture','active')
+    if 'content_key' not in base_schema.names:
+        base_schema=schema(generation,'fixture','active',
+            include_keys=('content_key','receipt_key','original_receipt_key'),include_encodings=False)
     fields_out=[]
     for field in base_schema:
         if field.name in drop:
@@ -96,10 +100,10 @@ second_raw_orig=dict(second,original_receipt_key='objects/sha256/44/'+'4'*64)
 retained_row=dict(base,alias_id='file:'+'3'*64,receipt_key='objects/sha256/33/'+'3'*64,receipt_kind='retained-manifest')
 missing_row=dict(base,alias_id='file:'+'4'*64,availability='missing',content_key=None,stored_bytes=None)
 slim_legacy_rows=[base,uncompressed,second_raw_orig,retained_row,missing_row]
-put('slim-reference-legacy',slim_legacy_rows)
+output['slim-reference-legacy']=encode_custom(slim_legacy_rows)
 output['slim-omitted-keys']=encode_custom(slim_legacy_rows,drop=('content_key','receipt_key','original_receipt_key'))
 equal_gz_row=dict(base,alias_id='file:'+'5'*64,stored_bytes=10,content_key='objects/sha256/22/'+'2'*64+'.gz')
-put('slim-encoding-reference-legacy',[equal_gz_row,second])
+output['slim-encoding-reference-legacy']=encode_custom([equal_gz_row,second])
 output['slim-with-encodings']=encode_custom(
     [dict(equal_gz_row,content_encoding='gzip',original_receipt_encoding=None),
      dict(second,content_encoding='gzip',original_receipt_encoding='gzip')],
