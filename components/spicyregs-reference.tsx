@@ -7,6 +7,15 @@ import {
   readReferencePage, referenceTables, sourceLink, type ReferencePage, type ReferenceTable, type ReferenceVersion,
 } from '../lib/spicyregs-reference';
 
+function displayValue(field: string, value: string) {
+  if (value === '—') return value;
+  if (field === 'baseline' || field === 'ratio') {
+    const rounded = Number(value).toLocaleString('en-US', { maximumFractionDigits: 2 });
+    return field === 'ratio' ? rounded + '×' : rounded;
+  }
+  return field.endsWith('_count') || field === 'recent_30d' ? BigInt(value).toLocaleString('en-US') : value;
+}
+
 type Request = { cursors: string[]; version?: ReferenceVersion };
 
 function ReferenceRows({ table }: { table: ReferenceTable }) {
@@ -39,15 +48,17 @@ function ReferenceRows({ table }: { table: ReferenceTable }) {
   if (!page) return <p role="status">Reading {table.label.toLowerCase()} from SpicyRegs…</p>;
 
   const { version, rows, nextCursor } = page;
+  const fields = Object.keys(table.fields);
   return <>
-    {rows.length ? <div className="overflow-auto rounded-lg border bg-white" tabIndex={0} role="region" aria-label={table.label}>
-      <table className="w-full whitespace-nowrap text-left text-sm tabular-nums">
+    {rows.length ? <div className="overflow-auto rounded-lg border border-[var(--border)] bg-white" tabIndex={0} role="region" aria-label={table.label}>
+      <table className="w-full text-right text-xs tabular-nums sm:text-sm">
         <caption className="sr-only">{table.label} from SpicyRegs</caption>
         <thead className="bg-secondary"><tr>
-          {Object.values(table.fields).map(name => <th className="px-4 py-3 font-medium" scope="col" key={name}>{name}</th>)}
+          {Object.values(table.fields).map(name => <th className="px-2 py-3 font-medium first:text-left sm:px-4" scope="col" key={name}>{name}</th>)}
         </tr></thead>
-        <tbody>{rows.map((row, index) => <tr className="border-t" key={index}>
-          {row.map((value, column) => <td className="px-4 py-3" key={column}>{value}</td>)}
+        <tbody>{rows.map((row, index) => <tr className="border-t border-[var(--border)]" key={index}>
+          {row.map((value, column) => <td className="whitespace-nowrap px-2 py-3 first:text-left sm:px-4"
+            key={column} title={value}>{displayValue(fields[column], value)}</td>)}
         </tr>)}</tbody>
       </table>
     </div> : <p role="status">{cursors.length ? 'No more rows in SpicyRegs.' : 'SpicyRegs reports no rows for this table.'}</p>}
@@ -82,14 +93,14 @@ function Picker() {
 
 export function SpicyRegsReference() {
   return <Sheet>
-    <SheetTrigger className="sidebar-foot text-primary hover:underline">
+    <SheetTrigger className="sidebar-foot hover:underline">
       <Table2 size={16} aria-hidden="true" /> SpicyRegs reference tables
     </SheetTrigger>
     <SheetContent className="w-full overflow-y-auto sm:max-w-3xl">
       <SheetHeader className="px-5 pt-8 pr-10">
         <SheetTitle className="font-serif text-2xl">SpicyRegs reference tables</SheetTitle>
         <SheetDescription>
-          These live counts come from Civic Tech DC’s SpicyRegs. SpicyGov keeps its own counts separately.
+          Browse live counts from Civic Tech DC’s SpicyRegs. These figures stay separate from SpicyGov totals.
         </SheetDescription>
       </SheetHeader>
       <Picker />

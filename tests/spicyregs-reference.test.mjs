@@ -10,6 +10,7 @@ const binding = {
   datasetId: 'urn:ddk:dataset:agency-stats', versionId: 'version', representationId: 'parquet', releaseId: 'release',
 };
 const result = {
+  release: { id: binding.releaseId, membership: 'complete', selected: true }, fileVersion: 'd'.repeat(64),
   binding, catalogId: 'spicyregs', catalogSha256: 'a'.repeat(64), sourceMode: 'live_external', transport: 'ddk-exact-json-v1',
   status: 'ok', hasMore: true, nextCursor: 'opaque+/=', outcome: 'more', returned: 1, columns: Object.keys(table.fields),
   rows: [{ agency_code: 'EPA', comment_count: { $number: '9007199254740993' }, document_count: { $number: '16' }, docket_count: null }],
@@ -41,14 +42,27 @@ test('continuations carry the original catalog and stop if the release or file c
   const params = new URL(fetch.mock.calls[1].arguments[0]).searchParams;
   assert.equal(params.get('cursor'), result.nextCursor);
   assert.equal(params.get('catalogSha256'), result.catalogSha256);
+  assert.equal(params.get('fileVersion'), result.fileVersion);
+  await readReferencePage(table, signal, page.version);
+  const first = new URL(fetch.mock.calls[2].arguments[0]).searchParams;
+  assert.equal(first.get('fileVersion'), result.fileVersion);
+  assert.equal(first.has('cursor'), false);
+  const complete = response;
   for (const key of ['versionId', 'representationId', 'releaseId']) {
-    response = { ...response, binding: { ...binding, [key]: 'changed' } };
+    const updated = { ...binding, [key]: 'changed' };
+    response = { ...complete, binding: updated, release: { ...result.release, id: updated.releaseId } };
     await assert.rejects(next(), /changed/);
   }
-  response = { ...response, binding, catalogSha256: 'b'.repeat(64) };
+  response = { ...complete, fileVersion: 'c'.repeat(64) };
   await assert.rejects(next(), /changed/);
-  fetch.mock.mockImplementation(() => new Response(null, { status: 409 }));
+  response = { ...complete, catalogSha256: 'b'.repeat(64) };
   await assert.rejects(next(), /changed/);
+  for (const code of ['catalog_mismatch', 'file_version_mismatch', 'upstream_mutated']) {
+    fetch.mock.mockImplementation(() => Response.json({ error: { code } }, { status: 409 }));
+    await assert.rejects(next(), /changed/);
+  }
+  fetch.mock.mockImplementation(() => Response.json({ error: { code: 'read_failed' } }, { status: 409 }));
+  await assert.rejects(next(), /could not load/);
 });
 
 test('only an explicit empty result means no rows', async t => {
@@ -60,6 +74,9 @@ test('only an explicit empty result means no rows', async t => {
     { ...empty, status: 'unknown' }, { ...empty, outcome: 'incomplete' }, { ...empty, hasMore: true },
     { ...result, sourceMode: 'local' }, { ...result, binding: { ...binding, datasetId: 'other' } },
     { ...result, catalogId: 'other' }, { ...result, columns: [] }, { ...result, rows: [{}] },
+    { ...result, rows: [{ ...result.rows[0], docket_count: 'not a count' }] },
+    { ...result, binding: { ...binding, representationId: 123 } }, { ...result, fileVersion: null },
+    { ...result, release: { ...result.release, id: 'other' } }, { ...result, release: { ...result.release, selected: false } },
     { ...result, nextCursor: undefined }, { ...result, returned: 2 }, { ...result, rows: Array(11).fill(result.rows[0]), returned: 11 },
   ]) await assert.rejects(readReferencePage(table, signal));
 });
