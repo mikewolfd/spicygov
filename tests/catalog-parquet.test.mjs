@@ -71,9 +71,11 @@ for name,kind in [('wrong-type',pa.int64()),('wrong-nullability',None)]:
     output[name]={'body':base64.b64encode(stream.getvalue()).decode(),'rows':1}
 
 def encode_custom(rows_in, drop=(), extra_fields=()):
-    # Start with the legacy columns. The current writer already drops keys and adds encodings.
-    base_schema=schema(generation,'fixture','active',
-        include_keys=('content_key','receipt_key','original_receipt_key'),include_encodings=False)
+    # Build the same legacy layout with the pinned writer and its newer slim default.
+    base_schema=schema(generation,'fixture','active')
+    if 'content_key' not in base_schema.names:
+        base_schema=schema(generation,'fixture','active',
+            include_keys=('content_key','receipt_key','original_receipt_key'),include_encodings=False)
     fields_out=[]
     for field in base_schema:
         if field.name in drop:
