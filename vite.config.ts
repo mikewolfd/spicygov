@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 // @ts-expect-error JavaScript validation module is also used by node checks.
 import { validatePublicDirectory } from './scripts/catalog-public-validation.mjs';
 import { resolve } from 'node:path';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath, URL } from 'node:url';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 function operationsBoundary(request: IncomingMessage, response: ServerResponse, next: () => void) {
@@ -16,6 +16,15 @@ function operationsBoundary(request: IncomingMessage, response: ServerResponse, 
 }
 export default defineConfig({
   plugins: [react(), {
+    name: 'distribution-notices',
+    apply: 'build',
+    async generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'LICENSE.txt', source: await readFile('LICENSE') });
+      this.emitFile({ type: 'asset', fileName: 'NOTICE.txt', source: await readFile('NOTICE') });
+      this.emitFile({ type: 'asset', fileName: 'shadcn-LICENSE.txt',
+        source: await readFile('vendor/shadcn-tailwind-4.13.0.LICENSE.md') });
+    },
+  }, {
     name: 'public-catalog-boundary',
     apply: 'build',
     async buildStart() { await validatePublicDirectory(resolve('public'), {skipCatalogInspection: true}); },
@@ -31,7 +40,7 @@ export default defineConfig({
     configurePreviewServer(server) { server.middlewares.use(operationsBoundary); },
   }],
   // scripts/prerender-home.mjs reads, then removes, this manifest.
-  build: { manifest: '.vite/build-manifest.json', rollupOptions: { input: {
+  build: { license: { fileName: 'third-party-licenses.md' }, manifest: '.vite/build-manifest.json', rollupOptions: { input: {
     sources: fileURLToPath(new URL('./sources/index.html', import.meta.url)),
     main: fileURLToPath(new URL('./index.html', import.meta.url)),
     mcp: fileURLToPath(new URL('./mcp/index.html', import.meta.url)),
