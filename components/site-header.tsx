@@ -189,6 +189,16 @@ export function SiteFooter({ fullBleed = false }: { fullBleed?: boolean }) {
           <a href="https://docs.spicygov.ai" target="_blank" rel="noopener noreferrer">
             Data docs <ArrowUpRight size={13} aria-hidden="true" />
           </a>
+          <a href="/LICENSE.txt">License</a>
+          <a href="/NOTICE.txt">Notice</a>
+          <a href="/third-party-licenses.md">Third-party notices</a>
+          <a
+            href="https://github.com/mikewolfd/spicygov/blob/main/BRAND.md"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Brand <ArrowUpRight size={13} aria-hidden="true" />
+          </a>
         </nav>
         <p className="sg-footer-credit">
           <span className="sg-star" aria-hidden="true">✳</span>
