@@ -20,6 +20,7 @@ export default defineConfig({
     apply: 'build',
     async generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'LICENSE.txt', source: await readFile('LICENSE') });
+      this.emitFile({ type: 'asset', fileName: 'NOTICE.txt', source: await readFile('NOTICE') });
       this.emitFile({ type: 'asset', fileName: 'shadcn-LICENSE.txt',
         source: await readFile('vendor/shadcn-tailwind-4.13.0.LICENSE.md') });
     },
