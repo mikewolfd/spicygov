@@ -1,0 +1,80 @@
+{
+  "releaseId": "urn:spicyentities:release:seed-v42:36da6c6042b0",
+  "publishedAt": "2026-12-13T00:18:53Z",
+  "lockSha256": "39c25a2dd5402148738ea9c870983695e0c54e0269aef3d6ecd780755758d4b2",
+  "prefix": "releases/seed-v42-39c25a2dd540",
+  "manifestSha256": "95b83c1f752d3e9b812b74582dcee1afe829b59515f40c3ab0a68e0918a91517",
+  "tables": {
+    "organization_crosswalk": {
+      "rows": 914366,
+      "bytes": 31724173,
+      "sha256": "18bd12d7a39136203b7cc82beed87189f2a61e5e8bf8671b39942697c9effa6d",
+      "etag": "\"c1eec61f445431f51dbaefa22013ad43\"",
+      "columns": {
+        "org_id": "VARCHAR",
+        "as_of": "DATE",
+        "canonical_name": "VARCHAR",
+        "org_kind": "VARCHAR",
+        "parent_org_id": "VARCHAR",
+        "status": "VARCHAR",
+        "audience": "VARCHAR",
+        "agency_id": "VARCHAR",
+        "agency_code": "VARCHAR",
+        "uei": "VARCHAR",
+        "ein": "VARCHAR",
+        "sec_cik": "VARCHAR",
+        "fec_committee_id": "VARCHAR",
+        "lda_registrant_id": "VARCHAR",
+        "lda_client_id": "VARCHAR",
+        "state": "VARCHAR",
+        "country": "VARCHAR",
+        "identifier_count": "BIGINT",
+        "affiliated_person_count": "BIGINT"
+      }
+    },
+    "entity_identifiers": {
+      "rows": 1352598,
+      "bytes": 25936530,
+      "sha256": "3df12f8668931972ad9949ddbac014bf4060d24a54f49b6633b54a3fa09d65f2",
+      "etag": "\"350dc29287d375eb1097d55ec1ee2e26\"",
+      "columns": {
+        "entity_kind": "VARCHAR",
+        "source_system": "VARCHAR",
+        "source_identifier": "VARCHAR",
+        "person_id": "VARCHAR",
+        "org_id": "VARCHAR",
+        "is_primary": "BOOLEAN",
+        "valid_from": "DATE",
+        "valid_through": "DATE"
+      }
+    },
+    "projected_relationships": {
+      "rows": 146747,
+      "bytes": 6884394,
+      "sha256": "c5d1e91b30f52eb458f5fa5b582ae36d84838c3043f5d4e2152692f35ddb6ca8",
+      "etag": "\"05a4f82780ac9212a2b8d47e82a54d46\"",
+      "columns": {
+        "relationship_key": "VARCHAR",
+        "as_of": "DATE",
+        "relationship_type": "VARCHAR",
+        "subject_kind": "VARCHAR",
+        "subject_system": "VARCHAR",
+        "subject_identifier": "VARCHAR",
+        "subject_entity_id": "VARCHAR",
+        "object_kind": "VARCHAR",
+        "object_system": "VARCHAR",
+        "object_identifier": "VARCHAR",
+        "object_entity_id": "VARCHAR",
+        "role_detail": "VARCHAR",
+        "valid_from": "DATE",
+        "valid_through": "DATE",
+        "is_current": "BOOLEAN",
+        "assumed_open": "BOOLEAN",
+        "asserted_by": "VARCHAR",
+        "episode_count": "BIGINT",
+        "conflict": "BOOLEAN",
+        "audience": "VARCHAR"
+      }
+    }
+  }
+}

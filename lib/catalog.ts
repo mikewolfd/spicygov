@@ -638,6 +638,8 @@ export function isIncomingJoin(join: Join, id: string): boolean {
 export function defaultColumns(table: Dataset): string[] {
   const preferred: Record<string, string[]> = {
     // Include the evidence needed for exact links from visible rows.
+    spicyentities_organizations: ['org_id','canonical_name','org_kind','status','state','country'],
+    spicyentities_relationships: ['relationship_type','subject_identifier','subject_entity_id','object_entity_id','valid_from','relationship_key'],
     cbo_revenue_detail: ['source_record_id','source_file','variable','date','value_raw','unit'],
     cbo_data_snapshots: ['dataset','vintage','file_type','source_file','title','row_count'],
     sam_entities: ['uei','entity_eft_indicator','legal_business_name','state','registration_status'],

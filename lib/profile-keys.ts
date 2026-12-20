@@ -1,4 +1,5 @@
 import { childConditions, connectionFilters, supportingSection, uniqueTables, type Collection, type Dataset, type Filter, type Join, type Row } from './catalog';
+import { organizations, organizationId } from './organization-profiles';
 import { parseExact } from './exact-json';
 import { filterKey, isStructuredColumnType, keyType, rowKey, validFilter, validateFilterValue } from './filter-values';
 import { completeIdentity } from './record-lookup';
@@ -71,6 +72,8 @@ export function profileRoute(table: Dataset, filters: Filter[], view: View = 'pr
     const {value,isNull} = filters.find(f => f.column === column)!;
     return {column,value,...(isNull ? {isNull} : {})};
   });
+  if (table.id === organizations && (ordered.length !== 1 || ordered[0].column !== 'org_id' || !organizationId.test(ordered[0].value)))
+    return unavailable('Enter a complete SpicyEntities organization ID.');
   if (!allowedKey(table.id, ordered)) return unavailable('This key has a missing or unsupported value.');
   for (const {column, value, isNull} of ordered) {
     if (isNull) continue;
@@ -179,6 +182,7 @@ export function parseProfileHref(tables: Dataset[], input: string): ProfileRoute
 }
 
 const formats = [
+  {id: organizations, column:'org_id', pattern:organizationId},
   {id: 'members', column: 'bioguide_id', pattern: /^[A-Z]\d{6}$/},
   // Historical fractions belong to the profile ID. Keep publisher link syntax separate.
   {id: 'congress_bills', column: 'bill_id', pattern: new RegExp(`^(?:${grammar.billIdentity})½?$`)},

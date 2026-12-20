@@ -1,4 +1,6 @@
 "use client";
+import { CopyDuckdb } from '../components/copy-duckdb';
+import { withOrganizationTables } from '../lib/organization-profiles';
 import { ProfilePage } from '../components/profile-page';
 import { IdSearch } from '../components/profiles/id-search';
 import { recordTitle } from '../components/profiles/record-links';
@@ -20,7 +22,7 @@ import { createCitationClickHandler, indexRecordInlineCitations, selectMarkedFie
 import { readNavigationSource } from '../lib/navigation';
 import { LOBBYING_TABLES, LOBBYING_BODY_NAVIGATION_ID } from '../lib/lobbying-navigation';
 import { connectionCountStatus } from '../lib/connection-counts';
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   Search,
   Table2,
@@ -106,6 +108,7 @@ const datasetSections = [
   { name: "Regulation", description: "Agencies, rules & comments" },
   { name: "Elections", description: "Campaigns & political money" },
   { name: "Law & courts", description: "Laws, codes & court records" },
+  { name: "Organizations", description: "Profiles, relationships & IDs" },
 ];
 function emptyExplanation(table: Dataset) {
   if (table.kind === "empty" && table.id === "financial_changes" && table.emptyReason &&
@@ -229,7 +232,9 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
   const restoring = useRef<{location: LocationState; publicationId: string; state: ExplorerReturnState} | null>(null);
   const recordScrollRef = useRef<HTMLDivElement>(null);
   const previewDismissRef = useRef<(() => boolean) | null>(null);
-  const collection = useCollection(retry);
+  const published = useCollection(retry);
+  const tables = useMemo(() => published.tables.length ? withOrganizationTables(published.tables) : published.tables, [published.tables]);
+  const collection = {...published, tables};
   const { tables: catalog, joins, navigation = [], metadata, error: catalogError, warnings: publicationWarnings = [], publicationsPending } = collection;
   const profilePending = !catalogError && (publicationsPending || metadata?.state === 'loading');
   const profile: ProfileRoute | undefined = !location.profileHref ? undefined
@@ -247,7 +252,7 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
   if (profile?.kind === 'profile' && table) {
     if (table.id === 'members' || table.id === 'congress_bills') prepared = readProfile;
     else if (Object.hasOwn(tablePolicy.tables,table.id)) prepared = tablePin ? readTable : undefined;
-    else if (indexManifest) {
+    else if (indexManifest && table.family !== "spicyentities") {
       indexPin = indexManifest;
       prepared = readIndex;
     }
@@ -862,7 +867,7 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
     setSettledScanId(scanIntent.id);
   }
   useExplorerTools(
-    catalog,
+    published.tables,
     {
       id: location.id,
       filters: location.filters,
@@ -1039,6 +1044,7 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
             <span>{connections.length + sourceConnections.length} connections</span>
             {location.connection && <span>Exact source reference · {location.connection.values.join(' + ')}</span>}
             <span className="format-label">PARQUET</span>
+            {table && !location.connection && <CopyDuckdb table={table} filters={location.filters}/>}
           </div>
           <Tabs
             value={location.view}
@@ -1572,9 +1578,9 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
                 </details>
               )}
             {table && record && !recordBusy && !recordError && <FinancialProfile table={table} row={record} />}
-            {table && record && !recordBusy && !recordError && <LobbyingQuarterlyProfile table={table} row={record} catalog={catalog} onOpen={browse} />}
+            {table && record && !recordBusy && !recordError && <LobbyingQuarterlyProfile table={table} row={record} catalog={published.tables} onOpen={browse} />}
             {table && record && !recordBusy && !recordError && <FecResearchProfile table={table} row={record} />}
-            {table && record && !recordBusy && !recordError && <LobbyingProfile table={table} row={record} catalog={catalog} bodyNavigation={navigation.find(s=>s.id===LOBBYING_BODY_NAVIGATION_ID)} onOpen={browse}/>}
+            {table && record && !recordBusy && !recordError && <LobbyingProfile table={table} row={record} catalog={published.tables} bodyNavigation={navigation.find(s=>s.id===LOBBYING_BODY_NAVIGATION_ID)} onOpen={browse}/>}
             {(() => {
               const markedTarget = table && record
                 ? selectMarkedField(record, table.columns, location.mark, location.markText, location.markField, recordText)

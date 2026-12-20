@@ -8,6 +8,9 @@ import { dashboardListId } from '../../lib/prepared-lists';
 import { isPreparedList } from '../../lib/prepared-tables';
 import { requiresCatalogReload } from '../../lib/reader';
 import { makeHref } from '../../lib/explorer-location';
+import { CopyDuckdb } from '../copy-duckdb';
+import { organizations } from '../../lib/organization-profiles';
+import { OrganizationSummary } from './organization-summary';
 import { CountySummary } from './county-summary';
 import { measureReference, ProfileReferences } from './profile-references';
 import { amendmentLabel, billLabel, isBillId } from '../../lib/measure-label';
@@ -227,6 +230,12 @@ function Connections(props: ProfileViewProps) {
       <p className="profile-muted">{groups ? count(page.rows.length) + (page.rows.length === 1 ? ' match' : ' matches') + ' by Congress, newest first · ' :
         page.count === undefined && 'In publication order · '}{publicationLabel(active.table.published)}</p>
       {props.route.kind !== 'collection' && tableMetadataMessage(active.table.metadataState) && <p className="profile-muted">{tableMetadataMessage(active.table.metadataState)}</p>}
+      {props.table?.id === organizations && !active.unavailable && <div className="organization-records">
+        <ProfileLink onNavigate={onNavigate}
+          href={makeHref({id:active.table.id,view:'records',cursor:0,filters:active.filters,bounded:true})}>
+          View matching records in Explorer</ProfileLink>
+        <CopyDuckdb table={active.table} filters={active.filters}/>
+      </div>}
       {page.fallback && !reload && <p role="status">{scanMessages[page.fallback]}</p>}
       {page.count !== undefined && page.offset !== undefined && page.rows.length > 0 && <p className="profile-muted">
         {count(page.offset + 1)}–{count(page.offset + page.rows.length)} of {count(page.count)} {page.count === 1 ? 'record' : 'records'}
@@ -376,6 +385,7 @@ export function ProfileView(props: ProfileViewProps) {
           <span><BookOpen size={15}/> {table.id === 'members' ? 'Member of Congress' : table.id === 'congress_bills' ? 'Congressional bill' : table.label}</span>
           <ProfileLink href={detail} onNavigate={onNavigate}>View record <ArrowUpRight size={15}/></ProfileLink>
           <CopyLink href={exact.href}/>
+          <CopyDuckdb table={table} filters={exact.filters}/>
         </div>}
         {props.dashboardSummary?.kind === 'members' ? <MemberDashboard {...props} row={row} table={table}/> :
           props.dashboardSummary?.kind === 'congress_bills' ? <BillDashboard {...props} row={row} table={table}/> :
@@ -389,8 +399,10 @@ export function ProfileView(props: ProfileViewProps) {
       <span><BookOpen size={15}/> {grouped ? 'Collection' : table.id === 'members' ? 'Member of Congress' : table.id === 'congress_bills' ? 'Congressional bill' : table.label}</span>
       {!grouped && <ProfileLink href={detail} onNavigate={onNavigate}>View record <ArrowUpRight size={15}/></ProfileLink>}
       <CopyLink href={exact.href}/>
+      <CopyDuckdb table={table} filters={exact.filters}/>
     </div>}
     {row && !grouped && isScore && !comparisonTitle ? <ScorecardSummary table={table} row={row}/> :
+      row && !grouped && table.id === organizations ? <OrganizationSummary table={table} row={row}/> :
       row && !grouped && table.id === 'members' ? <MemberSummary {...props} row={row}/> :
       row && !grouped && table.id === 'congress_bills' ? <BillSummary {...props} table={table} row={row}/> :
       row && !grouped && table.id === 'census_acs_county_observations' ? <CountySummary row={row}/> :
@@ -402,6 +414,9 @@ export function ProfileView(props: ProfileViewProps) {
         {byline.length > 0 && <p className="profile-byline">{byline.join(' · ')}</p>}
         {row && !grouped && !props.contextFacts?.length && table.id!=='roll_call_votes' && <ProfileFacts table={table} row={row} heading={heading}/>}
       </>}
+    {row && table.id === 'spicyentities_relationships' && row.relationship_type === 'testified_representing' &&
+      <p className="profile-muted">A hearing listing can reflect a name match. Verify the organization and testimony independently.
+        Some records provide only a year and use January 1 as a placeholder.</p>}
     {row && vote && <>
       {table.id==='member_votes' && vote.action!==vote.reference && <h2>{vote.action}</h2>}
       <VoteDetails collection={props.collection} row={row} roll={props.roll} onNavigate={onNavigate} showReference={false}/>

@@ -83,13 +83,13 @@ export function IdSearch({tables, onNavigate, initialTable, onOpen, error}: {
     <PopoverContent align="end" collisionPadding={12} className="id-search-panel" aria-label="Find by ID">
       <form onSubmit={submit} onChange={() => setMessage('')}>
         <h2>Find by ID</h2>
-        {!dataset && <label>Member ID, bill ID or profile link
-          <input type="search" placeholder="E000295 or 119-s-4952" value={value} onChange={e => setValue(e.target.value)} required/>
+        {!dataset && <label>Member, bill or organization ID, or profile link
+          <input type="search" placeholder="E000295, 119-s-4952 or org:096ecfb1a8ccc5b5" value={value} onChange={e => setValue(e.target.value)} required/>
         </label>}
         <label>Dataset
           <select value={dataset} onChange={e => setDataset(e.target.value)}>
             {unavailable && <option value={dataset} disabled>{dataset} (unavailable)</option>}
-            <option value="">Detect member or bill</option>
+            <option value="">Detect member, bill or organization</option>
             {open && tables.filter(t => profileDisposition(t).kind === 'record').map(t =>
               <option key={t.id} value={t.id}>{t.label} ({t.id})</option>)}
           </select>

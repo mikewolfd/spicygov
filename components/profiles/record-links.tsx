@@ -58,6 +58,16 @@ function amendmentNumber(row: Row) {
 export function recordTitle(table: Dataset, row: Row) {
   let title = '';
   switch (table.id) {
+    case 'spicyentities_organizations': title = firstLabel(row.canonical_name); break;
+    case 'spicyentities_identifiers': title = joined(pretty(text(row.source_system)), row.source_identifier); break;
+    case 'spicyentities_relationships':
+      title = row.relationship_type === 'testified_representing'
+        ? joined('Hearing listing', row.role_detail, text(row.valid_from).slice(0,4), row.subject_identifier)
+        : joined(pretty(text(row.relationship_type)), row.subject_identifier, row.object_entity_id, text(row.valid_from).slice(0,4));
+      break;
+    case 'usaspending_transactions': title = joined(row.recipient_name, row.action_date, row.award_key); break;
+    case 'irs990_filings': title = joined(row.organization_name, row.return_type, row.tax_period); break;
+    case 'irs990_grants': title = joined(row.recipient_name, row.purpose, row.recipient_ein); break;
     case 'comment_periods': {
       const docket = Array.isArray(row.docket_ids) && row.docket_ids.length===1 && firstLabel(row.docket_ids[0]);
       const dates = row.open_date && row.close_date && row.open_date!==row.close_date
