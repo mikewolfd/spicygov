@@ -4,6 +4,13 @@ import { useEffect, useRef, useState } from 'react';
 import { PublicationChanged } from '../lib/prepared-objects';
 import { currentSources, readPreparedPage } from '../lib/prepared-tables';
 import { ProfileView } from './profiles/profile-view';
+import { entityRedirects, organizations } from '../lib/organization-profiles';
+import {
+  lookupOrganizationForAward,
+  searchOrganizationsWithReader,
+  type AwardOrganizationResolution,
+  type OrganizationRedirect,
+} from '../lib/organization-search';
 import { profileSections, sectionBinding, sectionRequest } from '../lib/profile-sections';
 import { scorecardPage, scoreRequest } from '../lib/scorecard-results';
 import type { ProfilePageProps, SectionPage } from '../lib/profile-types';
@@ -58,7 +65,34 @@ export function ProfilePage(props: ProfilePageProps) {
   const position = requestPosition.identity === identity ? requestPosition.position : start;
   const move = (position: Position) => setPosition({identity, position});
   const [result, setResult] = useState<{identity:string; page:SectionPage}>();
+  const [organizationRedirect, setOrganizationRedirect] = useState<OrganizationRedirect | null | undefined>(undefined);
+  const [awardResolution, setAwardResolution] = useState<AwardOrganizationResolution | undefined>(undefined);
   const page = result?.identity === identity ? result.page : undefined;
+  useEffect(() => {
+    setOrganizationRedirect(undefined);
+    if (!ready || route.kind !== 'profile' || table?.id !== organizations || !row) return;
+    if (row.status !== 'merged' && row.status !== 'duplicate') return;
+    if (!collection.tables.some(t => t.id === entityRedirects)) return;
+    const orgId = typeof row.org_id === 'string' ? row.org_id : '';
+    if (!orgId) return;
+    const controller = new AbortController();
+    searchOrganizationsWithReader(collection.tables, orgId, { scheme: 'org_id', signal: controller.signal })
+      .then(res => {
+        if (controller.signal.aborted) return;
+        setOrganizationRedirect(res.matches[0]?.redirect ?? null);
+      })
+      .catch(() => { if (!controller.signal.aborted) setOrganizationRedirect(null); });
+    return () => controller.abort();
+  }, [ready, route.kind, table?.id, row?.org_id, row?.status, collection.tables]);
+  useEffect(() => {
+    setAwardResolution(undefined);
+    if (!ready || route.kind !== 'profile' || table?.id !== 'usaspending_transactions' || !row) return;
+    const controller = new AbortController();
+    lookupOrganizationForAward(collection.tables, row, controller.signal)
+      .then(res => { if (!controller.signal.aborted) setAwardResolution(res); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [ready, route.kind, table?.id, row?.transaction_key, row?.recipient_uei, row?.action_date, collection.tables]);
   const next = useRef<Position | undefined>(undefined);
   const cancel = useRef<() => void>(() => {});
   useEffect(() => {
@@ -188,6 +222,7 @@ export function ProfilePage(props: ProfilePageProps) {
   }
 
   return <ProfileView {...props} {...supplement} sections={sections} page={page}
+    organizationRedirect={organizationRedirect} awardResolution={awardResolution}
     selectedCongress={selectedCongress} onSelectCongress={chooseCongress} onSelect={chooseSection}
     onStopSection={() => cancel.current()} onRetrySection={() => move({...position})}
     onNext={() => {if (next.current) move(next.current);}}

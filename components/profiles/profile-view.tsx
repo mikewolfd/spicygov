@@ -8,6 +8,19 @@ import { dashboardListId } from '../../lib/prepared-lists';
 import { isPreparedList } from '../../lib/prepared-tables';
 import { requiresCatalogReload } from '../../lib/reader';
 import { makeHref } from '../../lib/explorer-location';
+import { CopyDuckdb, CopyDuckdbSql } from '../copy-duckdb';
+import { pinnedOrganizationAwardDuckdbSql } from '../../lib/duckdb-query';
+import {
+  ORGANIZATION_LOOKUP_DATE,
+  buildOrganizationProfileHref,
+  identifiers as entityIdentifiersId,
+  isCorrectedHearingListing,
+  optionalCollectionStates,
+  organizations,
+  sectionSourceState,
+  type SourceState,
+} from '../../lib/organization-profiles';
+import { OrganizationSummary } from './organization-summary';
 import { CountySummary } from './county-summary';
 import { measureReference, ProfileReferences } from './profile-references';
 import { amendmentLabel, billLabel, isBillId } from '../../lib/measure-label';
@@ -125,17 +138,22 @@ function Overview({sections, previews, collection, table, onNavigate, onSelect}:
     {sections.map(section => {
       const sample = previews?.[section.id];
       if (!sample || section.unavailable) return null;
-      const {rows} = sample;
-      const links = visibleLinks(section.table,rows);
+      const isRelationships = section.table.id === 'spicyentities_relationships';
+      const rows = isRelationships ? sample.rows.filter(r => !isCorrectedHearingListing(r)) : sample.rows;
+      const withheld = sample.rows.length - rows.length;
+      const adjustedCount = Math.max(0, sample.count - withheld);
+      const links = visibleLinks(section.table, rows);
       return <section key={section.id} className="profile-section">
         <h2>{section.label}</h2>
-        <p className="profile-muted">{rows.length < sample.count ? 'Latest ' + rows.length + ' of ' : ''}
-          {count(sample.count)} {sample.count === 1 ? 'record' : 'records'} · {publicationDate(section.table.published)}</p>
+        <p className="profile-muted">{sample.rows.length < sample.count ? 'Latest ' + rows.length + ' of ' : ''}
+          {count(adjustedCount)} {adjustedCount === 1 ? 'record' : 'records'} · {publicationDate(section.table.published)}</p>
         {section.table.metadataState !== table?.metadataState &&
           <p className="profile-muted">{tableMetadataMessage(section.table.metadataState)}</p>}
         <ul>{rows.map((row,i) => <RecordLink key={i} row={row} table={section.table} linkable={links[i]} origin={table?.id}
           collection={collection} onNavigate={onNavigate}/>)}</ul>
-        {rows.length < sample.count && <button type="button" className="profile-btn"
+        {withheld > 0 && <p role="status" className="profile-muted">
+          {withheld} corrected hearing {withheld === 1 ? 'listing was' : 'listings were'} withheld after oath review (no recipient path).</p>}
+        {rows.length < adjustedCount && <button type="button" className="profile-btn"
           onClick={() => onSelect(section.id)}>Browse all {section.label.toLowerCase()}</button>}
       </section>;
     })}
@@ -160,6 +178,72 @@ const scanMessages = {
   page: 'The requested page was unavailable. Checking from the first record.',
   saved: 'The saved page was unavailable. Checking from the first record.',
 };
+
+const SOURCE_STATE_LABEL: Record<SourceState, string> = {
+  current: 'Current',
+  historical: 'Historical',
+  'verified-empty': 'Verified empty',
+  unavailable: 'Unavailable',
+};
+
+function AwardAttributionPanel({
+  row, table, collection, organizationReturn, awardResolution, onNavigate,
+}: Pick<ProfileViewProps, 'collection' | 'organizationReturn' | 'awardResolution' | 'onNavigate'> & {
+  row: Row; table: Dataset;
+}) {
+  const txUei = typeof row.recipient_uei === 'string' && row.recipient_uei.trim()
+    ? row.recipient_uei.trim().toUpperCase() : undefined;
+  const txKey = typeof row.transaction_key === 'string' ? row.transaction_key : undefined;
+  const validReturn = organizationReturn && (!txUei || !organizationReturn.recipientUei || organizationReturn.recipientUei === txUei)
+    ? organizationReturn : undefined;
+  const resolvedProfile = awardResolution?.status === 'found' ? awardResolution.profiles[0] : undefined;
+  const targetHref = resolvedProfile?.href ?? validReturn?.href;
+  const targetName = resolvedProfile?.canonicalName ?? validReturn?.canonicalName;
+  const targetId = resolvedProfile?.orgId ?? validReturn?.orgId;
+  const lookupDate = awardResolution?.attribution.lookupDate ?? validReturn?.lookupDate ?? ORGANIZATION_LOOKUP_DATE;
+  const idsTable = collection.tables.find(t => t.id === entityIdentifiersId);
+  const roundTripSql = idsTable && txKey
+    ? pinnedOrganizationAwardDuckdbSql({transactionsTable: table, identifiersTable: idsTable, lookupDate, transactionKey: txKey})
+    : undefined;
+  const recordNum = text(row.record_number);
+  const lineStart = text(row.line_start);
+  const lineEnd = text(row.line_end);
+  const locator = joined(
+    row.archive_version ? 'Archive ' + text(row.archive_version) : '',
+    row.source_member ? text(row.source_member) : '',
+    recordNum ? 'Record ' + recordNum : '',
+    lineStart ? (lineEnd && lineEnd !== lineStart ? `Lines ${lineStart}–${lineEnd}` : `Line ${lineStart}`) : '',
+  );
+  return <section className="profile-section award-attribution" aria-label="Organization attribution and round trip">
+    <h2>Organization attribution</h2>
+    <dl className="profile-facts">
+      <div><dt>Reported recipient</dt><dd>{text(row.recipient_name) || 'Not reported'}</dd></div>
+      <div><dt>Recipient UEI</dt><dd>{txUei || 'Not reported'}</dd></div>
+      <div><dt>Action date</dt><dd>{text(row.action_date) || 'Not reported'}</dd></div>
+      <div><dt>Federal action obligation</dt><dd>{row.federal_action_obligation != null ? '$' + text(row.federal_action_obligation) : 'Not reported'}</dd></div>
+      <div><dt>Assignment</dt><dd>{awardResolution ? pretty(awardResolution.attribution.assignment) : validReturn ? 'Linked from profile' : 'Checking…'}</dd></div>
+      <div><dt>Action-time evidence</dt><dd>{awardResolution ? pretty(awardResolution.attribution.actionTimeEvidence) : 'Unconfirmed'}</dd></div>
+      {locator && <div><dt>Original source locator</dt><dd>{locator}</dd></div>}
+    </dl>
+    {targetHref && targetId && <p className="award-return-link">
+      <ProfileLink href={targetHref} onNavigate={onNavigate}>
+        Back to {targetName} ({targetId} · {awardResolution?.status === 'found' ? '' : 'referring profile · '}as of {lookupDate})
+      </ProfileLink>
+    </p>}
+    {awardResolution?.status === 'ambiguous' ? <p role="status">
+      Multiple organizations match this UEI. Review before attributing: {awardResolution.profiles.map((p, i) =>
+        <span key={p.orgId}>{i > 0 ? ', ' : ''}<ProfileLink href={p.href} onNavigate={onNavigate}>{p.canonicalName} ({p.orgId})</ProfileLink></span>)}
+    </p> : awardResolution && awardResolution.status !== 'found' && awardResolution.message ?
+      <p role="status" className="profile-muted">{awardResolution.message}</p> : null}
+    <p className="profile-muted">Snapshot assignments do not establish who held the identifier on the action date.
+      Empty results apply only to the selected transaction file and reporting window.</p>
+    {roundTripSql && <div className="organization-records">
+      <CopyDuckdbSql sql={roundTripSql} text="Copy round-trip DuckDB SQL"
+        label="Copy immutable round-trip DuckDB SQL with SHA-256 guards"
+        title="Verifies SHA-256 digests and reproduces this award-to-organization attribution in DuckDB"/>
+    </div>}
+  </section>;
+}
 
 function Connections(props: ProfileViewProps) {
   const {sections, page, onSelect, onStopSection, onPrevious, onNext, onRetrySection, collection, onNavigate} = props;
@@ -195,10 +279,28 @@ function Connections(props: ProfileViewProps) {
       (props.tableManifest && active.filters.some(f => isPreparedList(props.route,active.table.id + '.' + f.column)))) &&
     (!page.done || page.hasPrevious || active.filters.length !== 1 ||
       !active.table.recordIdentity?.columns.includes(active.filters[0].column));
-  const links = active && page && !unverified ? page.linkable ?? visibleLinks(active.table,page.rows) : [];
+  const isOrgProfile = props.table?.id === organizations;
+  const keptIndices = active && page
+    ? page.rows.reduce<number[]>((acc, r, idx) => {
+        if (active.table.id !== 'spicyentities_relationships' || !isCorrectedHearingListing(r)) acc.push(idx);
+        return acc;
+      }, [])
+    : [];
+  const visibleRows = active && page ? keptIndices.map(i => page.rows[i]) : [];
+  const filteredOutCorrected = active && page ? page.rows.length - visibleRows.length : 0;
+  const filteredLinkable = active && page && page.linkable
+    ? keptIndices.map(i => page.linkable![i])
+    : undefined;
+  const links = active && page && !unverified ? filteredLinkable ?? visibleLinks(active.table, visibleRows) : [];
   const groups = active && scoreSections(active.table.id, page, scores);
   const record = (row: Row, i: number) => active && page && <RecordLink key={i} row={row} table={active.table}
     dashboard={page.dashboard} linkable={links[i] ?? false} origin={props.table?.id} collection={collection} onNavigate={onNavigate}/>;
+  const activeState = active ? sectionSourceState(active, page) : undefined;
+  const idsTable = isOrgProfile ? collection.tables.find(t => t.id === entityIdentifiersId) : undefined;
+  const orgIdValue = isOrgProfile && typeof props.row?.org_id === 'string' ? props.row.org_id : undefined;
+  const awardRoundTripSql = isOrgProfile && active?.table.id === 'usaspending_transactions' && !active.unavailable && idsTable && orgIdValue
+    ? pinnedOrganizationAwardDuckdbSql({transactionsTable: active.table, identifiersTable: idsTable, orgId: orgIdValue})
+    : undefined;
   const hasTotal = (section: typeof sections[number]) => Number(!section.unavailable && !!section.preparedIndex &&
     props.preparedTable?.counts[section.preparedIndex] !== undefined);
   const ordered = props.preparedTable ? [...sections].sort((a,b) => hasTotal(b) - hasTotal(a)) : sections;
@@ -223,10 +325,24 @@ function Connections(props: ProfileViewProps) {
       <div className="profile-choices">{choices.slice(visible)}</div>
     </details>}
     {active && page ? <div className="profile-section">
-      <h2 ref={heading} tabIndex={-1}>{props.route.kind === 'collection' ? (active.table.id === 'sam_entities' ? 'Registrations' : 'Election cycles') : active.label}</h2>
+      <h2 ref={heading} tabIndex={-1}>
+        {props.route.kind === 'collection' ? (active.table.id === 'sam_entities' ? 'Registrations' : 'Election cycles') : active.label}
+        {isOrgProfile && activeState && <> <span className={`source-state-badge source-state-${activeState}`}>{SOURCE_STATE_LABEL[activeState]}</span></>}
+      </h2>
       <p className="profile-muted">{groups ? count(page.rows.length) + (page.rows.length === 1 ? ' match' : ' matches') + ' by Congress, newest first · ' :
         page.count === undefined && 'In publication order · '}{publicationLabel(active.table.published)}</p>
       {props.route.kind !== 'collection' && tableMetadataMessage(active.table.metadataState) && <p className="profile-muted">{tableMetadataMessage(active.table.metadataState)}</p>}
+      {props.table?.id === organizations && !active.unavailable && <div className="organization-records">
+        <ProfileLink onNavigate={onNavigate}
+          href={makeHref({id:active.table.id,view:'records',cursor:0,filters:active.filters,bounded:true})}>
+          View matching records in Explorer</ProfileLink>
+        <CopyDuckdb table={active.table} filters={active.filters}/>
+        {awardRoundTripSql && <CopyDuckdbSql sql={awardRoundTripSql} text="Copy award round-trip SQL"
+          label="Copy immutable award attribution DuckDB SQL with SHA-256 guards"
+          title="Verifies SHA-256 digests and reproduces award attribution for this organization in DuckDB"/>}
+        {active.table.id === 'spicyentities_relationships' && filteredOutCorrected > 0 &&
+          <p className="profile-muted">Note: Explorer and single-table SQL query the raw published file without applying the House event 118599 oath correction filter.</p>}
+      </div>}
       {page.fallback && !reload && <p role="status">{scanMessages[page.fallback]}</p>}
       {page.count !== undefined && page.offset !== undefined && page.rows.length > 0 && <p className="profile-muted">
         {count(page.offset + 1)}–{count(page.offset + page.rows.length)} of {count(page.count)} {page.count === 1 ? 'record' : 'records'}
@@ -244,10 +360,13 @@ function Connections(props: ProfileViewProps) {
           </p>}
           <Scores.Provider value={scores}>{groups ? groups.map((group,n) => <details key={group.key} className="profile-group" open={n === 0}>
             <summary>{group.title} ({count(group.items.length)})</summary>
-            <ul>{group.items.map(i => record(page.rows[i],i))}</ul>
-          </details>) : <ul>{page.rows.map(record)}</ul>}</Scores.Provider>
-          {!page.rows.length && <p role="status">{!page.done ? 'No matches in this part of the publication.' :
-            page.hasPrevious ? 'No matches on this last page.' : 'No matching records in this publication.'}</p>}
+            <ul>{group.items.map(i => record(visibleRows[i],i))}</ul>
+          </details>) : <ul>{visibleRows.map(record)}</ul>}</Scores.Provider>
+          {filteredOutCorrected > 0 && <p role="status" className="profile-muted">
+            {filteredOutCorrected} corrected hearing {filteredOutCorrected === 1 ? 'listing was' : 'listings were'} withheld after oath review (no recipient path).</p>}
+          {!visibleRows.length && <p role="status">{!page.done ? 'No matches in this part of the publication.' :
+            page.hasPrevious ? 'No matches on this last page.' :
+            isOrgProfile ? 'No approved evidence in this publication.' : 'No matching records in this publication.'}</p>}
           {(page.hasPrevious || !page.done) && <div className="profile-pages">
             {page.hasPrevious && <button className="profile-btn" onClick={() => turnPage(onPrevious)}>Previous</button>}
             {!page.done && <button className="profile-btn" onClick={() => turnPage(onNext)}>{page.rows.length ? 'Next' : 'Continue checking'}</button>}
@@ -352,7 +471,8 @@ export function ProfileView(props: ProfileViewProps) {
     row && !grouped ? recordTitle(table,row) : table.label);
   const resolved = legacy && row && profileForRow(table,row);
   const exact = resolved && resolved.kind === 'profile' ? resolved : route;
-  const byline = comparisonTitle && fact('Scorecard') ? [fact('Scorecard')] : session || table.id==='agency_lifecycle_stats' || props.contextFacts?.length ? [] : exact.filters.flatMap(f => {
+  const correctedHearing = !grouped && !!row && table.id === 'spicyentities_relationships' && isCorrectedHearingListing(row);
+  const byline = correctedHearing || (comparisonTitle && fact('Scorecard')) ? (comparisonTitle && fact('Scorecard') ? [fact('Scorecard')] : []) : session || table.id==='agency_lifecycle_stats' || props.contextFacts?.length ? [] : exact.filters.flatMap(f => {
     if (technicalKey(f.column) || opaqueIdentifier(f.value) || /_(index|key)$/.test(f.column)) return [];
     if (!grouped && table.id === 'amendments' && f.column === 'amendment_id') {
       const label = amendmentLabel(f.value);
@@ -376,6 +496,7 @@ export function ProfileView(props: ProfileViewProps) {
           <span><BookOpen size={15}/> {table.id === 'members' ? 'Member of Congress' : table.id === 'congress_bills' ? 'Congressional bill' : table.label}</span>
           <ProfileLink href={detail} onNavigate={onNavigate}>View record <ArrowUpRight size={15}/></ProfileLink>
           <CopyLink href={exact.href}/>
+          <CopyDuckdb table={table} filters={exact.filters}/>
         </div>}
         {props.dashboardSummary?.kind === 'members' ? <MemberDashboard {...props} row={row} table={table}/> :
           props.dashboardSummary?.kind === 'congress_bills' ? <BillDashboard {...props} row={row} table={table}/> :
@@ -389,8 +510,12 @@ export function ProfileView(props: ProfileViewProps) {
       <span><BookOpen size={15}/> {grouped ? 'Collection' : table.id === 'members' ? 'Member of Congress' : table.id === 'congress_bills' ? 'Congressional bill' : table.label}</span>
       {!grouped && <ProfileLink href={detail} onNavigate={onNavigate}>View record <ArrowUpRight size={15}/></ProfileLink>}
       <CopyLink href={exact.href}/>
+      <CopyDuckdb table={table} filters={exact.filters}/>
     </div>}
     {row && !grouped && isScore && !comparisonTitle ? <ScorecardSummary table={table} row={row}/> :
+      row && !grouped && table.id === organizations ? <OrganizationSummary table={table} row={row}
+        optionalStates={optionalCollectionStates(new Map(props.collection.tables.map(t => [t.id, t])))}
+        redirect={props.organizationRedirect} onNavigate={onNavigate}/> :
       row && !grouped && table.id === 'members' ? <MemberSummary {...props} row={row}/> :
       row && !grouped && table.id === 'congress_bills' ? <BillSummary {...props} table={table} row={row}/> :
       row && !grouped && table.id === 'census_acs_county_observations' ? <CountySummary row={row}/> :
@@ -400,8 +525,21 @@ export function ProfileView(props: ProfileViewProps) {
         <CboObservation table={table} row={row}/> :
       <><h1 className={heading.length > 80 ? "profile-long-title" : undefined}>{heading}</h1>
         {byline.length > 0 && <p className="profile-byline">{byline.join(' · ')}</p>}
-        {row && !grouped && !props.contextFacts?.length && table.id!=='roll_call_votes' && <ProfileFacts table={table} row={row} heading={heading}/>}
+        {row && !grouped && !correctedHearing && !props.contextFacts?.length && table.id!=='roll_call_votes' && <ProfileFacts table={table} row={row} heading={heading}/>}
       </>}
+    {row && table.id === 'spicyentities_relationships' && row.relationship_type === 'testified_representing' &&
+      (isCorrectedHearingListing(row)
+        ? <p className="org-status-banner" role="status">This House hearing listing (event 118599) was corrected after oath review (“No, but took Oath”). No recipient or organization path is exposed.</p>
+        : <p className="profile-muted">A hearing listing can reflect a name match. Verify the organization and testimony independently.
+            Some records provide only a year and use January 1 as a placeholder.</p>)}
+    {row && table.id === 'spicyentities_redirects' && typeof row.current_id === 'string' && buildOrganizationProfileHref(row.current_id) &&
+      <p className="org-status-banner" role="status">Superseded ID. Successor profile:{' '}
+        <ProfileLink href={buildOrganizationProfileHref(row.current_id)!} onNavigate={onNavigate}>{row.current_id}</ProfileLink>
+        {row.since ? ` · since ${text(row.since)}` : ''}{row.reason ? ` · ${text(row.reason)}` : ''}
+      </p>}
+    {row && !grouped && table.id === 'usaspending_transactions' &&
+      <AwardAttributionPanel row={row} table={table} collection={props.collection}
+        organizationReturn={props.organizationReturn} awardResolution={props.awardResolution} onNavigate={onNavigate}/>}
     {row && vote && <>
       {table.id==='member_votes' && vote.action!==vote.reference && <h2>{vote.action}</h2>}
       <VoteDetails collection={props.collection} row={row} roll={props.roll} onNavigate={onNavigate} showReference={false}/>
@@ -414,7 +552,7 @@ export function ProfileView(props: ProfileViewProps) {
     {datedStatus && <p className="profile-muted">{publicationLabel(table.published)}</p>}
     {tableMetadataMessage(table.metadataState) && <p className="profile-muted">{tableMetadataMessage(table.metadataState)}</p>}
     {isScore && <Connections {...props}/>}
-    {row && !grouped && <ProfileReferences collection={props.collection} table={table} row={row}
+    {row && !grouped && !correctedHearing && <ProfileReferences collection={props.collection} table={table} row={row}
       current={route.href} onNavigate={onNavigate}/>}
     {!isScore && <Connections {...props}/>}
     <Evidence table={table} keys={exact.filters} onNavigate={onNavigate}

@@ -501,6 +501,13 @@ function mountExplorer(location, collection, historyState = null, readProfile, {
     useLayoutEffect: (effect, deps) => rendering ? enqueue(layout)(effect, deps) : react.useLayoutEffect(effect, deps),
     useEffect: (effect, deps) => rendering ? enqueue(passive)(effect, deps) : react.useEffect(effect, deps),
     useRef: value => rendering ? (hooks[cursor++] ??= { current: value }) : react.useRef(value),
+    useMemo(factory, deps) {
+      if (!rendering) return react.useMemo(factory, deps);
+      const i = cursor++, prior = hooks[i];
+      if (deps.length !== prior?.deps.length || deps.some((dep,j) => !Object.is(dep,prior.deps[j])))
+        hooks[i] = {deps, value:factory()};
+      return hooks[i].value;
+    },
     useState(value) {
       if (!rendering) return react.useState(value);
       const slot = hooks[cursor++] ??= { value: typeof value === 'function' ? value() : value };
