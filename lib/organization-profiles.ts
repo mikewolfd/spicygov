@@ -162,10 +162,19 @@ const disputed = new Map([
 const CORRECTED_HEARING_EVENTS = new Set(['118599']);
 const CORRECTED_WITNESS_LISTINGS = new Set(['0b2f7030a643fa32']);
 
+export function isValidIsoDate(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return false;
+  const parsed = new Date(trimmed + 'T00:00:00Z');
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === trimmed;
+}
+
 export function isCorrectedHearingListing(row: Row): boolean {
   const subject = typeof row.subject_identifier === 'string' ? row.subject_identifier.trim() : '';
   const key = typeof row.relationship_key === 'string' ? row.relationship_key : '';
-  const eventId = typeof row.house_event_id === 'string' ? row.house_event_id.trim() : '';
+  const eventId = typeof row.house_event_id === 'string' || typeof row.house_event_id === 'number' || typeof row.house_event_id === 'bigint'
+    ? String(row.house_event_id).trim() : '';
   const witnessKey = typeof row.witness_key === 'string' ? row.witness_key.trim() : '';
   if (CORRECTED_WITNESS_LISTINGS.has(subject) || CORRECTED_WITNESS_LISTINGS.has(witnessKey)) return true;
   if (CORRECTED_HEARING_EVENTS.has(eventId)) return true;
@@ -177,7 +186,7 @@ export function isCorrectedHearingListing(row: Row): boolean {
 
 export function isHistoricalDateWindow(row: Row, lookupDate = ORGANIZATION_LOOKUP_DATE): boolean {
   const validThrough = typeof row.valid_through === 'string' ? row.valid_through.slice(0, 10) : '';
-  return /^\d{4}-\d{2}-\d{2}$/.test(validThrough) && validThrough < lookupDate;
+  return isValidIsoDate(validThrough) && validThrough < lookupDate;
 }
 
 export function sectionSourceState(section: ProfileSection, page?: SectionPage, lookupDate = ORGANIZATION_LOOKUP_DATE): SourceState {
@@ -275,7 +284,7 @@ export function validateOrganizationReturn(raw: unknown): OrganizationReturnCont
   if (typeof obj.orgId !== 'string' || !organizationId.test(obj.orgId)) return undefined;
   if (typeof obj.href !== 'string' || !obj.href.startsWith('/?table=' + organizations + '&')) return undefined;
   if (typeof obj.canonicalName !== 'string' || !obj.canonicalName.trim() || obj.canonicalName.length > 300) return undefined;
-  if (typeof obj.lookupDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(obj.lookupDate)) return undefined;
+  if (!isValidIsoDate(obj.lookupDate)) return undefined;
   if (typeof obj.releaseId !== 'string' || !obj.releaseId.startsWith('urn:spicyentities:release:')) return undefined;
   let params: URLSearchParams;
   try {

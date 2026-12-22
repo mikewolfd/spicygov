@@ -138,17 +138,22 @@ function Overview({sections, previews, collection, table, onNavigate, onSelect}:
     {sections.map(section => {
       const sample = previews?.[section.id];
       if (!sample || section.unavailable) return null;
-      const {rows} = sample;
-      const links = visibleLinks(section.table,rows);
+      const isRelationships = section.table.id === 'spicyentities_relationships';
+      const rows = isRelationships ? sample.rows.filter(r => !isCorrectedHearingListing(r)) : sample.rows;
+      const withheld = sample.rows.length - rows.length;
+      const adjustedCount = Math.max(0, sample.count - withheld);
+      const links = visibleLinks(section.table, rows);
       return <section key={section.id} className="profile-section">
         <h2>{section.label}</h2>
-        <p className="profile-muted">{rows.length < sample.count ? 'Latest ' + rows.length + ' of ' : ''}
-          {count(sample.count)} {sample.count === 1 ? 'record' : 'records'} · {publicationDate(section.table.published)}</p>
+        <p className="profile-muted">{sample.rows.length < sample.count ? 'Latest ' + rows.length + ' of ' : ''}
+          {count(adjustedCount)} {adjustedCount === 1 ? 'record' : 'records'} · {publicationDate(section.table.published)}</p>
         {section.table.metadataState !== table?.metadataState &&
           <p className="profile-muted">{tableMetadataMessage(section.table.metadataState)}</p>}
         <ul>{rows.map((row,i) => <RecordLink key={i} row={row} table={section.table} linkable={links[i]} origin={table?.id}
           collection={collection} onNavigate={onNavigate}/>)}</ul>
-        {rows.length < sample.count && <button type="button" className="profile-btn"
+        {withheld > 0 && <p role="status" className="profile-muted">
+          {withheld} corrected hearing {withheld === 1 ? 'listing was' : 'listings were'} withheld after oath review (no recipient path).</p>}
+        {rows.length < adjustedCount && <button type="button" className="profile-btn"
           onClick={() => onSelect(section.id)}>Browse all {section.label.toLowerCase()}</button>}
       </section>;
     })}
@@ -220,14 +225,16 @@ function AwardAttributionPanel({
       <div><dt>Action-time evidence</dt><dd>{awardResolution ? pretty(awardResolution.attribution.actionTimeEvidence) : 'Unconfirmed'}</dd></div>
       {locator && <div><dt>Original source locator</dt><dd>{locator}</dd></div>}
     </dl>
-    {targetHref && targetId ? <p className="award-return-link">
+    {targetHref && targetId && <p className="award-return-link">
       <ProfileLink href={targetHref} onNavigate={onNavigate}>
-        Back to {targetName} ({targetId} · as of {lookupDate})
+        Back to {targetName} ({targetId} · {awardResolution?.status === 'found' ? '' : 'referring profile · '}as of {lookupDate})
       </ProfileLink>
-    </p> : awardResolution?.status === 'ambiguous' ? <p role="status">
+    </p>}
+    {awardResolution?.status === 'ambiguous' ? <p role="status">
       Multiple organizations match this UEI. Review before attributing: {awardResolution.profiles.map((p, i) =>
         <span key={p.orgId}>{i > 0 ? ', ' : ''}<ProfileLink href={p.href} onNavigate={onNavigate}>{p.canonicalName} ({p.orgId})</ProfileLink></span>)}
-    </p> : awardResolution?.message ? <p role="status" className="profile-muted">{awardResolution.message}</p> : null}
+    </p> : awardResolution && awardResolution.status !== 'found' && awardResolution.message ?
+      <p role="status" className="profile-muted">{awardResolution.message}</p> : null}
     <p className="profile-muted">Snapshot assignments do not establish who held the identifier on the action date.
       Empty results apply only to the selected transaction file and reporting window.</p>
     {roundTripSql && <div className="organization-records">
@@ -273,11 +280,18 @@ function Connections(props: ProfileViewProps) {
     (!page.done || page.hasPrevious || active.filters.length !== 1 ||
       !active.table.recordIdentity?.columns.includes(active.filters[0].column));
   const isOrgProfile = props.table?.id === organizations;
-  const visibleRows = active && page
-    ? (active.table.id === 'spicyentities_relationships' ? page.rows.filter(r => !isCorrectedHearingListing(r)) : page.rows)
+  const keptIndices = active && page
+    ? page.rows.reduce<number[]>((acc, r, idx) => {
+        if (active.table.id !== 'spicyentities_relationships' || !isCorrectedHearingListing(r)) acc.push(idx);
+        return acc;
+      }, [])
     : [];
+  const visibleRows = active && page ? keptIndices.map(i => page.rows[i]) : [];
   const filteredOutCorrected = active && page ? page.rows.length - visibleRows.length : 0;
-  const links = active && page && !unverified ? page.linkable ?? visibleLinks(active.table, visibleRows) : [];
+  const filteredLinkable = active && page && page.linkable
+    ? keptIndices.map(i => page.linkable![i])
+    : undefined;
+  const links = active && page && !unverified ? filteredLinkable ?? visibleLinks(active.table, visibleRows) : [];
   const groups = active && scoreSections(active.table.id, page, scores);
   const record = (row: Row, i: number) => active && page && <RecordLink key={i} row={row} table={active.table}
     dashboard={page.dashboard} linkable={links[i] ?? false} origin={props.table?.id} collection={collection} onNavigate={onNavigate}/>;
@@ -326,6 +340,8 @@ function Connections(props: ProfileViewProps) {
         {awardRoundTripSql && <CopyDuckdbSql sql={awardRoundTripSql} text="Copy award round-trip SQL"
           label="Copy immutable award attribution DuckDB SQL with SHA-256 guards"
           title="Verifies SHA-256 digests and reproduces award attribution for this organization in DuckDB"/>}
+        {active.table.id === 'spicyentities_relationships' && filteredOutCorrected > 0 &&
+          <p className="profile-muted">Note: Explorer and single-table SQL query the raw published file without applying the House event 118599 oath correction filter.</p>}
       </div>}
       {page.fallback && !reload && <p role="status">{scanMessages[page.fallback]}</p>}
       {page.count !== undefined && page.offset !== undefined && page.rows.length > 0 && <p className="profile-muted">
@@ -455,7 +471,8 @@ export function ProfileView(props: ProfileViewProps) {
     row && !grouped ? recordTitle(table,row) : table.label);
   const resolved = legacy && row && profileForRow(table,row);
   const exact = resolved && resolved.kind === 'profile' ? resolved : route;
-  const byline = comparisonTitle && fact('Scorecard') ? [fact('Scorecard')] : session || table.id==='agency_lifecycle_stats' || props.contextFacts?.length ? [] : exact.filters.flatMap(f => {
+  const correctedHearing = !grouped && !!row && table.id === 'spicyentities_relationships' && isCorrectedHearingListing(row);
+  const byline = correctedHearing || (comparisonTitle && fact('Scorecard')) ? (comparisonTitle && fact('Scorecard') ? [fact('Scorecard')] : []) : session || table.id==='agency_lifecycle_stats' || props.contextFacts?.length ? [] : exact.filters.flatMap(f => {
     if (technicalKey(f.column) || opaqueIdentifier(f.value) || /_(index|key)$/.test(f.column)) return [];
     if (!grouped && table.id === 'amendments' && f.column === 'amendment_id') {
       const label = amendmentLabel(f.value);
@@ -508,7 +525,7 @@ export function ProfileView(props: ProfileViewProps) {
         <CboObservation table={table} row={row}/> :
       <><h1 className={heading.length > 80 ? "profile-long-title" : undefined}>{heading}</h1>
         {byline.length > 0 && <p className="profile-byline">{byline.join(' · ')}</p>}
-        {row && !grouped && !props.contextFacts?.length && table.id!=='roll_call_votes' && <ProfileFacts table={table} row={row} heading={heading}/>}
+        {row && !grouped && !correctedHearing && !props.contextFacts?.length && table.id!=='roll_call_votes' && <ProfileFacts table={table} row={row} heading={heading}/>}
       </>}
     {row && table.id === 'spicyentities_relationships' && row.relationship_type === 'testified_representing' &&
       (isCorrectedHearingListing(row)
@@ -535,7 +552,7 @@ export function ProfileView(props: ProfileViewProps) {
     {datedStatus && <p className="profile-muted">{publicationLabel(table.published)}</p>}
     {tableMetadataMessage(table.metadataState) && <p className="profile-muted">{tableMetadataMessage(table.metadataState)}</p>}
     {isScore && <Connections {...props}/>}
-    {row && !grouped && <ProfileReferences collection={props.collection} table={table} row={row}
+    {row && !grouped && !correctedHearing && <ProfileReferences collection={props.collection} table={table} row={row}
       current={route.href} onNavigate={onNavigate}/>}
     {!isScore && <Connections {...props}/>}
     <Evidence table={table} keys={exact.filters} onNavigate={onNavigate}

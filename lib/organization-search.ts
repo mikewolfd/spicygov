@@ -11,6 +11,7 @@ import {
   entityRedirects,
   identifiers,
   isCorrectedHearingListing,
+  isValidIsoDate,
   optionalCollectionStates,
   organizationId,
   organizations,
@@ -128,9 +129,7 @@ export function normalizeSearchText(value: string): string {
 function isoDate(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim().slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return null;
-  const parsed = new Date(trimmed + 'T00:00:00Z');
-  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === trimmed ? trimmed : null;
+  return isValidIsoDate(trimmed) ? trimmed : null;
 }
 
 export function isDateEligible(validFrom: unknown, validThrough: unknown, on: string): boolean {
@@ -615,7 +614,10 @@ async function readOrganizationsByIds(orgTable: Dataset, orgIds: string[], signa
 }
 
 async function readRedirectsMap(redirectsTable: Dataset | undefined, signal?: AbortSignal): Promise<Row[]> {
-  if (!redirectsTable || !pinnedEntityFile(redirectsTable)) return [];
+  if (!redirectsTable) return [];
+  if (!pinnedEntityFile(redirectsTable)) {
+    throw new Error('Pinned SpicyEntities redirect table verification failed.');
+  }
   return readPinnedRows(redirectsTable, ['superseded_id', 'entity_kind', 'current_id', 'reason', 'since'], undefined, signal);
 }
 
@@ -700,10 +702,17 @@ export async function searchOrganizationsWithReader(
       if (Number(metadata.num_rows) !== member.rows) {
         throw new Error('The Parquet footer differs from the published row count.');
       }
-      // Stream in bounded batches so scanning 1.3M labels stays low-memory and cancellable.
+      // Stream in bounded batches so scanning 1.3M labels stays low-memory and
+      // cancellable. Collect exact matches independently across the entire file
+      // so capped prefix hits never drop later exact matches (e.g. NATIONAL/DELTA),
+      // and bucket current vs historical prefix hits separately so historical
+      // rows cannot starve current matches.
       const batchSize = 50_000;
-      const maxLabelHits = 500;
-      let truncated = false;
+      const maxPrefixHits = 500;
+      const exactRows: Row[] = [];
+      const prefixCurrentRows: Row[] = [];
+      const prefixHistoricalRows: Row[] = [];
+      let prefixTruncated = false;
       for (let start = 0; start < member.rows; start += batchSize) {
         options.signal?.throwIfAborted();
         const end = Math.min(member.rows, start + batchSize);
@@ -721,18 +730,29 @@ export async function searchOrganizationsWithReader(
         for (const row of batch) {
           if (!isAllowedLabelRow(row)) continue;
           const norm = normalizeSearchText(String(row.label));
-          if (norm === needle || norm.startsWith(needle)) {
-            labelRows.push(row);
-            if (labelRows.length >= maxLabelHits) {
-              truncated = true;
-              break;
+          if (norm === needle) {
+            exactRows.push(row);
+          } else if (norm.startsWith(needle)) {
+            const eligible = isDateEligible(row.valid_from, row.valid_through, matchedOn);
+            if (eligible) {
+              if (prefixCurrentRows.length < maxPrefixHits) prefixCurrentRows.push(row);
+              else prefixTruncated = true;
+            } else if (prefixHistoricalRows.length < maxPrefixHits) {
+              prefixHistoricalRows.push(row);
+            } else {
+              prefixTruncated = true;
             }
           }
         }
-        if (truncated) break;
       }
       options.signal?.throwIfAborted();
-      matchedOrgIds = [...new Set(labelRows.map(r => String(r.entity_id)))].slice(0, 250);
+      labelRows = [...exactRows, ...prefixCurrentRows, ...prefixHistoricalRows];
+      const exactOrgIds = [...new Set(exactRows.map(r => String(r.entity_id)))];
+      const exactSet = new Set(exactOrgIds);
+      const prefixOrgIds = [...new Set([...prefixCurrentRows, ...prefixHistoricalRows].map(r => String(r.entity_id)))]
+        .filter(id => !exactSet.has(id));
+      const prefixBudget = Math.max(0, 250 - exactOrgIds.length);
+      matchedOrgIds = [...exactOrgIds, ...prefixOrgIds.slice(0, prefixBudget)];
       if (matchedOrgIds.length) {
         orgRows = await readOrganizationsByIds(orgTable, matchedOrgIds, options.signal);
       }
@@ -742,10 +762,10 @@ export async function searchOrganizationsWithReader(
         rawQuery,
         options,
       );
-      if (truncated) {
+      if (prefixTruncated && res.profileCount > 0) {
         return {
           ...res,
-          message: `Showing the first ${res.profileCount} matching profiles (scan capped at ${maxLabelHits} label rows). Enter a more specific name or identifier.`,
+          message: `Showing all exact matches plus up to ${maxPrefixHits} prefix label rows (additional prefix matches omitted). Enter a more specific name or identifier.`,
         };
       }
       return res;
@@ -760,6 +780,86 @@ export async function searchOrganizationsWithReader(
   } catch (error) {
     if (options.signal?.aborted) throw error;
     return unavailable('Organization search could not verify the pinned public SpicyEntities files.');
+  }
+}
+
+export function buildAwardOrganizationResolution(
+  transactionRow: Row,
+  orgRows: Row[],
+  idRows: Row[],
+  redirectRows: Row[] | undefined,
+  byId: Map<string, Dataset | undefined>,
+  lookupDate = ORGANIZATION_LOOKUP_DATE,
+): AwardOrganizationResolution {
+  const limitations = awardAttributionLimitations();
+  const attribution = resolveAwardAttribution(transactionRow, idRows, lookupDate);
+  if (!attribution.recipientUei) {
+    return { status: 'empty', attribution, profiles: [], limitations, message: 'This transaction has no recipient UEI.' };
+  }
+  const search = searchOrganizationRecords(
+    { organizations: orgRows, identifiers: idRows, redirects: redirectRows, tables: byId },
+    attribution.recipientUei,
+    { scheme: 'sam', asOfDate: lookupDate, includeHistorical: true },
+  );
+  // Deduplicate by orgId so one organization with multiple dated identifier
+  // rows is never mislabeled as ambiguous.
+  const dedupedByOrg = new Map<string, OrganizationMatch>();
+  for (const match of search.matches) {
+    if (!dedupedByOrg.has(match.orgId)) dedupedByOrg.set(match.orgId, match);
+  }
+  const allProfiles = [...dedupedByOrg.values()];
+  const profiles = attribution.orgId
+    ? allProfiles.filter(m => m.orgId === attribution.orgId)
+    : allProfiles;
+
+  switch (attribution.assignment) {
+    case 'ambiguous':
+      return {
+        status: 'ambiguous',
+        attribution,
+        profiles,
+        limitations,
+        message: `Multiple organizations match UEI ${attribution.recipientUei}. Review before attributing.`,
+      };
+    case 'date_conflict':
+      return {
+        status: 'empty',
+        attribution,
+        profiles,
+        limitations,
+        message: `Identifier owner conflicts with action date ${attribution.actionDate ?? 'unknown'}. Snapshot match (${attribution.snapshotOrgId ?? 'none'}) was withheld.`,
+      };
+    case 'unassigned':
+      return {
+        status: 'empty',
+        attribution,
+        profiles,
+        limitations,
+        message: profiles.length > 0
+          ? `No approved organization holds UEI ${attribution.recipientUei} on ${lookupDate}; only historical or expired identifier records exist.`
+          : `No approved public organization matches UEI ${attribution.recipientUei} in ${ORGANIZATION_RELEASE_ID} on ${lookupDate}.`,
+      };
+    case 'event_match':
+    case 'snapshot_match':
+      if (profiles.length === 1) {
+        return { status: 'found', attribution, profiles, limitations };
+      }
+      if (profiles.length === 0) {
+        return {
+          status: 'empty',
+          attribution,
+          profiles,
+          limitations,
+          message: `Matched identifier ${attribution.recipientUei} (${attribution.orgId}), but no publishable organization profile was found in ${ORGANIZATION_RELEASE_ID}.`,
+        };
+      }
+      return {
+        status: 'ambiguous',
+        attribution,
+        profiles,
+        limitations,
+        message: `Multiple profiles matched UEI ${attribution.recipientUei}. Review before attributing.`,
+      };
   }
 }
 
@@ -811,18 +911,7 @@ export async function lookupOrganizationForAward(
     const orgIdsToLoad = attribution.orgId ? [attribution.orgId] : candidateOrgIds;
     const orgRows = await readOrganizationsByIds(orgTable, orgIdsToLoad, signal);
     const redirectRows = await readRedirectsMap(byId.get(entityRedirects), signal);
-    const search = searchOrganizationRecords(
-      { organizations: orgRows, identifiers: idRows, redirects: redirectRows, tables: byId },
-      baseAttribution.recipientUei,
-      { scheme: 'sam', asOfDate: ORGANIZATION_LOOKUP_DATE, includeHistorical: true, signal },
-    );
-    const profiles = attribution.orgId
-      ? search.matches.filter(m => m.orgId === attribution.orgId)
-      : search.matches;
-    const status = attribution.assignment === 'ambiguous' ? 'ambiguous'
-      : attribution.orgId && profiles.length === 1 ? 'found'
-      : profiles.length === 0 ? 'empty' : 'ambiguous';
-    return { status, attribution, profiles, limitations };
+    return buildAwardOrganizationResolution(transactionRow, orgRows, idRows, redirectRows, byId, ORGANIZATION_LOOKUP_DATE);
   } catch (error) {
     if (signal?.aborted) throw error;
     return {

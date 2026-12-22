@@ -210,6 +210,12 @@ export function IdSearch({tables, onNavigate, initialTable, onOpen, error, searc
   }
 
   function onInputKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      resetOrgSearch();
+      setOpen(false);
+      return;
+    }
     if (!groupedResults.length) return;
     if (event.key === 'ArrowDown') {
       event.preventDefault();
@@ -220,9 +226,6 @@ export function IdSearch({tables, onNavigate, initialTable, onOpen, error, searc
     } else if (event.key === 'Enter' && activeIndex >= 0 && activeIndex < groupedResults.length) {
       event.preventDefault();
       navigateToHref(groupedResults[activeIndex].primary.href);
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
-      setOpen(false);
     }
   }
 
@@ -249,7 +252,7 @@ export function IdSearch({tables, onNavigate, initialTable, onOpen, error, searc
             aria-autocomplete="list"
             placeholder="E000295, 119-s-4952, org:…, KAJUT9DFFJK2, CIK 0001311016, or name"
             value={value}
-            onChange={e => { setValue(e.target.value); if (orgResult) resetOrgSearch(); }}
+            onChange={e => { setValue(e.target.value); if (orgResult || searching) resetOrgSearch(); }}
             onKeyDown={onInputKeyDown}
             required
           />
@@ -282,7 +285,7 @@ export function IdSearch({tables, onNavigate, initialTable, onOpen, error, searc
         {fields.map((name, i) => <KeyField key={dataset + name} dataset={dataset} column={name}
           index={i} initial={i ? '' : value} required={!scope.length || scope.includes(name)}/>)}
         {scope.length > 0 && <p>Enter just the {pretty(scope[0])} to see all matching records.</p>}
-        {(error || unavailable || (message && orgResult?.status !== 'empty')) && <p role="alert">{error || (unavailable ?
+        {(error || unavailable || (message && orgResult?.status !== 'empty' && orgResult?.status !== 'unavailable')) && <p role="alert">{error || (unavailable ?
           'This dataset is unavailable. Choose another dataset.' : message)}</p>}
         <button className="profile-btn" disabled={!ready || !!unavailable || searching}>
           {searching ? 'Searching…' : ready || error ? (orgMode && scheme !== 'auto' ? 'Search organizations' : 'Look up') : 'Loading datasets…'} <ArrowRight size={16}/>

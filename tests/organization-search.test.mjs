@@ -46,11 +46,13 @@ const {
   optionalCollectionStates,
   sectionSourceState,
   validateOrganizationReturn,
+  isValidIsoDate,
   organizationSections,
   detectOrganizationQuery,
   searchOrganizationRecords,
   searchOrganizationsWithReader,
   resolveAwardAttribution,
+  buildAwardOrganizationResolution,
   lookupOrganizationForAward,
   shouldHideHearingPath,
   pinnedDuckdbSql,
@@ -353,9 +355,51 @@ test('award attribution matches published SQL rules and keeps corrected hearing 
   // Corrected House hearing 118599 / listing 0b2f7030a643fa32 stays closed
   assert.equal(isCorrectedHearingListing({ subject_identifier: '0b2f7030a643fa32' }), true);
   assert.equal(isCorrectedHearingListing({ house_event_id: '118599' }), true);
+  assert.equal(isCorrectedHearingListing({ house_event_id: 118599 }), true);
+  assert.equal(isCorrectedHearingListing({ house_event_id: 118599n }), true);
   assert.equal(isCorrectedHearingListing({ relationship_key: 'ct_witness_appearance:0b2f7030a643fa32|testified_representing|sam:LLTVM1N2SJN5' }), true);
   assert.equal(shouldHideHearingPath({ relationship_type: 'testified_representing', subject_identifier: '0b2f7030a643fa32' }), true);
   assert.equal(shouldHideHearingPath({ relationship_type: 'testified_representing', subject_identifier: 'other' }), false);
+
+  // buildAwardOrganizationResolution distinguishes date_conflict, historical unassigned, multi-row single-org, and ambiguous
+  const singleOrgMultiRows = [
+    { entity_kind: 'organization', source_system: 'sam', source_identifier: 'MULTIDATE001', org_id: 'org:3f35a448778e0cd8', valid_from: '2020-01-01', valid_through: '2024-12-31' },
+    { entity_kind: 'organization', source_system: 'sam', source_identifier: 'MULTIDATE001', org_id: 'org:3f35a448778e0cd8', valid_from: '2025-01-01', valid_through: null },
+  ];
+  const multiRowRes = buildAwardOrganizationResolution(
+    { transaction_key: 'tx-multi', recipient_uei: 'MULTIDATE001', action_date: '2025-04-10' },
+    [fixtureOrgs[2]], singleOrgMultiRows, [], tableMap, '2026-11-22',
+  );
+  assert.equal(multiRowRes.status, 'found');
+  assert.equal(multiRowRes.profiles.length, 1);
+
+  const conflictRes = buildAwardOrganizationResolution(
+    { transaction_key: 'tx-conflict', recipient_uei: 'REASSIGN0002', action_date: '2024-06-01' },
+    [{ ...fixtureOrgs[2], org_id: 'org:2222222222222222', uei: 'REASSIGN0002' }],
+    conflictIds, [], tableMap, '2026-11-22',
+  );
+  assert.equal(conflictRes.status, 'empty');
+  assert.equal(conflictRes.attribution.assignment, 'date_conflict');
+  assert.match(conflictRes.message, /conflicts with action date 2024-06-01/);
+
+  const histOnlyIds = [
+    { entity_kind: 'organization', source_system: 'sam', source_identifier: 'OLDONLY00001', org_id: 'org:3f35a448778e0cd8', valid_from: '2010-01-01', valid_through: '2015-12-31' },
+  ];
+  const histRes = buildAwardOrganizationResolution(
+    { transaction_key: 'tx-hist', recipient_uei: 'OLDONLY00001', action_date: '2025-04-10' },
+    [fixtureOrgs[2]], histOnlyIds, [], tableMap, '2026-11-22',
+  );
+  assert.equal(histRes.status, 'empty');
+  assert.equal(histRes.attribution.assignment, 'unassigned');
+  assert.match(histRes.message, /historical or expired/);
+
+  const ambigRes = buildAwardOrganizationResolution(
+    { transaction_key: 'tx-ambig', recipient_uei: 'DUALOWNER001', action_date: '2025-04-10' },
+    [{ ...fixtureOrgs[2], org_id: 'org:1111111111111111', uei: 'DUALOWNER001' }, { ...fixtureOrgs[1], org_id: 'org:2222222222222222', uei: 'DUALOWNER001' }],
+    dualIds, [], tableMap, '2026-11-22',
+  );
+  assert.equal(ambigRes.status, 'ambiguous');
+  assert.match(ambigRes.message, /Multiple organizations match/);
 });
 
 test('pinnedOrganizationAwardDuckdbSql emits digest-guarded immutable SQL and rejects tampered inputs', () => {
@@ -380,6 +424,12 @@ test('pinnedOrganizationAwardDuckdbSql emits digest-guarded immutable SQL and re
   assert.equal(pinnedOrganizationAwardDuckdbSql({ transactionsTable: txTable, identifiersTable: idTable, orgId: 'not-an-org' }), undefined);
   assert.equal(pinnedOrganizationAwardDuckdbSql({ transactionsTable: { ...txTable, members: [{ ...txTable.members[0], sha256: undefined }] }, identifiersTable: idTable, orgId: 'org:3f35a448778e0cd8' }), undefined);
   assert.equal(pinnedOrganizationAwardDuckdbSql({ transactionsTable: txTable, identifiersTable: { ...idTable, members: [{ ...idTable.members[0], etag: '"tampered"' }] }, orgId: 'org:3f35a448778e0cd8' }), undefined);
+  // Reject invalid calendar dates (P2-2)
+  assert.equal(isValidIsoDate('2026-99-99'), false);
+  assert.equal(isValidIsoDate('2026-02-30'), false);
+  assert.equal(isValidIsoDate('2026-11-22'), true);
+  assert.equal(pinnedOrganizationAwardDuckdbSql({ transactionsTable: txTable, identifiersTable: idTable, orgId: 'org:3f35a448778e0cd8', lookupDate: '2026-99-99' }), undefined);
+  assert.equal(pinnedOrganizationAwardDuckdbSql({ transactionsTable: txTable, identifiersTable: idTable, orgId: 'org:3f35a448778e0cd8', lookupDate: '2026-02-30' }), undefined);
 });
 
 test('distinguishes current, historical, verified-empty, and unavailable source states and renders round-trip UI', () => {
@@ -440,6 +490,8 @@ test('distinguishes current, historical, verified-empty, and unavailable source 
   assert.ok(validReturn);
   assert.equal(validateOrganizationReturn({ ...validReturn, href: 'https://evil.example/?x=1' }), undefined);
   assert.equal(validateOrganizationReturn({ ...validReturn, orgId: 'bad' }), undefined);
+  assert.equal(validateOrganizationReturn({ ...validReturn, lookupDate: '2026-99-99' }), undefined);
+  assert.equal(validateOrganizationReturn({ ...validReturn, lookupDate: '2026-02-30' }), undefined);
 
   const txHtml = renderToStaticMarkup(createElement(ProfileView, {
     collection: { tables: [...tables, txTable], joins: [] },
@@ -467,13 +519,51 @@ test('distinguishes current, historical, verified-empty, and unavailable source 
   assert.match(txHtml, /Snapshot assignments do not establish who held the identifier on the action date\./);
   assert.match(txHtml, /Copy immutable round-trip DuckDB SQL with SHA-256 guards/);
 
-  // Hearing 118599 closed banner on relationship view
-  const relRoute = { kind: 'profile', id: relTable.id, filters: [{ column: 'relationship_key', value: 'x' }], href: '/?table=spicyentities_relationships&where=[]&view=profile' };
+  // validReturn MUST NOT hide date_conflict, ambiguous, or unassigned warnings (P1-3)
+  const conflictTxHtml = renderToStaticMarkup(createElement(ProfileView, {
+    collection: { tables: [...tables, txTable], joins: [] },
+    route: txRoute,
+    table: txTable,
+    row: portHeidenTx,
+    busy: false, error: '', lookup: { status: 'found', cursor: 242, positions: [72] },
+    sections: [], progress: 242,
+    organizationReturn: validReturn,
+    awardResolution: {
+      status: 'empty',
+      attribution: { ...resolveAwardAttribution(portHeidenTx, fixtureIds, ORGANIZATION_LOOKUP_DATE), assignment: 'date_conflict', orgId: null, actionTimeEvidence: 'unconfirmed' },
+      profiles: [],
+      limitations: ['Snapshot assignments do not establish who held the identifier on the action date.'],
+      message: 'Identifier owner conflicts with action date 2025-04-10. Snapshot match (org:3f35a448778e0cd8) was withheld.',
+    },
+    onRetry: () => {}, onContinue: () => {}, onStop: () => {}, onNavigate: () => {},
+    onSelect: () => {}, onNext: () => {}, onPrevious: () => {}, onStopSection: () => {}, onRetrySection: () => {},
+  }));
+  assert.match(conflictTxHtml, /Back to Native Village of Port Heiden \(org:3f35a448778e0cd8 · referring profile · as of 2026-11-22\)/);
+  assert.match(conflictTxHtml, /conflicts with action date 2025-04-10/);
+
+  // Hearing 118599 closed banner on direct relationship view suppresses facts & Linked records (P1-2)
+  const relRoute = { kind: 'profile', id: relTable.id, filters: [{ column: 'relationship_key', value: 'ct_witness_appearance:0b2f7030a643fa32' }], href: '/?table=spicyentities_relationships&where=[]&view=profile' };
+  const relJoin = {
+    child: relTable.id,
+    child_columns: ['object_entity_id'],
+    parent: orgTable.id,
+    parent_columns: ['org_id'],
+    kind: 'foreign_key',
+    reason: 'test',
+    completeKey: { child: true, parent: true },
+    directions: { forward: { available: true, measurement: { status: 'ok', scope: 'all' }, lookup: { status: 'ok', scope: 'all', requiresExactMatch: true } }, reverse: { available: true, measurement: { status: 'ok', scope: 'all' }, lookup: { status: 'ok', scope: 'all', requiresExactMatch: true } } },
+  };
   const hearingHtml = renderToStaticMarkup(createElement(ProfileView, {
-    collection: { tables, joins: [] },
+    collection: { tables, joins: [relJoin] },
     route: relRoute,
     table: relTable,
-    row: { relationship_key: 'ct_witness_appearance:0b2f7030a643fa32|testified_representing|sam:LLTVM1N2SJN5', relationship_type: 'testified_representing', subject_identifier: '0b2f7030a643fa32', object_entity_id: 'org:3f35a448778e0cd8' },
+    row: {
+      relationship_key: 'ct_witness_appearance:0b2f7030a643fa32',
+      relationship_type: 'testified_representing',
+      subject_identifier: '0b2f7030a643fa32',
+      object_entity_id: 'org:3f35a448778e0cd8',
+      object_identifier: 'LLTVM1N2SJN5',
+    },
     busy: false, error: '', lookup: { status: 'found', cursor: 1, positions: [0] },
     sections: [], progress: 1,
     onRetry: () => {}, onContinue: () => {}, onStop: () => {}, onNavigate: () => {},
@@ -481,6 +571,66 @@ test('distinguishes current, historical, verified-empty, and unavailable source 
   }));
   assert.match(hearingHtml, /118599/);
   assert.match(hearingHtml, /No recipient or organization path is exposed/);
+  assert.doesNotMatch(hearingHtml, /org:3f35a448778e0cd8/);
+  assert.doesNotMatch(hearingHtml, /LLTVM1N2SJN5/);
+  assert.doesNotMatch(hearingHtml, /Linked records/);
+
+  // Overview and Connections filter out corrected 118599 rows and keep linkable aligned (P1-2)
+  const portSectionsForFilter = organizationSections(tableMap, fixtureOrgs[2]);
+  const hearingSec = portSectionsForFilter[0];
+  const orgRouteForFilter = resolveProfileInput(tables, 'org:3f35a448778e0cd8');
+  const overviewHtml = renderToStaticMarkup(createElement(ProfileView, {
+    collection: { tables, joins: [] },
+    route: orgRouteForFilter,
+    table: orgTable,
+    row: fixtureOrgs[2],
+    busy: false, error: '', lookup: { status: 'found', cursor: 1, positions: [0] },
+    sections: portSectionsForFilter,
+    previews: {
+      [hearingSec.id]: {
+        count: 2,
+        etag: relTable.members[0].etag,
+        rows: [
+          { relationship_key: 'ct_witness_appearance:0b2f7030a643fa32', relationship_type: 'testified_representing', subject_identifier: '0b2f7030a643fa32', role_detail: 'Withheld Role', valid_from: '2025-01-01' },
+          { relationship_key: 'ct_witness_appearance:other1234567890a', relationship_type: 'testified_representing', subject_identifier: 'other1234567890a', role_detail: 'Kept Role', valid_from: '2025-01-01' },
+        ],
+      },
+    },
+    progress: 1,
+    onRetry: () => {}, onContinue: () => {}, onStop: () => {}, onNavigate: () => {},
+    onSelect: () => {}, onNext: () => {}, onPrevious: () => {}, onStopSection: () => {}, onRetrySection: () => {},
+  }));
+  assert.doesNotMatch(overviewHtml, /Withheld Role/);
+  assert.match(overviewHtml, /Kept Role/);
+  assert.match(overviewHtml, /1 corrected hearing listing was withheld/);
+
+  const connectionsHtml = renderToStaticMarkup(createElement(ProfileView, {
+    collection: { tables, joins: [] },
+    route: orgRouteForFilter,
+    table: orgTable,
+    row: fixtureOrgs[2],
+    busy: false, error: '', lookup: { status: 'found', cursor: 1, positions: [0] },
+    sections: portSectionsForFilter,
+    page: {
+      id: hearingSec.id,
+      status: 'ready',
+      done: true,
+      hasPrevious: false,
+      progress: 2,
+      linkable: [false, true],
+      rows: [
+        { relationship_key: 'ct_witness_appearance:0b2f7030a643fa32', relationship_type: 'testified_representing', subject_identifier: '0b2f7030a643fa32', role_detail: 'Withheld Role', valid_from: '2025-01-01' },
+        { relationship_key: 'ct_witness_appearance:other1234567890a', relationship_type: 'testified_representing', subject_identifier: 'other1234567890a', role_detail: 'Kept Role', valid_from: '2025-01-01' },
+      ],
+    },
+    progress: 2,
+    onRetry: () => {}, onContinue: () => {}, onStop: () => {}, onNavigate: () => {},
+    onSelect: () => {}, onNext: () => {}, onPrevious: () => {}, onStopSection: () => {}, onRetrySection: () => {},
+  }));
+  assert.doesNotMatch(connectionsHtml, /Withheld Role/);
+  // linkable[1] === true stayed aligned with the kept row, so it renders as an <a> link!
+  assert.match(connectionsHtml, /<a [^>]*>Hearing listing · Kept Role/);
+  assert.match(connectionsHtml, /without applying the House event 118599 oath correction filter/);
 
   // Verified empty message on organization profile section
   const portSections = organizationSections(tableMap, fixtureOrgs[2]);
@@ -501,18 +651,26 @@ test('distinguishes current, historical, verified-empty, and unavailable source 
   assert.match(emptyHtml, /Verified empty/);
   assert.match(emptyHtml, /No approved evidence in this publication\./);
 
-  // IdSearch trigger accessible label & CSS mobile / focus guard
+  // IdSearch trigger accessible label & source invariants (P2-1) + CSS mobile / focus guard
   const triggerHtml = renderToStaticMarkup(createElement(IdSearch, { tables, onNavigate: () => {} }));
   assert.match(triggerHtml, /aria-label="Find by ID or organization"/);
+  const idSearchSrc = fs.readFileSync(path.join(process.cwd(), 'components/profiles/id-search.tsx'), 'utf8');
+  assert.match(idSearchSrc, /if \(orgResult \|\| searching\) resetOrgSearch\(\)/);
+  assert.match(idSearchSrc, /event\.key === 'Escape'[\s\S]*?resetOrgSearch\(\);[\s\S]*?setOpen\(false\);/);
+  assert.match(idSearchSrc, /orgResult\?\.status !== 'empty' && orgResult\?\.status !== 'unavailable'/);
   const css = fs.readFileSync(path.join(process.cwd(), 'components/profiles/profiles.css'), 'utf8');
   assert.match(css, /@media \(max-width: 490px\)[\s\S]*min-height: 48px/);
   assert.match(css, /:focus-visible/);
 });
 
-test('reader fails closed as unavailable when pinned files are missing or tampered', async () => {
+test('reader fails closed as unavailable when pinned files are missing or tampered (including redirects)', async () => {
   const tampered = [{ ...orgTable, members: [{ ...orgTable.members[0], etag: '"wrong"' }] }, relTable, idTable, labelTable, redirectTable];
   const res = await searchOrganizationsWithReader(tampered, 'org:05b74a01798309ac');
   assert.equal(res.status, 'unavailable');
+  // Tampered entity_redirects must fail closed (P2-3), not silently return []
+  const tamperedRedirects = [orgTable, relTable, idTable, labelTable, { ...redirectTable, members: [{ ...redirectTable.members[0], etag: '"wrong"' }] }];
+  const resRedir = await searchOrganizationsWithReader(tamperedRedirects, 'org:00ab9f04e705fba7');
+  assert.equal(resRedir.status, 'unavailable');
 });
 
 test('real seed-v67 parquet reader round-trip via range requests', {
@@ -579,6 +737,28 @@ test('real seed-v67 parquet reader round-trip via range requests', {
     const florida2016 = await searchOrganizationsWithReader(tables, 'Florida College of Natural Health-Miami', { asOfDate: '2016-01-01' });
     assert.equal(florida2016.status, 'found');
     assert.equal(florida2016.matches[0].orgId, 'org:1f35ae659276601c');
+
+    // P1-1: exact matches past the 500-label prefix cap must still be returned!
+    const national = await searchOrganizationsWithReader(tables, 'NATIONAL');
+    assert.equal(national.status, 'ambiguous');
+    assert.ok(
+      national.matches.some(m => m.orgId === 'org:7caf9335e36db67d' && m.exactMatch === true && m.method === 'dba'),
+      'Expected exact NATIONAL dba match org:7caf9335e36db67d despite >3,700 prefix hits',
+    );
+    assert.equal(national.matches[0].exactMatch, true);
+
+    const delta = await searchOrganizationsWithReader(tables, 'DELTA');
+    assert.equal(delta.status, 'ambiguous');
+    assert.ok(
+      delta.matches.some(m => m.orgId === 'org:da24aa20ae52f8c8' && m.exactMatch === true),
+      'Expected exact DELTA match org:da24aa20ae52f8c8 despite >600 prefix hits',
+    );
+    assert.equal(delta.matches[0].exactMatch, true);
+
+    // P2-3: tampered entity_redirects fails closed even on real parquet reads
+    const tamperedRedir = [orgTable, relTable, idTable, labelTable, { ...redirectTable, members: [{ ...redirectTable.members[0], etag: '"wrong"' }] }];
+    const badRedirRes = await searchOrganizationsWithReader(tamperedRedir, 'org:00ab9f04e705fba7');
+    assert.equal(badRedirRes.status, 'unavailable');
   } finally {
     globalThis.fetch = prevFetch;
   }

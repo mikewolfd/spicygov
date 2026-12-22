@@ -1,6 +1,6 @@
 import type { Dataset, Filter } from './catalog';
 import { effectiveFilterValues, exactTimestamp, keyType, validFilter, validateFilterValue } from './filter-values';
-import { ORGANIZATION_LOOKUP_DATE, organizationId, pinnedEntityFile } from './organization-profiles';
+import { ORGANIZATION_LOOKUP_DATE, isValidIsoDate, organizationId, pinnedEntityFile } from './organization-profiles';
 import { DATA_BASE, dataUrl, digest } from './publication-evidence';
 
 function pinnedFiles(table: Dataset) {
@@ -69,7 +69,7 @@ export type OrganizationAwardSqlParams = {
 export function pinnedOrganizationAwardDuckdbSql(params: OrganizationAwardSqlParams): string | undefined {
   const { transactionsTable, identifiersTable } = params;
   const lookupDate = params.lookupDate ?? ORGANIZATION_LOOKUP_DATE;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(lookupDate)) return;
+  if (!isValidIsoDate(lookupDate)) return;
   if (!pinnedFiles(transactionsTable) || !pinnedFiles(identifiersTable)) return;
   if (transactionsTable.id !== 'usaspending_transactions' || identifiersTable.id !== 'spicyentities_identifiers') return;
   if (transactionsTable.members.length !== 1 || identifiersTable.members.length !== 1) return;
