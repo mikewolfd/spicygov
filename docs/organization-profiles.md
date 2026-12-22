@@ -1,51 +1,71 @@
 # Organization profiles
 
-Use **Find by ID** with a SpicyEntities organization ID such as
-`org:096ecfb1a8ccc5b5`. The organization page uses the ordinary profile route
-and record reader. It opens after the complete key matches one published row.
+Use **Find by ID** to open a SpicyEntities organization by public ID (such as
+`org:096ecfb1a8ccc5b5`), canonical name, former name, alias, or supported
+issuer ID (UEI, EIN, SEC CIK, FEC committee ID, LEI, IPEDS, OPEID, FDIC Cert,
+ROR, or Wikidata ID). Organization pages use the ordinary profile route and
+record reader. It opens after the complete key matches one published row.
 **View record** opens that row. Choose a related section to inspect the links
 and open the matching Explorer rows. An incomplete scan can continue on the
-next page. An empty result says nothing about activity outside that source.
+next page. A verified empty result applies only to the selected source and says
+nothing about activity outside it.
 
 [The checked-in release selection](../lib/organization-release.json) records
-the schema, file identities and strong ETags of three public files selected
-from [SpicyEntities](https://data.spicygov.ai/spicyentities/publication.v1.json).
-The browser reads the versioned files directly. It checks the ETag, byte
-ranges and declared row counts. That public release can differ in date from
-the current SpicyGov datasets. To refresh the selection, compare the public
-manifest digest, release ID and lock, verify each file's SHA-256, size,
-schema, row count, audience and key uniqueness, then check the served ETag
-and conditional range response. Recheck identifier joins and the reviews below.
+the schema, file identities and strong ETags of the pinned public files selected
+from [SpicyEntities `seed-v67`](https://data.spicygov.ai/spicyentities/publication.v1.json)
+(`lookupDate` `2026-11-22`): `organization_crosswalk`, `projected_relationships`,
+`entity_identifiers`, `entity_labels`, `entity_redirects`, and the sorted
+`search_entities` index. The browser reads the versioned files directly. It
+checks the ETag, byte ranges and declared row counts. That public release can
+differ in date from the current SpicyGov datasets. To refresh the selection,
+compare the public manifest digest, release ID and lock, verify each file's
+SHA-256, size, schema, row count, audience and key uniqueness, then check the
+served ETag and conditional range response. Recheck identifier joins and the
+reviews below.
 
-Only active public records can open related sections. The federal Unique
-Entity ID selects SAM.gov registrations, USAspending recipient records and
-award transactions. The federal election committee ID selects committee
-history. An employer identification number selects tax filings and grants
-in each reporting role. Each of those three fields matched the published
-organization identifier for the same source and organization in seed-v42.
-A tax ID lookup cannot establish legal identity on its own. No safe
-organization ID maps this release to rulemaking commenters, lobbying clients
-or registrants, or parties to litigation.
+Search enforces strict public allowlists (`audience = 'publishable'`,
+`entity_kind = 'organization'`, approved `label_kind` values, and known public
+issuer systems). Private review leads, unapproved aliases, and speculative
+relationships never enter search results, page data, or copied SQL. Exact
+matches rank ahead of prefix matches; ambiguous names list distinct profiles
+without auto-selecting one. Retired (`merged` or `duplicate`), `split`, and
+`inactive` records keep their own ID, assign no new activity, and link any
+recorded successor separately from `entity_redirects`. Date-bounded former
+names and historical identifiers distinguish `current` and `historical` states
+relative to the lookup date.
 
-The **Copy DuckDB SQL** action reproduces all matching rows of the selected
-source in DuckDB with the httpfs extension. It includes the publication's
-exact file paths and filters, independent of screen pagination and sort
-order. It omits mutable file URLs, unresolved members, transformed
-compatibility views and connections that need extra matching logic. A
-versioned URL identifies the selected release. DuckDB does not repeat the
-browser's conditional range checks.
+Only active public records can open related activity sections. The federal
+Unique Entity ID selects SAM.gov registrations, USAspending recipient records
+and award transactions. The federal election committee ID selects committee
+history. An employer identification number selects tax filings and grants in
+each reporting role. A ten-digit SEC CIK selects SEC filings and reported facts
+when those tables are present in the selected catalog. Optional collections
+not loaded from an approved public release (parent claims, rulemaking comments,
+lobbying filings, and relationship graph) render explicitly as `unavailable`.
 
-## Hearing attribution review for seed-v42
+Award transaction profiles link back to their dated organization profile with
+source locators, snapshot vs. bounded event assignment status, and the
+limitation that snapshot assignments do not establish who held an identifier on
+the action date. The **Copy DuckDB SQL** action reproduces matching rows of a
+single pinned table, and **Copy award round-trip SQL** / **Copy round-trip
+DuckDB SQL** emit digest-guarded (`read_blob` SHA-256) DuckDB `httpfs` SQL
+pinned to both immutable files.
 
-The published source can match a listed affiliation by normalized name.
-A listing alone does not prove testimony or establish a legal entity. Some
+## Hearing attribution review
+
+The published source can match a listed affiliation by normalized name. A
+listing alone does not prove testimony or establish a legal entity. Some
 year-only listings use January 1 in the source, so the page shows only the
 year in hearing previews. The full source remains available in Explorer.
 
-The following source conflicts suspend hearing attribution on the affected
-profiles. Existing source IDs and records remain unchanged. Reopen each
-section only when a corrected source release distinguishes the organizations
-or independent evidence verifies the disputed links.
+House hearing event `118599` (witness listing `0b2f7030a643fa32`) reported
+“No, but took Oath” in the source XML. It is withheld with zero recipient or
+organization paths even if an older relationship table is supplied. Direct
+award lookup (such as Native Village of Port Heiden transaction
+`9572_01948_-NONE-_90.100_00`) remains accessible independently.
+
+The following source conflicts also remain on hold without removing public
+registrations or redirecting IDs:
 
 | Organization ID and federal registration | Evidence requiring separate review |
 | --- | --- |

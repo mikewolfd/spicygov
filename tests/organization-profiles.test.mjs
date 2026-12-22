@@ -34,18 +34,25 @@ test('a public organization ID opens the same exact route from search, a row or 
   assert.equal(resolveProfileInput(tables,'org:096ecfb1a8ccc5b5x').kind,'choose');
   assert.equal(resolveProfileInput(withOrganizationTables([table]),row.org_id).kind,'unavailable');
   assert.deepEqual(profileSections({tables,joins:[]},route,{...row,org_id:'org:0000000000000000'}),[]);
-  for (const overrides of [{status:'inactive'},{status:'merged'},{status:'split'},{audience:'private'}])
-    assert.deepEqual(sections({...row,...overrides}),[]);
+  for (const overrides of [{status:'inactive'},{status:'merged'},{status:'split'},{audience:'private'}]) {
+    const list = sections({...row,...overrides});
+    if (overrides.audience === 'private') {
+      assert.deepEqual(list,[]);
+    } else {
+      assert.ok(list.every(s => s.table.family === 'spicyentities'));
+    }
+  }
 });
 
 test('hearing and committee sections preserve the published direction, system, audience and record key',async () => {
-  const [hearing,inbound,history,outbound,ids] = sections();
+  const [hearing,inbound,history,outbound,labelsSection,ids] = sections();
   const criteria = s => Object.fromEntries(s.filters.map(f=>[f.column,f.value]));
   assert.deepEqual(criteria(hearing),{object_kind:'organization',object_entity_id:row.org_id,audience:'publishable',
     relationship_type:'testified_representing',subject_system:'ct_witness_appearance'});
   assert.equal(criteria(inbound).subject_system,'fec_committee');
   assert.equal(criteria(inbound).object_entity_id,row.org_id);
   assert.equal(criteria(outbound).subject_entity_id,row.org_id);
+  assert.deepEqual(criteria(labelsSection),{entity_kind:'organization',entity_id:row.org_id});
   assert.deepEqual(criteria(ids),{entity_kind:'organization',org_id:row.org_id});
   assert.ok(history.unavailable);
   await assert.rejects(sectionRequest(history,0),/No qualified/);
@@ -114,7 +121,7 @@ test('DuckDB queries quote the exact release, all parts, literal alternatives an
   assert.ok(sql.includes(`"e""in" IN ('001''2', '003')`));
   assert.match(sql,/"kind" IS NULL/);
   assert.doesNotMatch(sql,/ignored/);
-  assert.match(pinnedDuckdbSql(table,route.filters),/seed-v42-39c25a2dd540\/organization_crosswalk\.parquet/);
+  assert.match(pinnedDuckdbSql(table,route.filters),/seed-v67-37f6048f37d4\/organization_crosswalk\.parquet/);
   const snap = {...example,members:[{url:'https://data.spicygov.ai/materialized/rulemaking/snapshots/snapshot_2026/records.parquet',
     rows:3,byteSize:30}],memberCount:1,publication:{kind:'rulemaking',snapshotId:'snapshot_2026',sha256:hash}};
   assert.match(pinnedDuckdbSql(snap,[]),/snapshot_2026/);

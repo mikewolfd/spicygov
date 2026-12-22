@@ -1,6 +1,14 @@
 "use client";
 import { CopyDuckdb } from '../components/copy-duckdb';
-import { withOrganizationTables } from '../lib/organization-profiles';
+import {
+  ORGANIZATION_LOOKUP_DATE,
+  ORGANIZATION_RELEASE_ID,
+  buildOrganizationProfileHref,
+  organizations,
+  validateOrganizationReturn,
+  withOrganizationTables,
+  type OrganizationReturnContext,
+} from '../lib/organization-profiles';
 import { ProfilePage } from '../components/profile-page';
 import { IdSearch } from '../components/profiles/id-search';
 import { recordTitle } from '../components/profiles/record-links';
@@ -310,7 +318,7 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
     : table
       ? defaultColumns(table)
       : [];
-  function navigate(state: LocationState, preserveScanIntent = false) {
+  function navigate(state: LocationState, preserveScanIntent = false, organizationReturn?: OrganizationReturnContext) {
     const prev = locationRef.current;
     const scopeChanged =
       state.id !== prev.id ||
@@ -333,9 +341,10 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
     }
     locationRef.current = state;
     const publicationId = state.id === prev.id ? window.history.state?.publicationId : undefined;
-    const historyState: ExplorerHistoryState = {
+    const historyState: ExplorerHistoryState & { organizationReturn?: OrganizationReturnContext } = {
       ...(state.detail && state.from ? { explorerReturn: true } : {}),
       ...(publicationId ? { publicationId } : {}),
+      ...(organizationReturn ? { organizationReturn } : {}),
     };
     window.history.pushState(historyState, "", makeHref(state));
     setLocation(state);
@@ -369,7 +378,24 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
       window.history.replaceState({...window.history.state, returnState}, '');
     }
     if (next.detail && table) next.from = table.label;
-    navigate(next);
+    let orgReturn: OrganizationReturnContext | undefined;
+    if (profile?.kind === 'profile' && table?.id === organizations && activeRecordState?.row &&
+        ['usaspending_transactions', 'usaspending_recipients', 'sam_entities', 'irs990_filings', 'irs990_grants', 'fec_committee_history', 'sec_filings', 'sec_reported_facts'].includes(next.id)) {
+      const orgRow = activeRecordState.row;
+      const orgId = typeof orgRow.org_id === 'string' ? orgRow.org_id : '';
+      const orgHref = buildOrganizationProfileHref(orgId);
+      if (orgHref) {
+        orgReturn = validateOrganizationReturn({
+          href: orgHref,
+          orgId,
+          canonicalName: typeof orgRow.canonical_name === 'string' ? orgRow.canonical_name : orgId,
+          lookupDate: typeof orgRow.as_of === 'string' ? orgRow.as_of.slice(0, 10) : ORGANIZATION_LOOKUP_DATE,
+          releaseId: ORGANIZATION_RELEASE_ID,
+          recipientUei: typeof orgRow.uei === 'string' ? orgRow.uei : undefined,
+        });
+      }
+    }
+    navigate(next, false, orgReturn);
   }
   function stopProfileLookup() {
     disposeLookup();
@@ -1001,6 +1027,7 @@ export default function Explorer({readProfile, readTable, tableManifest, readInd
             <ProfilePage key={activeBinding ?? location.profileHref} collection={collection} route={profile}
               previews={activeRecordState?.previews} tableManifest={tablePin}
               preparedTable={activeRecordState?.preparedTable}
+              organizationReturn={typeof window !== 'undefined' ? validateOrganizationReturn(window.history.state?.organizationReturn) : undefined}
               table={table} row={activeRecordState?.row ?? null} lookup={lookup} progress={lookupProgress}
               busy={Boolean(profilePending || recordBusy || (profile.kind === 'profile' && !activeRecordState))}
               error={catalogError || recordError}

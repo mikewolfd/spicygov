@@ -39,7 +39,10 @@ const reverseLabels: Record<string,string> = {
 };
 const previewFields: Record<string,string[]> = {
   spicyentities_relationships: ['relationship_type','subject_system','subject_identifier','object_entity_id','role_detail','valid_from','valid_through'],
-  usaspending_transactions: ['award_key','recipient_name','action_date','federal_action_obligation'],
+  spicyentities_labels: ['entity_kind','label_kind','label','valid_from','valid_through','tenure'],
+  spicyentities_redirects: ['superseded_id','entity_kind','current_id','reason','since'],
+  spicyentities_identifiers: ['entity_kind','source_system','source_identifier','is_primary','valid_from','valid_through'],
+  usaspending_transactions: ['award_key','recipient_name','recipient_uei','action_date','federal_action_obligation'],
   irs990_filings: ['organization_name','tax_period','return_type'],
   irs990_grants: ['ein','recipient_ein','recipient_name','purpose'],
   agenda_item_proceedings: ['rin','evidence_date','evidence_id'],

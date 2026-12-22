@@ -27,6 +27,7 @@ export type ProfilePageProps = {
   initialCongress?: number;
   onSectionChange?: (section: string) => void;
   onCongressChange?: (congress?: number) => void;
+  organizationReturn?: import('./organization-profiles').OrganizationReturnContext;
 };
 export type ProfileSection = {
   id: string;
@@ -66,4 +67,6 @@ export type ProfileViewProps = ProfilePageProps & {
   onPrevious: () => void;
   onStopSection: () => void;
   onRetrySection: () => void;
+  organizationRedirect?: import('./organization-search').OrganizationRedirect | null;
+  awardResolution?: import('./organization-search').AwardOrganizationResolution;
 };

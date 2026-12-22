@@ -1,15 +1,17 @@
 {
-  "releaseId": "urn:spicyentities:release:seed-v42:36da6c6042b0",
-  "publishedAt": "2026-12-13T00:18:53Z",
-  "lockSha256": "39c25a2dd5402148738ea9c870983695e0c54e0269aef3d6ecd780755758d4b2",
-  "prefix": "releases/seed-v42-39c25a2dd540",
-  "manifestSha256": "95b83c1f752d3e9b812b74582dcee1afe829b59515f40c3ab0a68e0918a91517",
+  "releaseId": "urn:spicyentities:release:seed-v67:964d1d3933a7",
+  "publishedAt": "2026-12-20T23:23:48Z",
+  "lookupDate": "2026-11-22",
+  "lockSha256": "37f6048f37d450dc8b6126226f007e57b1db9e02871998c609451d927db27d0f",
+  "prefix": "releases/seed-v67-37f6048f37d4",
+  "manifestSha256": "90dc24b330beb23bed55e3ad674c587de338131070db5d7d95d15d66ddca11cb",
   "tables": {
     "organization_crosswalk": {
-      "rows": 914366,
-      "bytes": 31724173,
-      "sha256": "18bd12d7a39136203b7cc82beed87189f2a61e5e8bf8671b39942697c9effa6d",
-      "etag": "\"c1eec61f445431f51dbaefa22013ad43\"",
+      "rows": 921368,
+      "bytes": 32005479,
+      "sha256": "b7a2ae5aef7a2c2286db14f9fd5a75a6ce64996a62e26f626a8c505a07ffb8bf",
+      "etag": "\"709ba198c4e67f31e25646f3704e442c\"",
+      "path": "organization_crosswalk.parquet",
       "columns": {
         "org_id": "VARCHAR",
         "as_of": "DATE",
@@ -33,10 +35,11 @@
       }
     },
     "entity_identifiers": {
-      "rows": 1352598,
-      "bytes": 25936530,
-      "sha256": "3df12f8668931972ad9949ddbac014bf4060d24a54f49b6633b54a3fa09d65f2",
-      "etag": "\"350dc29287d375eb1097d55ec1ee2e26\"",
+      "rows": 1362505,
+      "bytes": 26110702,
+      "sha256": "6ca170ff15d75737d6340d3de2002cc7d38bf91f8712725e9f44977053025bad",
+      "etag": "\"a7436db7a1f648e58d261fe765f80cb0\"",
+      "path": "entity_identifiers.parquet",
       "columns": {
         "entity_kind": "VARCHAR",
         "source_system": "VARCHAR",
@@ -49,10 +52,11 @@
       }
     },
     "projected_relationships": {
-      "rows": 146747,
-      "bytes": 6884394,
-      "sha256": "c5d1e91b30f52eb458f5fa5b582ae36d84838c3043f5d4e2152692f35ddb6ca8",
-      "etag": "\"05a4f82780ac9212a2b8d47e82a54d46\"",
+      "rows": 164948,
+      "bytes": 10999600,
+      "sha256": "a1c078c5964d24983c76c523da5e95c5b37f224fca6173a70b8b28feca10f035",
+      "etag": "\"24465521c128a3727bfe3457c64957f2\"",
+      "path": "projected_relationships.parquet",
       "columns": {
         "relationship_key": "VARCHAR",
         "as_of": "DATE",
@@ -72,9 +76,77 @@
         "assumed_open": "BOOLEAN",
         "asserted_by": "VARCHAR",
         "episode_count": "BIGINT",
+        "date_precision": "VARCHAR",
+        "episode_evidence": "VARCHAR",
         "conflict": "BOOLEAN",
         "audience": "VARCHAR"
       }
+    },
+    "entity_labels": {
+      "rows": 1323942,
+      "bytes": 28926321,
+      "sha256": "0f7ab22ffa48169c49229bc760916f73c37d14a37f2db5887bf4d22de0684468",
+      "etag": "\"2487360b64bc71aca2e3c81cb2112aa8\"",
+      "path": "entity_labels.parquet",
+      "columns": {
+        "entity_id": "VARCHAR",
+        "label_kind": "VARCHAR",
+        "label": "VARCHAR",
+        "tenure": "BIGINT",
+        "entity_kind": "VARCHAR",
+        "valid_from": "DATE",
+        "valid_through": "DATE"
+      }
+    },
+    "entity_redirects": {
+      "rows": 563,
+      "bytes": 11794,
+      "sha256": "1483c01aa39cd697974b515ccc88b6ddffdd06d4a79db9eac9cea101884ecf6b",
+      "etag": "\"673cff13f59474af80b56456dd1ea9df\"",
+      "path": "entity_redirects.parquet",
+      "columns": {
+        "superseded_id": "VARCHAR",
+        "entity_kind": "VARCHAR",
+        "current_id": "VARCHAR",
+        "reason": "VARCHAR",
+        "since": "DATE"
+      }
+    }
+  },
+  "searchTable": {
+    "rows": 3823448,
+    "bytes": 401194968,
+    "sha256": "6bdf471ff8151a8b67da7c0b6c1476bcc2fdd2e9fc5d50f9d31ef5ea19b289b8",
+    "etag": "\"382c6004df9ca3f8481b5b75c2fdb6d8\"",
+    "path": "search_entities/part-6bdf471ff815.parquet",
+    "columns": {
+      "source_id": "VARCHAR",
+      "member_key": "VARCHAR",
+      "title": "VARCHAR",
+      "summary": "VARCHAR",
+      "body": "VARCHAR",
+      "entity_kinds": "VARCHAR[]",
+      "org_kinds": "VARCHAR[]",
+      "states": "VARCHAR[]",
+      "identifier_schemes": "VARCHAR[]",
+      "identifiers": "VARCHAR[]",
+      "entity_id": "VARCHAR",
+      "org_id": "VARCHAR",
+      "person_id": "VARCHAR",
+      "canonical_name": "VARCHAR",
+      "org_kind": "VARCHAR",
+      "state": "VARCHAR",
+      "primary_role": "VARCHAR",
+      "status": "VARCHAR",
+      "entity_kind": "VARCHAR",
+      "label_kind": "VARCHAR",
+      "label": "VARCHAR",
+      "tenure": "BIGINT",
+      "source_system": "VARCHAR",
+      "source_identifier": "VARCHAR",
+      "superseded_id": "VARCHAR",
+      "current_id": "VARCHAR",
+      "reason": "VARCHAR"
     }
   }
 }

@@ -60,6 +60,8 @@ export function recordTitle(table: Dataset, row: Row) {
   switch (table.id) {
     case 'spicyentities_organizations': title = firstLabel(row.canonical_name); break;
     case 'spicyentities_identifiers': title = joined(pretty(text(row.source_system)), row.source_identifier); break;
+    case 'spicyentities_labels': title = joined(row.label, pretty(text(row.label_kind))); break;
+    case 'spicyentities_redirects': title = joined(row.superseded_id, row.current_id ? '→ ' + text(row.current_id) : '', row.reason); break;
     case 'spicyentities_relationships':
       title = row.relationship_type === 'testified_representing'
         ? joined('Hearing listing', row.role_detail, text(row.valid_from).slice(0,4), row.subject_identifier)
@@ -266,6 +268,20 @@ export function RecordLink({table, row, collection, onNavigate, origin, dashboar
     case 'sam_entities':
       title = joined(row.legal_business_name, row.entity_eft_indicator ? 'EFT indicator ' + row.entity_eft_indicator : 'No EFT indicator');
       subtitle = joined(row.state, registrationSummary(row));
+      break;
+    case 'usaspending_transactions':
+      subtitle = joined(
+        row.federal_action_obligation != null ? 'Obligation $' + text(row.federal_action_obligation) : '',
+        row.recipient_uei ? 'UEI ' + text(row.recipient_uei) : '',
+      );
+      break;
+    case 'spicyentities_labels':
+      subtitle = joined(
+        row.valid_from || row.valid_through ? `${text(row.valid_from) || '…'} – ${text(row.valid_through) || '…'}` : 'Undated',
+      );
+      break;
+    case 'spicyentities_redirects':
+      subtitle = joined(row.since ? 'Since ' + text(row.since) : '', row.reason);
       break;
   }
   title ||= recordTitle(table,row);
