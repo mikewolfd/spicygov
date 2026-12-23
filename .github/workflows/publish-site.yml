@@ -1,0 +1,27 @@
+name: Publish spicygov.ai
+
+# spicygov.ai is built from https://github.com/mikewolfd/spicydash. This repository holds the
+# address, so it runs that repository's build every day and publishes the result here.
+#
+# To bring back the earlier site, disable this workflow, then run "Deploy SpicyGov" with
+# build_only off.
+on:
+  schedule:
+    - cron: "23 7 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publish-site.yml]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  site:
+    uses: mikewolfd/spicydash/.github/workflows/site.yml@main
