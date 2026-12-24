@@ -1906,11 +1906,15 @@ export interface PowerDiffRedirectItem {
   current_id: string;
   canonical_name?: string;
   reason?: string | null;
+  since?: string | null;
   locators?: string[];
 }
 
 export interface PowerDiffSplitItem {
+  entity_id: string;
   superseded_id: string;
+  entity_kind?: string;
+  split_successors: string[];
   successor_ids: string[];
   canonical_name?: string;
   reason?: string | null;
@@ -1963,6 +1967,91 @@ export interface PowerDiffV1 {
   };
 }
 
+function parseReleaseIdField(
+  item: Record<string, unknown>,
+  snakeKey: string,
+  camelKey: string,
+  label: string,
+): string {
+  const hasSnake = item[snakeKey] !== undefined;
+  const hasCamel = item[camelKey] !== undefined;
+  let snakeVal: string | undefined;
+  let camelVal: string | undefined;
+
+  if (hasSnake) {
+    if (typeof item[snakeKey] !== 'string' || !item[snakeKey].trim()) {
+      throw new SpicyEntitiesClientError(`${label}: invalid ${snakeKey}`);
+    }
+    snakeVal = item[snakeKey].trim();
+  }
+  if (hasCamel) {
+    if (typeof item[camelKey] !== 'string' || !item[camelKey].trim()) {
+      throw new SpicyEntitiesClientError(`${label}: invalid ${camelKey}`);
+    }
+    camelVal = item[camelKey].trim();
+  }
+  if (snakeVal !== undefined && camelVal !== undefined && snakeVal !== camelVal) {
+    throw new SpicyEntitiesClientError(`${label}: conflicting ${snakeKey} and ${camelKey}`);
+  }
+  const resolved = snakeVal ?? camelVal;
+  if (!resolved) {
+    throw new SpicyEntitiesClientError(`${label}: missing prev/curr release ID`);
+  }
+  return resolved;
+}
+
+function parsePowerDiffIndexEntry(
+  item: unknown,
+  label: string,
+  origin: string,
+  baseDir: string,
+  allowLocalHttp: boolean,
+): PowerDiffIndexEntry {
+  if (!isPlainObject(item)) {
+    throw new SpicyEntitiesClientError(`${label}: expected object`);
+  }
+  const prevReleaseId = parseReleaseIdField(item, 'prev_release_id', 'prevReleaseId', label);
+  const currReleaseId = parseReleaseIdField(item, 'curr_release_id', 'currReleaseId', label);
+  let resolvedUrl: string;
+  if (item.url !== undefined) {
+    resolvedUrl = assertSameOriginUrl(item.url, origin, `${label}.url`, allowLocalHttp);
+  } else {
+    const relPath =
+      item.path !== undefined
+        ? validateRelativePath(item.path, `${label}.path`)
+        : validateRelativePath(`${prevReleaseId}__to__${currReleaseId}.v1.json`, `${label}.path`);
+    resolvedUrl = assertSameOriginUrl(`${baseDir}/${relPath}`, origin, `${label}.url`, allowLocalHttp);
+  }
+  let sha256: string | undefined;
+  if (item.sha256 !== undefined) {
+    if (typeof item.sha256 !== 'string' || !HEX64_RE.test(item.sha256)) {
+      throw new SpicyEntitiesClientError(`${label}: invalid sha256`);
+    }
+    sha256 = item.sha256;
+  }
+  let bytes: number | undefined;
+  if (item.bytes !== undefined) {
+    if (!isPosSafeInt(item.bytes) || item.bytes > MAX_MANIFEST_BYTES) {
+      throw new SpicyEntitiesClientError(`${label}: invalid bytes`);
+    }
+    bytes = item.bytes;
+  }
+  return {
+    prevReleaseId,
+    currReleaseId,
+    diffId: typeof item.diff_id === 'string' ? item.diff_id : undefined,
+    publishedAt:
+      typeof item.published_at === 'string'
+        ? item.published_at
+        : typeof item.publishedAt === 'string'
+          ? item.publishedAt
+          : undefined,
+    url: resolvedUrl,
+    sha256,
+    bytes,
+  };
+}
+
 export function parsePowerDiffIndex(
   raw: unknown,
   indexUrl: string,
@@ -1976,61 +2065,172 @@ export function parsePowerDiffIndex(
   if (!isPlainObject(raw)) {
     throw new SpicyEntitiesClientError('power_diff/index.json must be a JSON object');
   }
-  const rawEntries = raw.diffs ?? raw.entries ?? raw.releases;
-  if (!Array.isArray(rawEntries)) {
+  if (raw.audience !== undefined && raw.audience !== 'publishable') {
+    throw new SpicyEntitiesClientError(
+      `Fail-closed privacy refusal: power_diff/index.json audience=${String(raw.audience)}`,
+    );
+  }
+  for (const listKey of ['diffs', 'entries', 'releases'] as const) {
+    if (raw[listKey] !== undefined && !Array.isArray(raw[listKey])) {
+      throw new SpicyEntitiesClientError(`power_diff/index.json.${listKey} must be an array`);
+    }
+  }
+  const rawEntries = (raw.diffs ?? raw.entries ?? raw.releases) as unknown[] | undefined;
+  if (raw.latest !== undefined && !isPlainObject(raw.latest)) {
+    throw new SpicyEntitiesClientError('power_diff/index.json.latest must be an object');
+  }
+  if (rawEntries === undefined && raw.latest === undefined) {
     throw new SpicyEntitiesClientError('power_diff/index.json missing entries/diffs array');
   }
 
   const entries: PowerDiffIndexEntry[] = [];
-  for (let i = 0; i < rawEntries.length; i++) {
-    const item = rawEntries[i];
-    if (!isPlainObject(item)) {
-      throw new SpicyEntitiesClientError(`power_diff/index.json[${i}]: expected object`);
+  const seen = new Set<string>();
+  const appendUnique = (entry: PowerDiffIndexEntry) => {
+    const key = `${entry.prevReleaseId}\0${entry.currReleaseId}\0${entry.url}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      entries.push(entry);
     }
-    const prevReleaseId = String(item.prev_release_id ?? item.prevReleaseId ?? '').trim();
-    const currReleaseId = String(item.curr_release_id ?? item.currReleaseId ?? '').trim();
-    if (!prevReleaseId || !currReleaseId) {
-      throw new SpicyEntitiesClientError(`power_diff/index.json[${i}]: missing prev/curr release ID`);
+  };
+
+  if (raw.latest !== undefined) {
+    appendUnique(
+      parsePowerDiffIndexEntry(raw.latest, 'power_diff/index.json.latest', origin, baseDir, allowLocalHttp),
+    );
+  }
+  if (rawEntries !== undefined) {
+    for (let i = 0; i < rawEntries.length; i++) {
+      appendUnique(
+        parsePowerDiffIndexEntry(rawEntries[i], `power_diff/index.json[${i}]`, origin, baseDir, allowLocalHttp),
+      );
     }
-    let resolvedUrl: string;
-    if (typeof item.url === 'string' && item.url.trim()) {
-      resolvedUrl = assertSameOriginUrl(item.url, origin, `power_diff[${i}].url`, allowLocalHttp);
-    } else {
-      const relPath =
-        item.path !== undefined
-          ? validateRelativePath(item.path, `power_diff[${i}].path`)
-          : validateRelativePath(`${prevReleaseId}__to__${currReleaseId}.v1.json`, `power_diff[${i}].path`);
-      resolvedUrl = assertSameOriginUrl(`${baseDir}/${relPath}`, origin, `power_diff[${i}].url`, allowLocalHttp);
-    }
-    let sha256: string | undefined;
-    if (item.sha256 !== undefined) {
-      if (typeof item.sha256 !== 'string' || !HEX64_RE.test(item.sha256)) {
-        throw new SpicyEntitiesClientError(`power_diff[${i}]: invalid sha256`);
-      }
-      sha256 = item.sha256;
-    }
-    let bytes: number | undefined;
-    if (item.bytes !== undefined) {
-      if (!isPosSafeInt(item.bytes) || item.bytes > MAX_MANIFEST_BYTES) {
-        throw new SpicyEntitiesClientError(`power_diff[${i}]: invalid bytes`);
-      }
-      bytes = item.bytes;
-    }
-    entries.push({
-      prevReleaseId,
-      currReleaseId,
-      diffId: typeof item.diff_id === 'string' ? item.diff_id : undefined,
-      publishedAt: typeof item.published_at === 'string' ? item.published_at : typeof item.publishedAt === 'string' ? item.publishedAt : undefined,
-      url: resolvedUrl,
-      sha256,
-      bytes,
-    });
   }
 
   return {
     schemaVersion: typeof raw.schema_version === 'string' ? raw.schema_version : 'spicyentities.power_diff_index.v1',
     entries,
   };
+}
+
+function parseNonEmptyStringArray(raw: unknown, label: string): string[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw new SpicyEntitiesClientError(`${label} must be a non-empty array of strings`);
+  }
+  const out: string[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const val = raw[i];
+    if (typeof val !== 'string' || !val.trim()) {
+      throw new SpicyEntitiesClientError(`${label}[${i}] must be a non-empty string`);
+    }
+    out.push(val.trim());
+  }
+  return out;
+}
+
+function parsePowerDiffSplitItem(item: unknown, index: number): PowerDiffSplitItem {
+  const prefix = `power_diff.entities_split[${index}]`;
+  if (!isPlainObject(item)) {
+    throw new SpicyEntitiesClientError(`${prefix} is invalid`);
+  }
+
+  const hasEntityId = item.entity_id !== undefined;
+  const hasSupersededId = item.superseded_id !== undefined;
+  let canonicalId: string | undefined;
+  let legacyId: string | undefined;
+
+  if (hasEntityId) {
+    if (typeof item.entity_id !== 'string' || !item.entity_id.trim()) {
+      throw new SpicyEntitiesClientError(`${prefix} is invalid: entity_id must be a non-empty string`);
+    }
+    canonicalId = item.entity_id.trim();
+  }
+  if (hasSupersededId) {
+    if (typeof item.superseded_id !== 'string' || !item.superseded_id.trim()) {
+      throw new SpicyEntitiesClientError(`${prefix} is invalid: superseded_id must be a non-empty string`);
+    }
+    legacyId = item.superseded_id.trim();
+  }
+  if (canonicalId !== undefined && legacyId !== undefined && canonicalId !== legacyId) {
+    throw new SpicyEntitiesClientError(`${prefix} is invalid: conflicting entity_id and superseded_id`);
+  }
+  const entityId = canonicalId ?? legacyId;
+  if (!entityId) {
+    throw new SpicyEntitiesClientError(`${prefix} is invalid: missing entity_id/superseded_id`);
+  }
+
+  const hasSplitSuccessors = item.split_successors !== undefined;
+  const hasSuccessorIds = item.successor_ids !== undefined;
+  let canonicalSuccs: string[] | undefined;
+  let legacySuccs: string[] | undefined;
+
+  if (hasSplitSuccessors) {
+    canonicalSuccs = parseNonEmptyStringArray(item.split_successors, `${prefix}.split_successors`);
+  }
+  if (hasSuccessorIds) {
+    legacySuccs = parseNonEmptyStringArray(item.successor_ids, `${prefix}.successor_ids`);
+  }
+  if (
+    canonicalSuccs !== undefined &&
+    legacySuccs !== undefined &&
+    (canonicalSuccs.length !== legacySuccs.length ||
+      canonicalSuccs.some((val, idx) => val !== legacySuccs[idx]))
+  ) {
+    throw new SpicyEntitiesClientError(
+      `${prefix} is invalid: conflicting split_successors and successor_ids`,
+    );
+  }
+  const successors = canonicalSuccs ?? legacySuccs;
+  if (!successors) {
+    throw new SpicyEntitiesClientError(`${prefix} is invalid: missing split_successors/successor_ids`);
+  }
+
+  let entityKind: string | undefined;
+  if (item.entity_kind !== undefined) {
+    if (typeof item.entity_kind !== 'string' || !item.entity_kind.trim()) {
+      throw new SpicyEntitiesClientError(`${prefix} is invalid: entity_kind must be a non-empty string`);
+    }
+    entityKind = item.entity_kind.trim();
+  }
+
+  let canonicalName: string | undefined;
+  if (item.canonical_name !== undefined && item.canonical_name !== null) {
+    if (typeof item.canonical_name !== 'string') {
+      throw new SpicyEntitiesClientError(`${prefix} is invalid: canonical_name must be a string`);
+    }
+    const trimmed = item.canonical_name.trim();
+    if (trimmed) canonicalName = trimmed;
+  }
+
+  let reason: string | null | undefined;
+  if (item.reason !== undefined) {
+    if (item.reason !== null && typeof item.reason !== 'string') {
+      throw new SpicyEntitiesClientError(`${prefix} is invalid: reason must be a string or null`);
+    }
+    reason = item.reason;
+  }
+
+  let locators: string[] | undefined;
+  if (item.locators !== undefined) {
+    if (
+      !Array.isArray(item.locators) ||
+      !item.locators.every(loc => typeof loc === 'string' && loc.trim().length > 0)
+    ) {
+      throw new SpicyEntitiesClientError(`${prefix} is invalid: locators must be an array of non-empty strings`);
+    }
+    locators = item.locators.map(loc => (loc as string).trim());
+  }
+
+  const normalized: PowerDiffSplitItem = {
+    entity_id: entityId,
+    superseded_id: entityId,
+    split_successors: [...successors],
+    successor_ids: [...successors],
+  };
+  if (entityKind !== undefined) normalized.entity_kind = entityKind;
+  if (canonicalName !== undefined) normalized.canonical_name = canonicalName;
+  if (reason !== undefined) normalized.reason = reason;
+  if (locators !== undefined) normalized.locators = locators;
+  return normalized;
 }
 
 export function parsePowerDiffV1(raw: unknown): PowerDiffV1 {
@@ -2092,17 +2292,9 @@ export function parsePowerDiffV1(raw: unknown): PowerDiffV1 {
   if (!Array.isArray(raw.entities_split)) {
     throw new SpicyEntitiesClientError('power_diff.entities_split must be an array');
   }
+  const normalizedSplits: PowerDiffSplitItem[] = [];
   for (let i = 0; i < raw.entities_split.length; i++) {
-    const item = raw.entities_split[i];
-    if (
-      !isPlainObject(item) ||
-      typeof item.superseded_id !== 'string' ||
-      !item.superseded_id.trim() ||
-      !Array.isArray(item.successor_ids) ||
-      !item.successor_ids.every(id => typeof id === 'string' && id.trim().length > 0)
-    ) {
-      throw new SpicyEntitiesClientError(`power_diff.entities_split[${i}] is invalid`);
-    }
+    normalizedSplits.push(parsePowerDiffSplitItem(raw.entities_split[i], i));
   }
   if (!isPlainObject(raw.buckets)) {
     throw new SpicyEntitiesClientError('power_diff missing buckets object');
@@ -2112,7 +2304,10 @@ export function parsePowerDiffV1(raw: unknown): PowerDiffV1 {
       throw new SpicyEntitiesClientError(`power_diff.buckets.${b} must be an array`);
     }
   }
-  return raw as unknown as PowerDiffV1;
+  return {
+    ...(raw as unknown as PowerDiffV1),
+    entities_split: normalizedSplits,
+  };
 }
 
 export async function fetchPowerDiffIndex(

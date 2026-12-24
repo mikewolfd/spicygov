@@ -732,6 +732,182 @@ test('power_diff index and v1 changelog parser enforces same-origin, publishable
     () => client.parsePowerDiffV1({ ...validDiff, entities_split: [{ superseded_id: 'org:a', successor_ids: 'not-array' }] }),
     /entities_split\[0\]/,
   );
+
+  // Wave 4 wire parity: canonical power_diff.v1 entities_split shape + legacy alias + fail-closed checks
+  const canonicalSplitInput = {
+    entity_id: 'org:legacy_parent',
+    entity_kind: 'organization',
+    split_successors: ['org:spinco_a', 'org:spinco_b'],
+    reason: 'corporate spin-off',
+    locators: ['sec:0000123456-25-000042'],
+  };
+  const legacySplitInput = {
+    superseded_id: 'org:legacy_other',
+    successor_ids: ['org:next_1', 'org:next_2'],
+  };
+  const dualAgreeingSplitInput = {
+    entity_id: 'org:dual_ok',
+    superseded_id: 'org:dual_ok',
+    entity_kind: 'organization',
+    split_successors: ['org:dual_a', 'org:dual_b'],
+    successor_ids: ['org:dual_a', 'org:dual_b'],
+  };
+  const parsedSplitsDiff = client.parsePowerDiffV1({
+    ...validDiff,
+    summary: { ...validDiff.summary, entities_split: 3 },
+    entities_split: [canonicalSplitInput, legacySplitInput, dualAgreeingSplitInput],
+  });
+  assert.equal(parsedSplitsDiff.entities_split.length, 3);
+  assert.deepEqual(parsedSplitsDiff.entities_split[0], {
+    entity_id: 'org:legacy_parent',
+    superseded_id: 'org:legacy_parent',
+    entity_kind: 'organization',
+    split_successors: ['org:spinco_a', 'org:spinco_b'],
+    successor_ids: ['org:spinco_a', 'org:spinco_b'],
+    reason: 'corporate spin-off',
+    locators: ['sec:0000123456-25-000042'],
+  });
+  assert.deepEqual(parsedSplitsDiff.entities_split[1], {
+    entity_id: 'org:legacy_other',
+    superseded_id: 'org:legacy_other',
+    split_successors: ['org:next_1', 'org:next_2'],
+    successor_ids: ['org:next_1', 'org:next_2'],
+  });
+  assert.deepEqual(parsedSplitsDiff.entities_split[2], {
+    entity_id: 'org:dual_ok',
+    superseded_id: 'org:dual_ok',
+    entity_kind: 'organization',
+    split_successors: ['org:dual_a', 'org:dual_b'],
+    successor_ids: ['org:dual_a', 'org:dual_b'],
+  });
+  // Input object is not mutated during normalization
+  assert.equal('superseded_id' in canonicalSplitInput, false);
+
+  // Fail-closed rejections for malformed or conflicting entities_split entries
+  for (const badSplit of [
+    {},
+    { entity_id: 'org:a', split_successors: [] },
+    { superseded_id: 'org:a', successor_ids: [] },
+    { entity_id: '  ', split_successors: ['org:b'] },
+    { entity_id: 'org:a', split_successors: ['org:b', '  '] },
+    { entity_id: 'org:a', entity_kind: '  ', split_successors: ['org:b'] },
+    { entity_id: 'org:a', superseded_id: 'org:different', split_successors: ['org:b'] },
+    {
+      entity_id: 'org:a',
+      split_successors: ['org:b', 'org:c'],
+      successor_ids: ['org:b', 'org:d'],
+    },
+    {
+      entity_id: 'org:a',
+      split_successors: ['org:b'],
+      successor_ids: ['org:b', 'org:c'],
+    },
+  ]) {
+    assert.throws(
+      () => client.parsePowerDiffV1({ ...validDiff, entities_split: [badSplit] }),
+      /entities_split\[0\]/,
+    );
+  }
+
+  // Wave 4 wire parity: parsePowerDiffIndex accepts full power_diff.py schema with
+  // {schema_version, audience, latest, diffs, entries} and colon-delimited URN release IDs
+  const shaA = 'a'.repeat(64);
+  const shaB = 'b'.repeat(64);
+  const latestUrnEntry = {
+    diff_id: '1111222233334444',
+    prev_release_id: 'urn:spicyentities:release:seed-v68:0123456789ab',
+    curr_release_id: 'urn:spicyentities:release:seed-v69:fedcba987654',
+    prevReleaseId: 'urn:spicyentities:release:seed-v68:0123456789ab',
+    currReleaseId: 'urn:spicyentities:release:seed-v69:fedcba987654',
+    published_at: '2026-12-24T00:00:00Z',
+    path: 'power_diff/seed-v68-0123456789ab__to__seed-v69-fedcba987654.v1.json',
+    url: `${ORIGIN}/spicyentities/power_diff/seed-v68-0123456789ab__to__seed-v69-fedcba987654.v1.json`,
+    sha256: shaA,
+    bytes: 4096,
+  };
+  const olderUrnEntry = {
+    diff_id: '5555666677778888',
+    prev_release_id: 'urn:spicyentities:release:seed-v67:111122223333',
+    curr_release_id: 'urn:spicyentities:release:seed-v68:0123456789ab',
+    prevReleaseId: 'urn:spicyentities:release:seed-v67:111122223333',
+    currReleaseId: 'urn:spicyentities:release:seed-v68:0123456789ab',
+    path: 'power_diff/seed-v67-111122223333__to__seed-v68-0123456789ab.v1.json',
+    url: `${ORIGIN}/spicyentities/power_diff/seed-v67-111122223333__to__seed-v68-0123456789ab.v1.json`,
+    sha256: shaB,
+    bytes: 2048,
+  };
+
+  const fullIdx = client.parsePowerDiffIndex(
+    {
+      schema_version: 'spicyentities.power_diff_index.v1',
+      audience: 'publishable',
+      latest: latestUrnEntry,
+      diffs: [latestUrnEntry, olderUrnEntry],
+      entries: [latestUrnEntry, olderUrnEntry],
+    },
+    indexUrl,
+  );
+  assert.equal(fullIdx.schemaVersion, 'spicyentities.power_diff_index.v1');
+  assert.equal(fullIdx.entries.length, 2);
+  assert.equal(fullIdx.entries[0].prevReleaseId, 'urn:spicyentities:release:seed-v68:0123456789ab');
+  assert.equal(fullIdx.entries[0].currReleaseId, 'urn:spicyentities:release:seed-v69:fedcba987654');
+  assert.equal(fullIdx.entries[0].sha256, shaA);
+  assert.equal(fullIdx.entries[1].prevReleaseId, 'urn:spicyentities:release:seed-v67:111122223333');
+
+  // When latest is separate from diffs (historical-only diffs list), latest is prepended without loss
+  const splitLatestIdx = client.parsePowerDiffIndex(
+    {
+      schema_version: 'spicyentities.power_diff_index.v1',
+      audience: 'publishable',
+      latest: latestUrnEntry,
+      diffs: [olderUrnEntry],
+    },
+    indexUrl,
+  );
+  assert.equal(splitLatestIdx.entries.length, 2);
+  assert.equal(splitLatestIdx.entries[0].currReleaseId, 'urn:spicyentities:release:seed-v69:fedcba987654');
+  assert.equal(splitLatestIdx.entries[1].currReleaseId, 'urn:spicyentities:release:seed-v68:0123456789ab');
+
+  // Fail-closed privacy & conflicting release ID checks on power_diff/index.json
+  assert.throws(
+    () =>
+      client.parsePowerDiffIndex(
+        { schema_version: 'spicyentities.power_diff_index.v1', audience: 'internal_evidence_only', entries: [] },
+        indexUrl,
+      ),
+    /privacy/i,
+  );
+  assert.throws(
+    () =>
+      client.parsePowerDiffIndex(
+        {
+          entries: [
+            {
+              ...latestUrnEntry,
+              prev_release_id: 'urn:spicyentities:release:seed-v67:conflict',
+            },
+          ],
+        },
+        indexUrl,
+      ),
+    /conflicting prev_release_id/,
+  );
+  assert.throws(
+    () =>
+      client.parsePowerDiffIndex(
+        {
+          entries: [
+            {
+              prev_release_id: false,
+              curr_release_id: 'seed-v69',
+              url: latestUrnEntry.url,
+            },
+          ],
+        },
+        indexUrl,
+      ),
+    /invalid prev_release_id/,
+  );
 });
 
 test('parseEvidenceLocator and EvidenceReceiptList distinguish primary vs derived provenance and never emit unsafe URLs', () => {

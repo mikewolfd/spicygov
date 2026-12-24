@@ -85,47 +85,75 @@ export const RELATIONSHIP_FAMILY_IDS: ReadonlySet<RelationshipFamily> = new Set(
   RELATIONSHIP_FAMILIES.map(f => f.id),
 );
 
-const FAMILY_PREDICATES: Record<RelationshipFamily, ReadonlySet<string>> = {
+export const RELATIONSHIP_FAMILY_PREDICATES: Readonly<Record<RelationshipFamily, ReadonlySet<string>>> = {
   lobbying_fara: new Set([
     'lobbies_for',
     'lobbyist_at',
     'lobbied_for',
     'affiliated_organization',
     'foreign_entity_interest',
+    'fara_represents_principal',
+    'fara_agent_at',
     'fara_agent_for',
     'fara_foreign_principal',
     'fara_registered_for',
     'represents_foreign_principal',
+    'oira_meeting_with',
   ]),
   boards_leadership: new Set([
     'director_of',
     'officer_of',
     'insider_other_role_of',
     'former_insider_role_of',
+    'nonprofit_officer_or_director_of',
+    'political_org_director_of',
+    'fiduciary_of',
+    'employed_by',
     'executive_of',
     'board_member_of',
     'trustee_of',
     'chair_of',
     'member_of',
     'state_corporate_manager_of',
+    'cms_managing_control_of',
+    'sec_13f_manager_of',
+    'sec_ncen_adviser_of',
+    'principal_campaign_committee',
+    'authorized_committee',
+    'joint_fundraising_participant',
+    'leadership_pac_sponsor',
+    'linked_candidate_committee',
+    'connected_organization',
+    'affiliated_committee',
   ]),
   ownership_control: new Set([
     'ultimate_parent',
+    'gleif_direct_parent',
+    'gleif_ultimate_parent',
+    'pudl_ex21_subsidiary_of',
+    'ror_parent_of',
+    'ror_successor_of',
     'subsidiary_of',
     'owned_by',
     'majority_owned_by',
     'parent_of',
     'ten_percent_owner_of',
     'beneficial_owner_of',
-    'gleif_direct_parent',
-    'gleif_ultimate_parent',
-    'ror_parent_of',
-    'pudl_ex21_subsidiary_of',
-    'cms_direct_owner_of',
-    'sec_adv_direct_owner_of',
     'controlled_by_exempt_org',
+    'affiliated_exempt_org',
+    'fiscally_sponsored_by',
+    'related_taxable_org',
+    'cms_direct_owner_of',
+    'cms_indirect_owner_of',
+    'cms_chow_successor_of',
+    'cms_ma_parent_of',
+    'sec_adv_direct_owner_of',
+    'sec_adv_indirect_owner_of',
+    'epa_tri_parent_of',
   ]),
   sanctions_exclusions: new Set([
+    'ofac_related_to',
+    'excluded_by_agency',
     'sanctioned_by',
     'excluded_by',
     'debarred_by',
@@ -136,10 +164,16 @@ const FAMILY_PREDICATES: Record<RelationshipFamily, ReadonlySet<string>> = {
   ]),
   revolving_door_hearings: new Set([
     'former_official_of',
-    'appointed_by',
     'appointed_to',
-    'committee_member',
+    'appointed_by',
     'judge_of',
+    'committee_member',
+    'testified_representing',
+    'listed_affiliation_at_hearing',
+    'state_legislator_in',
+    'state_chamber_of',
+    'leases_facility_from',
+    // Legacy web-label aliases preserved for backwards compatibility
     'testified_before',
     'witness_at',
     'represented_at_hearing',
@@ -150,19 +184,34 @@ const FAMILY_PREDICATES: Record<RelationshipFamily, ReadonlySet<string>> = {
 export function classifyRelationshipFamily(relType: string): RelationshipFamily | 'other' {
   const norm = relType.trim().toLowerCase();
   for (const family of RELATIONSHIP_FAMILIES) {
-    if (FAMILY_PREDICATES[family.id].has(norm)) return family.id;
+    if (RELATIONSHIP_FAMILY_PREDICATES[family.id].has(norm)) return family.id;
   }
-  if (norm.startsWith('fara_') || norm.includes('lobb')) return 'lobbying_fara';
-  if (norm.includes('sanction') || norm.includes('exclu') || norm.includes('debar') || norm.includes('ofac')) {
+  if (norm.startsWith('fara_') || norm.startsWith('lobby')) return 'lobbying_fara';
+  if (
+    norm.includes('sanction') ||
+    norm.includes('exclusion') ||
+    norm.includes('excluded') ||
+    norm.includes('debar') ||
+    norm.includes('ofac')
+  ) {
     return 'sanctions_exclusions';
   }
-  if (norm.includes('owner') || norm.includes('parent') || norm.includes('subsidiary') || norm.includes('control')) {
+  if (
+    norm.includes('owner') ||
+    norm.includes('parent') ||
+    norm.includes('subsidiary') ||
+    norm.includes('chow')
+  ) {
     return 'ownership_control';
   }
-  if (norm.includes('official') || norm.includes('appoint') || norm.includes('committee') || norm.includes('judge') || norm.includes('witness') || norm.includes('hearing')) {
-    return 'revolving_door_hearings';
-  }
-  if (norm.includes('director') || norm.includes('officer') || norm.includes('board') || norm.includes('trustee') || norm.includes('executive') || norm.includes('manager')) {
+  if (
+    norm.includes('director') ||
+    norm.includes('officer') ||
+    norm.includes('manager') ||
+    norm.includes('fiduciary') ||
+    norm.includes('trustee') ||
+    norm.includes('chair')
+  ) {
     return 'boards_leadership';
   }
   return 'other';

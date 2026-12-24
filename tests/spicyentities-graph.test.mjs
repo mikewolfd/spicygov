@@ -516,3 +516,106 @@ test('deploy/entities-graph worker enforces strict path allowlist, bounded Range
     416,
   );
 });
+
+test('classifyRelationshipFamily pins all 57 canonical RELATIONSHIP_TYPES with 0 other fallthroughs and exact spicy-regs parity', () => {
+  // Complete 57-predicate canonical table from SpicyEntities guards.RELATIONSHIP_TYPES,
+  // pinned 1:1 against spicy-regs RELATIONSHIP_FAMILY_PREDICATES.
+  const expected57 = {
+    // lobbying_fara (8)
+    affiliated_organization: 'lobbying_fara',
+    fara_agent_at: 'lobbying_fara',
+    fara_represents_principal: 'lobbying_fara',
+    foreign_entity_interest: 'lobbying_fara',
+    lobbied_for: 'lobbying_fara',
+    lobbies_for: 'lobbying_fara',
+    lobbyist_at: 'lobbying_fara',
+    oira_meeting_with: 'lobbying_fara',
+
+    // boards_leadership (19)
+    affiliated_committee: 'boards_leadership',
+    authorized_committee: 'boards_leadership',
+    cms_managing_control_of: 'boards_leadership',
+    connected_organization: 'boards_leadership',
+    director_of: 'boards_leadership',
+    employed_by: 'boards_leadership',
+    fiduciary_of: 'boards_leadership',
+    former_insider_role_of: 'boards_leadership',
+    insider_other_role_of: 'boards_leadership',
+    joint_fundraising_participant: 'boards_leadership',
+    leadership_pac_sponsor: 'boards_leadership',
+    linked_candidate_committee: 'boards_leadership',
+    nonprofit_officer_or_director_of: 'boards_leadership',
+    officer_of: 'boards_leadership',
+    political_org_director_of: 'boards_leadership',
+    principal_campaign_committee: 'boards_leadership',
+    sec_13f_manager_of: 'boards_leadership',
+    sec_ncen_adviser_of: 'boards_leadership',
+    state_corporate_manager_of: 'boards_leadership',
+
+    // ownership_control (18)
+    affiliated_exempt_org: 'ownership_control',
+    cms_chow_successor_of: 'ownership_control',
+    cms_direct_owner_of: 'ownership_control',
+    cms_indirect_owner_of: 'ownership_control',
+    cms_ma_parent_of: 'ownership_control',
+    controlled_by_exempt_org: 'ownership_control',
+    epa_tri_parent_of: 'ownership_control',
+    fiscally_sponsored_by: 'ownership_control',
+    gleif_direct_parent: 'ownership_control',
+    gleif_ultimate_parent: 'ownership_control',
+    pudl_ex21_subsidiary_of: 'ownership_control',
+    related_taxable_org: 'ownership_control',
+    ror_parent_of: 'ownership_control',
+    ror_successor_of: 'ownership_control',
+    sec_adv_direct_owner_of: 'ownership_control',
+    sec_adv_indirect_owner_of: 'ownership_control',
+    ten_percent_owner_of: 'ownership_control',
+    ultimate_parent: 'ownership_control',
+
+    // sanctions_exclusions (2)
+    excluded_by_agency: 'sanctions_exclusions',
+    ofac_related_to: 'sanctions_exclusions',
+
+    // revolving_door_hearings (10)
+    appointed_by: 'revolving_door_hearings',
+    appointed_to: 'revolving_door_hearings',
+    committee_member: 'revolving_door_hearings',
+    former_official_of: 'revolving_door_hearings',
+    judge_of: 'revolving_door_hearings',
+    leases_facility_from: 'revolving_door_hearings',
+    listed_affiliation_at_hearing: 'revolving_door_hearings',
+    state_chamber_of: 'revolving_door_hearings',
+    state_legislator_in: 'revolving_door_hearings',
+    testified_representing: 'revolving_door_hearings',
+  };
+
+  const predicates = Object.keys(expected57);
+  assert.equal(predicates.length, 57);
+
+  for (const [predicate, expectedFamily] of Object.entries(expected57)) {
+    const actual = graph.classifyRelationshipFamily(predicate);
+    assert.notEqual(actual, 'other', `${predicate} must not fall through to 'other'`);
+    assert.equal(actual, expectedFamily, `${predicate}: expected ${expectedFamily}, got ${actual}`);
+    assert.equal(
+      graph.classifyRelationshipFamily(`  ${predicate.toUpperCase()}  `),
+      expectedFamily,
+      `${predicate} case/whitespace normalization mismatch`,
+    );
+    assert.equal(
+      graph.RELATIONSHIP_FAMILY_PREDICATES[expectedFamily].has(predicate),
+      true,
+      `${predicate} must be explicitly registered in RELATIONSHIP_FAMILY_PREDICATES.${expectedFamily}`,
+    );
+  }
+
+  // Ensure the 5 explicit family sets are pairwise disjoint
+  const seen = new Map();
+  for (const [family, set] of Object.entries(graph.RELATIONSHIP_FAMILY_PREDICATES)) {
+    for (const pred of set) {
+      assert.equal(seen.has(pred), false, `duplicate predicate ${pred} in ${seen.get(pred)} and ${family}`);
+      seen.set(pred, family);
+    }
+  }
+
+  assert.equal(graph.classifyRelationshipFamily('unrecognized_custom_edge'), 'other');
+});

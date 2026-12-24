@@ -257,9 +257,10 @@ export function PowerDiffView({ manifest, onNavigateEntity }: PowerDiffViewProps
     if (!normalizedFilter) return diff.entities_split;
     return diff.entities_split.filter(
       s =>
-        s.superseded_id.toLowerCase().includes(normalizedFilter) ||
-        s.successor_ids.some(id => id.toLowerCase().includes(normalizedFilter)) ||
-        (s.canonical_name ?? '').toLowerCase().includes(normalizedFilter),
+        s.entity_id.toLowerCase().includes(normalizedFilter) ||
+        s.split_successors.some(id => id.toLowerCase().includes(normalizedFilter)) ||
+        (s.canonical_name ?? '').toLowerCase().includes(normalizedFilter) ||
+        (s.entity_kind ?? '').toLowerCase().includes(normalizedFilter),
     );
   }, [diff, normalizedFilter]);
 
@@ -444,14 +445,15 @@ export function PowerDiffView({ manifest, onNavigateEntity }: PowerDiffViewProps
                   ) : (
                     <ul className="se-edge-list">
                       {filteredSplits.map(item => (
-                        <li key={item.superseded_id} className="se-edge-card">
+                        <li key={item.entity_id} className="se-edge-card">
                           <div className="se-edge-top">
                             <div className="se-edge-title-group">
                               <span className="se-diff-pill is-ended">Split</span>
-                              <code>{item.superseded_id}</code>
+                              <code>{item.entity_id}</code>
+                              {item.entity_kind && <span className="se-edge-meta">({item.entity_kind})</span>}
                               <ArrowRight size={14} aria-hidden="true" className="se-rel-arrow" />
                               <div className="se-split-links">
-                                {item.successor_ids.map(succ => (
+                                {item.split_successors.map(succ => (
                                   <a
                                     key={succ}
                                     href={`/entities/?id=${encodeURIComponent(succ)}`}
