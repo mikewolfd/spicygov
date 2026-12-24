@@ -11,6 +11,16 @@ export interface EvidenceReceiptListProps {
   summaryLabel?: string;
 }
 
+export function isSafeHttpsHref(href: string | undefined): href is string {
+  if (typeof href !== 'string' || !href.trim()) return false;
+  try {
+    const parsed = new URL(href);
+    return parsed.protocol === 'https:' && !parsed.username && !parsed.password;
+  } catch {
+    return false;
+  }
+}
+
 export function EvidenceReceiptList({
   receipts,
   locators,
@@ -22,12 +32,21 @@ export function EvidenceReceiptList({
   const [open, setOpen] = useState(defaultOpen);
   const [copiedLocator, setCopiedLocator] = useState<string | null>(null);
 
-  const items: EvidenceReceipt[] =
+  const rawItems: EvidenceReceipt[] =
     receipts && receipts.length > 0
       ? [...receipts]
       : (locators ?? [])
           .filter(loc => typeof loc === 'string' && loc.trim().length > 0)
           .map(loc => parseEvidenceLocator(loc));
+
+  // Deduplicate by rawLocator so repeated citations never produce duplicate React keys.
+  const seenLocators = new Set<string>();
+  const items: EvidenceReceipt[] = [];
+  for (const item of rawItems) {
+    if (seenLocators.has(item.rawLocator)) continue;
+    seenLocators.add(item.rawLocator);
+    items.push(item);
+  }
 
   const count = items.length;
   const label =
@@ -72,39 +91,42 @@ export function EvidenceReceiptList({
             <p className="se-receipts-empty">{emptyLabel}</p>
           ) : (
             <ul className="se-receipt-list">
-              {items.map(item => (
-                <li key={item.rawLocator} className="se-receipt-item">
-                  <span className="se-receipt-tag">{item.sourceTag}</span>
-                  <div className="se-receipt-body">
-                    {item.href ? (
-                      <a
-                        href={item.href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="se-receipt-link"
-                      >
-                        <span>{item.label}</span>
-                        <ArrowUpRight size={13} aria-hidden="true" />
-                      </a>
-                    ) : (
-                      <span className="se-receipt-text">{item.label}</span>
-                    )}
-                    <code className="se-receipt-raw">{item.rawLocator}</code>
-                  </div>
-                  <button
-                    type="button"
-                    className="se-receipt-copy"
-                    aria-label={`Copy locator ${item.rawLocator}`}
-                    onClick={() => copyLocator(item.rawLocator)}
-                  >
-                    {copiedLocator === item.rawLocator ? (
-                      <Check size={13} aria-hidden="true" />
-                    ) : (
-                      <Copy size={13} aria-hidden="true" />
-                    )}
-                  </button>
-                </li>
-              ))}
+              {items.map(item => {
+                const safeHref = isSafeHttpsHref(item.href) ? item.href : undefined;
+                return (
+                  <li key={item.rawLocator} className="se-receipt-item">
+                    <span className="se-receipt-tag">{item.sourceTag}</span>
+                    <div className="se-receipt-body">
+                      {safeHref ? (
+                        <a
+                          href={safeHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="se-receipt-link"
+                        >
+                          <span>{item.label}</span>
+                          <ArrowUpRight size={13} aria-hidden="true" />
+                        </a>
+                      ) : (
+                        <span className="se-receipt-text">{item.label}</span>
+                      )}
+                      <code className="se-receipt-raw">{item.rawLocator}</code>
+                    </div>
+                    <button
+                      type="button"
+                      className="se-receipt-copy"
+                      aria-label={`Copy locator ${item.rawLocator}`}
+                      onClick={() => copyLocator(item.rawLocator)}
+                    >
+                      {copiedLocator === item.rawLocator ? (
+                        <Check size={13} aria-hidden="true" />
+                      ) : (
+                        <Copy size={13} aria-hidden="true" />
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>

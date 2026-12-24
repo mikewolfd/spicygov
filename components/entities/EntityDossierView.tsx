@@ -491,7 +491,7 @@ export function EntityDossierView({
           <header className="sg-card se-identity-card">
             <div className="se-identity-main">
               <KindBadge kind={dossier.entityKind} isTier2Ref={dossier.isTier2Ref} />
-              <h1 className="se-entity-title">{dossier.canonicalName}</h1>
+              <h2 className="se-entity-title">{dossier.canonicalName}</h2>
               <div className="se-identity-meta">
                 <code className="se-id-chip">{dossier.resolvedEntityId}</code>
                 {dossier.roleOrKind && <span>{formatRelLabel(dossier.roleOrKind)}</span>}

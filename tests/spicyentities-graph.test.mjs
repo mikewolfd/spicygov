@@ -327,6 +327,19 @@ print(json.dumps({"nodes": encode(nodes), "topo": encode(topo)}))
   });
   assert.equal(acRes.type, 'nodes-result');
   assert.equal(acRes.hits[0].entityId, 'person:bridge');
+
+  // P1-4: unknown and malformed worker requests return structured error responses instead of hanging
+  const unknownRes = await workerMod.handleWorkerRequest({
+    type: 'unsupported-op',
+    requestId: 'req-unknown',
+  });
+  assert.equal(unknownRes.type, 'error');
+  assert.equal(unknownRes.requestId, 'req-unknown');
+  assert.match(unknownRes.message, /Unsupported worker request type/);
+
+  const malformedRes = await workerMod.handleWorkerRequest(null);
+  assert.equal(malformedRes.type, 'error');
+  assert.equal(malformedRes.requestId, '');
 });
 
 test('deploy/entities-graph worker enforces strict path allowlist, bounded Range/ETag, and fail-closed redirect refusal', async () => {
@@ -348,11 +361,26 @@ test('deploy/entities-graph worker enforces strict path allowlist, bounded Range
     resolveAllowlistedKey('/entities-graph/releases/seed-v71/tables/organizations/part-0.parquet')?.key,
     'releases/seed-v71/tables/organizations/part-0.parquet',
   );
+  // P1-2: real publish_public.py flat and Hive-sharded layouts
+  assert.equal(
+    resolveAllowlistedKey('/entities-graph/releases/seed-v71/organizations.parquet')?.key,
+    'releases/seed-v71/organizations.parquet',
+  );
+  assert.equal(
+    resolveAllowlistedKey('/entities-graph/releases/seed-v71/projected_relationships/relationship_type=lobbies_for/part-0.parquet')?.key,
+    'releases/seed-v71/projected_relationships/relationship_type=lobbies_for/part-0.parquet',
+  );
+  assert.equal(
+    resolveAllowlistedKey('/entities-graph/releases/seed-v71/search_entities/shard_bucket=0/part-0.parquet')?.key,
+    'releases/seed-v71/search_entities/shard_bucket=0/part-0.parquet',
+  );
 
   // Forbidden paths rejected before upstream
   for (const badPath of [
     '/entities-graph/../secret.json',
     '/entities-graph/%2e%2e/secret.json',
+    '/entities-graph/releases/seed-v71/review_queue.parquet',
+    '/entities-graph/releases/seed-v71/review_queue/part-0.parquet',
     '/entities-graph/releases/seed-v71/tables/review_queue/part-0.parquet',
     '/entities-graph/releases/seed-v71/tables/entity_relationships/part-0.parquet',
     '/entities-graph/releases/seed-v71/graph_topology_unknown_family.parquet',
@@ -422,9 +450,60 @@ test('deploy/entities-graph worker enforces strict path allowlist, bounded Range
   const noEtag502 = await serveEntitiesGraph(
     new Request(reqUrl, { headers: { Range: 'bytes=0-9' } }),
     {},
-    async () => new Response('0123456789', { status: 206, headers: { 'Content-Range': 'bytes 0-9/100' } }),
+    async () => new Response('0123456789', { status: 206, headers: { 'Content-Length': '10', 'Content-Range': 'bytes 0-9/100' } }),
   );
   assert.equal(noEtag502.status, 502);
+
+  // P1-2: reject unsolicited 206 without Range, 200 on unconditional Range, missing Content-Length,
+  // rEnd >= rTotal on explicit range, and truncated suffix range!
+  const unsolicited206 = await serveEntitiesGraph(
+    new Request(reqUrl),
+    {},
+    async () => new Response('0123456789', { status: 206, headers: { ETag: '"abc123"', 'Content-Length': '10', 'Content-Range': 'bytes 0-9/100' } }),
+  );
+  assert.equal(unsolicited206.status, 502);
+
+  const ignoredRange200 = await serveEntitiesGraph(
+    new Request(reqUrl, { headers: { Range: 'bytes=0-9' } }),
+    {},
+    async () => new Response('full-body', { status: 200, headers: { ETag: '"abc123"', 'Content-Length': '9' } }),
+  );
+  assert.equal(ignoredRange200.status, 502);
+
+  const missingCl200 = await serveEntitiesGraph(
+    new Request(reqUrl),
+    {},
+    async () => new Response('chunked-body', { status: 200, headers: { ETag: '"abc123"' } }),
+  );
+  assert.equal(missingCl200.status, 502);
+
+  const missingCl206 = await serveEntitiesGraph(
+    new Request(reqUrl, { headers: { Range: 'bytes=0-9' } }),
+    {},
+    async () => new Response('0123456789', { status: 206, headers: { ETag: '"abc123"', 'Content-Range': 'bytes 0-9/100' } }),
+  );
+  assert.equal(missingCl206.status, 502);
+
+  const outOfTotalRange = await serveEntitiesGraph(
+    new Request(reqUrl, { headers: { Range: 'bytes=0-99' } }),
+    {},
+    async () => new Response('x'.repeat(100), { status: 206, headers: { ETag: '"abc123"', 'Content-Length': '100', 'Content-Range': 'bytes 0-99/50' } }),
+  );
+  assert.equal(outOfTotalRange.status, 502);
+
+  const shortSuffixRange = await serveEntitiesGraph(
+    new Request(reqUrl, { headers: { Range: 'bytes=-64' } }),
+    {},
+    async () => new Response('x'.repeat(10), { status: 206, headers: { ETag: '"abc123"', 'Content-Length': '10', 'Content-Range': 'bytes 990-999/1000' } }),
+  );
+  assert.equal(shortSuffixRange.status, 502);
+
+  const okSuffixRange = await serveEntitiesGraph(
+    new Request(reqUrl, { headers: { Range: 'bytes=-64' } }),
+    {},
+    async () => new Response('x'.repeat(64), { status: 206, headers: { ETag: '"abc123"', 'Content-Length': '64', 'Content-Range': 'bytes 936-999/1000' } }),
+  );
+  assert.equal(okSuffixRange.status, 206);
 
   const unexpected = () => assert.fail('must not call upstream');
   assert.equal(

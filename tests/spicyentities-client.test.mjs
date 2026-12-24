@@ -88,12 +88,22 @@ redirects = pa.table({
 out["entity_redirects"] = {"b64": write_zstd(redirects), "rows": redirects.num_rows}
 
 identifiers = pa.table({
-    "entity_id": pa.array(["org:acme_corp", "org:acme_corp", "org:acme_corp"], type=pa.string()),
+    "org_id": pa.array(["org:acme_corp", "org:acme_corp", "org:acme_corp"], type=pa.string()),
+    "entity_kind": pa.array(["organization", "organization", "organization"], type=pa.string()),
     "source_system": pa.array(["sec", "lei", "state_charter"], type=pa.string()),
-    "identifier": pa.array(["0000123456", "5493001KJTIIGC8Y1R12", "US-CT|0001234"], type=pa.string()),
+    "source_identifier": pa.array(["0000123456", "5493001KJTIIGC8Y1R12", "US-CT|0001234"], type=pa.string()),
     "audience": pa.array(["publishable", "publishable", "publishable"], type=pa.string()),
 })
 out["entity_identifiers"] = {"b64": write_zstd(identifiers), "rows": identifiers.num_rows}
+
+resolution = pa.table({
+    "entity_id": pa.array(["org:split_old", "ref_org:res_redirect_old"], type=pa.string()),
+    "resolution_status": pa.array(["split", "redirected"], type=pa.string()),
+    "current_entity_id": pa.array([None, "org:acme_corp"], type=pa.string()),
+    "current_successor_entity_ids": pa.array([["org:acme_corp", "org:apex_parent"], None], type=pa.list_(pa.string())),
+    "audience": pa.array(["publishable", "publishable"], type=pa.string()),
+})
+out["entity_resolution"] = {"b64": write_zstd(resolution), "rows": resolution.num_rows}
 
 labels = pa.table({
     "entity_id": pa.array(["org:acme_corp"], type=pa.string()),
@@ -150,6 +160,60 @@ duc = pa.table({
 })
 out["derived_ultimate_controllers"] = {"b64": write_zstd(duc), "rows": duc.num_rows}
 
+duc_bad_rel = pa.table({
+    "subject_entity_id": pa.array(["org:acme_corp"], type=pa.string()),
+    "ultimate_controller_entity_id": pa.array(["org:apex_parent"], type=pa.string()),
+    "assertion_basis": pa.array(["derived"], type=pa.string()),
+    "method_version": pa.array(["alpha-icon@v1"], type=pa.string()),
+    "alpha_threshold": pa.array([0.50], type=pa.float64()),
+    "integrated_ownership_share": pa.array([0.642], type=pa.float64()),
+    "control_status": pa.array(["sole_majority"], type=pa.string()),
+    "hop_count": pa.array([1], type=pa.int32()),
+    "crossed_cycle_scc": pa.array([False], type=pa.bool_()),
+    "weights_normalized": pa.array([False], type=pa.bool_()),
+    "conduit_entity_ids": pa.array([[]], type=pa.list_(pa.string())),
+    "supporting_relationship_keys": pa.array([["rk_internal_edge"]], type=pa.list_(pa.string())),
+    "as_of": pa.array(["2026-12-20"], type=pa.string()),
+    "audience": pa.array(["publishable"], type=pa.string()),
+})
+out["duc_bad_rel"] = {"b64": write_zstd(duc_bad_rel), "rows": duc_bad_rel.num_rows}
+
+duc_bad_controller = pa.table({
+    "subject_entity_id": pa.array(["org:acme_corp"], type=pa.string()),
+    "ultimate_controller_entity_id": pa.array(["org:internal_only"], type=pa.string()),
+    "assertion_basis": pa.array(["derived"], type=pa.string()),
+    "method_version": pa.array(["alpha-icon@v1"], type=pa.string()),
+    "alpha_threshold": pa.array([0.50], type=pa.float64()),
+    "integrated_ownership_share": pa.array([0.642], type=pa.float64()),
+    "control_status": pa.array(["sole_majority"], type=pa.string()),
+    "hop_count": pa.array([1], type=pa.int32()),
+    "crossed_cycle_scc": pa.array([False], type=pa.bool_()),
+    "weights_normalized": pa.array([False], type=pa.bool_()),
+    "conduit_entity_ids": pa.array([[]], type=pa.list_(pa.string())),
+    "supporting_relationship_keys": pa.array([["rk_parent"]], type=pa.list_(pa.string())),
+    "as_of": pa.array(["2026-12-20"], type=pa.string()),
+    "audience": pa.array(["publishable"], type=pa.string()),
+})
+out["duc_bad_controller"] = {"b64": write_zstd(duc_bad_controller), "rows": duc_bad_controller.num_rows}
+
+duc_bad_conduit = pa.table({
+    "subject_entity_id": pa.array(["org:acme_corp"], type=pa.string()),
+    "ultimate_controller_entity_id": pa.array(["org:apex_parent"], type=pa.string()),
+    "assertion_basis": pa.array(["derived"], type=pa.string()),
+    "method_version": pa.array(["alpha-icon@v1"], type=pa.string()),
+    "alpha_threshold": pa.array([0.50], type=pa.float64()),
+    "integrated_ownership_share": pa.array([0.642], type=pa.float64()),
+    "control_status": pa.array(["sole_majority"], type=pa.string()),
+    "hop_count": pa.array([2], type=pa.int32()),
+    "crossed_cycle_scc": pa.array([False], type=pa.bool_()),
+    "weights_normalized": pa.array([False], type=pa.bool_()),
+    "conduit_entity_ids": pa.array([["org:internal_only"]], type=pa.list_(pa.string())),
+    "supporting_relationship_keys": pa.array([["rk_parent"]], type=pa.list_(pa.string())),
+    "as_of": pa.array(["2026-12-20"], type=pa.string()),
+    "audience": pa.array(["publishable"], type=pa.string()),
+})
+out["duc_bad_conduit"] = {"b64": write_zstd(duc_bad_conduit), "rows": duc_bad_conduit.num_rows}
+
 print(json.dumps(out))
 `;
   const proc = spawnSync('python3', ['-B', '-c', script], { encoding: 'utf8' });
@@ -172,6 +236,7 @@ function buildValidManifest(overrides = {}) {
     'organizations',
     'people',
     'entity_redirects',
+    'entity_resolution',
     'entity_identifiers',
     'entity_labels',
     'projected_relationships',
@@ -325,6 +390,20 @@ test('fetchStrictBytes & readVerifiedParquet enforce redirect:error, 20 MiB cap,
     }),
     /SHA-256 mismatch/,
   );
+
+  // Verify cross-origin response.url is refused fail-closed (P1-5)
+  await assert.rejects(
+    client.fetchStrictBytes(orgPart.url, {
+      expectedOrigin: ORIGIN,
+      maxBytes: client.MAX_PARQUET_BYTES,
+      fetchImpl: async () => {
+        const res = new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+        Object.defineProperty(res, 'url', { value: 'https://evil.example/hijacked.parquet' });
+        return res;
+      },
+    }),
+    /cross-origin URL refused/,
+  );
 });
 
 test('entity ID validation and Tier-2 reference badge detection enforce exact grammar', () => {
@@ -438,6 +517,48 @@ test('loadEntityDossier decodes real ZSTD Parquet, follows 1-hop redirect, exclu
   assert.match(populatedHtml, /Acme Holding Shell LLC/);
   assert.match(populatedHtml, /Primary source/);
   assert.match(populatedHtml, /Sanction \/ Exclusion/);
+  // NIT-3: dossier header uses <h2> so the page retains a single <h1>
+  assert.match(populatedHtml, /<h2 class="se-entity-title">Acme Corporation<\/h2>/);
+  assert.doesNotMatch(populatedHtml, /<h1 class="se-entity-title">/);
+
+  // P1-3: entity_resolution handles current_successor_entity_ids (split) and current_entity_id (redirected)
+  const splitDossier = await client.loadEntityDossier(manifest, 'org:split_old', { fetchImpl: mockFetch });
+  assert.equal(splitDossier.found, false);
+  assert.equal(splitDossier.resolution.status, 'split');
+  assert.deepEqual(splitDossier.resolution.splitSuccessors, ['org:acme_corp', 'org:apex_parent']);
+
+  const resRedirectDossier = await client.loadEntityDossier(manifest, 'ref_org:res_redirect_old', { fetchImpl: mockFetch });
+  assert.equal(resRedirectDossier.found, true);
+  assert.equal(resRedirectDossier.resolution.status, 'redirected');
+  assert.equal(resRedirectDossier.resolvedEntityId, 'org:acme_corp');
+
+  // P1-1: derivedTables.ultimate_controllers fails closed when supporting_relationship_keys,
+  // ultimate_controller_entity_id, or conduit_entity_ids reference non-publishable/absent records
+  for (const [fixtureKey, expectedPattern] of [
+    ['duc_bad_rel', /supporting_relationship_key/],
+    ['duc_bad_controller', /ultimate_controller_entity_id/],
+    ['duc_bad_conduit', /conduit_entity_id/],
+  ]) {
+    const badDuc = fixtures[fixtureKey];
+    const badManifestRaw = buildValidManifest();
+    badManifestRaw.derivedTables.ultimate_controllers.sha256 = badDuc.sha256;
+    badManifestRaw.derivedTables.ultimate_controllers.bytes = badDuc.bytes;
+    badManifestRaw.derivedTables.ultimate_controllers.rows = badDuc.rows;
+    const badManifest = client.parsePublicationV2(badManifestRaw, MANIFEST_URL);
+    const badUrlMap = new Map(urlMap);
+    badUrlMap.set(badManifest.derivedTables.ultimate_controllers.url, badDuc.buf);
+    await assert.rejects(
+      client.loadEntityDossier(badManifest, 'org:acme_corp', {
+        fetchImpl: async url => {
+          const body = badUrlMap.get(String(url));
+          return body
+            ? new Response(body, { status: 200, headers: { 'Content-Length': String(body.byteLength) } })
+            : new Response('not found', { status: 404 });
+        },
+      }),
+      expectedPattern,
+    );
+  }
 
   // Verify Tier-2 Reference badge renders for ref_org:* dossier
   const tier2Html = renderToStaticMarkup(
@@ -499,6 +620,15 @@ test('parseDerivedUltimateControllerRow fails closed on assertion_basis, audienc
   assert.throws(
     () => client.parseDerivedUltimateControllerRow({ ...baseRow, integrated_ownership_share: Number.NaN }, 'org:acme_corp'),
     /integrated_ownership_share/,
+  );
+  // P1-1: missing or blank method_version fails closed (no silent fallback)
+  assert.throws(
+    () => client.parseDerivedUltimateControllerRow({ ...baseRow, method_version: undefined }, 'org:acme_corp'),
+    /missing method_version/,
+  );
+  assert.throws(
+    () => client.parseDerivedUltimateControllerRow({ ...baseRow, method_version: '   ' }, 'org:acme_corp'),
+    /missing method_version/,
   );
 });
 
@@ -584,12 +714,30 @@ test('power_diff index and v1 changelog parser enforces same-origin, publishable
       }),
     /invalid integer count/,
   );
+
+  // P2: validate prev_release, curr_release, entities_redirected, entities_split
+  assert.throws(
+    () => client.parsePowerDiffV1({ ...validDiff, prev_release: {} }),
+    /prev_release\.release_id/,
+  );
+  assert.throws(
+    () => client.parsePowerDiffV1({ ...validDiff, curr_release: { release_id: '  ' } }),
+    /curr_release\.release_id/,
+  );
+  assert.throws(
+    () => client.parsePowerDiffV1({ ...validDiff, entities_redirected: [{ superseded_id: 'org:a' }] }),
+    /entities_redirected\[0\]/,
+  );
+  assert.throws(
+    () => client.parsePowerDiffV1({ ...validDiff, entities_split: [{ superseded_id: 'org:a', successor_ids: 'not-array' }] }),
+    /entities_split\[0\]/,
+  );
 });
 
 test('parseEvidenceLocator and EvidenceReceiptList distinguish primary vs derived provenance and never emit unsafe URLs', () => {
   const sec = client.parseEvidenceLocator('sec:0000123456-25-000042');
   assert.equal(sec.sourceTag, 'SEC EDGAR');
-  assert.ok(sec.href.startsWith('https://www.sec.gov/'));
+  assert.equal(sec.href, 'https://www.sec.gov/edgar/search/#/q=0000123456-25-000042');
 
   const archive = client.parseEvidenceLocator('objects/sha256/aa/' + 'a'.repeat(64));
   assert.equal(archive.sourceTag, 'Archive');
@@ -597,6 +745,26 @@ test('parseEvidenceLocator and EvidenceReceiptList distinguish primary vs derive
 
   const unsafeJs = client.parseEvidenceLocator('javascript:alert(1)');
   assert.equal(unsafeJs.href, undefined);
+
+  // P1-5 & NIT-4: pre-built receipts[] with unsafe schemes never render <a href>, and duplicate locators deduplicate
+  const sanitizedHtml = renderToStaticMarkup(
+    React.createElement(EvidenceReceiptList, {
+      receipts: [
+        { rawLocator: 'bad-js', sourceTag: 'Bad', label: 'JS link', href: 'javascript:alert(1)' },
+        { rawLocator: 'bad-data', sourceTag: 'Bad', label: 'Data link', href: 'data:text/html,<b>x</b>' },
+        { rawLocator: 'bad-vbs', sourceTag: 'Bad', label: 'VBS link', href: 'vbscript:msgbox(1)' },
+        { rawLocator: 'good-https', sourceTag: 'SEC', label: 'Good filing', href: 'https://www.sec.gov/edgar/search/' },
+        { rawLocator: 'good-https', sourceTag: 'SEC', label: 'Duplicate filing', href: 'https://www.sec.gov/edgar/search/' },
+      ],
+      basis: 'primary',
+      defaultOpen: true,
+    }),
+  );
+  assert.doesNotMatch(sanitizedHtml, /href="javascript:/i);
+  assert.doesNotMatch(sanitizedHtml, /href="data:/i);
+  assert.doesNotMatch(sanitizedHtml, /href="vbscript:/i);
+  assert.match(sanitizedHtml, /4 filing receipts/);
+  assert.equal((sanitizedHtml.match(/good-https/g) ?? []).length, 2); // 1 rawLocator + 1 aria-label, not duplicated!
 
   const primaryHtml = renderToStaticMarkup(
     React.createElement(EvidenceReceiptList, {

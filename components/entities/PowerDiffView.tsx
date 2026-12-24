@@ -181,9 +181,13 @@ export function PowerDiffView({ manifest, onNavigateEntity }: PowerDiffViewProps
     setLoading(true);
     setError(null);
 
+    const expectedSha256 =
+      selectedEntry?.sha256 ??
+      (selectedUrl === manifest?.powerDiff?.latestUrl ? manifest?.powerDiff?.latestSha256 : undefined);
+
     fetchPowerDiff(selectedUrl, expectedOrigin, {
       signal: controller.signal,
-      expectedSha256: selectedEntry?.sha256 ?? manifest?.powerDiff?.latestSha256,
+      expectedSha256,
     })
       .then(payload => {
         if (!controller.signal.aborted) {

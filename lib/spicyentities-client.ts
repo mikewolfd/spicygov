@@ -211,6 +211,14 @@ export async function fetchStrictBytes(
     await response.body?.cancel().catch(() => {});
     throw new SpicyEntitiesClientError(`${label}: HTTP redirects are refused fail-closed`);
   }
+  if (response.url) {
+    try {
+      assertSameOriginUrl(response.url, options.expectedOrigin, `${label} response.url`, allowLocalHttp);
+    } catch (error) {
+      await response.body?.cancel().catch(() => {});
+      throw error;
+    }
+  }
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});
     throw new SpicyEntitiesClientError(`${label}: HTTP ${response.status}`);
@@ -931,7 +939,7 @@ export function parseEvidenceLocator(
         sourceTag: 'SEC EDGAR',
         label: rest,
         href: accession
-          ? `https://www.sec.gov/Archives/edgar/data/${accession.replace(/-/g, '')}`
+          ? `https://www.sec.gov/edgar/search/#/q=${encodeURIComponent(accession)}`
           : 'https://www.sec.gov/edgar/searchedgar/companysearch',
       };
     }
@@ -1084,9 +1092,12 @@ export function parseDerivedUltimateControllerRow(
       throw new SpicyEntitiesClientError('Invalid self-controller row in derived_ultimate_controllers');
     }
   }
-  const methodVersion = typeof row.method_version === 'string' && row.method_version.trim()
-    ? row.method_version.trim()
-    : 'alpha-icon@v1';
+  if (typeof row.method_version !== 'string' || !row.method_version.trim()) {
+    throw new SpicyEntitiesClientError(
+      'Fail-closed derived-table violation: derived_ultimate_controllers row is missing method_version',
+    );
+  }
+  const methodVersion = row.method_version.trim();
   const alphaThreshold = row.alpha_threshold;
   if (!isFiniteNumber(alphaThreshold) || alphaThreshold <= 0 || alphaThreshold > 1) {
     throw new SpicyEntitiesClientError(`Invalid alpha_threshold: ${String(alphaThreshold)}`);
@@ -1363,7 +1374,7 @@ export async function loadEntityDossier(
     }
   }
 
-  // Optional entity_resolution status/split metadata
+  // Optional entity_resolution status/redirect/split metadata
   if (manifest.tables.entity_resolution) {
     const resRows = await readPublishableTableRows(manifest, 'entity_resolution', {
       ...options,
@@ -1374,9 +1385,20 @@ export async function loadEntityDossier(
     );
     if (match) {
       const st = String(match.resolution_status ?? '').toLowerCase();
-      if (st === 'split') {
+      if (st === 'redirected' && resolutionStatus !== 'redirected') {
+        const cur = String(match.current_entity_id ?? match.current_id ?? '').trim();
+        if (isValidEntityId(cur) && cur !== trimmedId) {
+          resolvedId = cur;
+          redirectedFrom.add(trimmedId);
+          redirectReason = match.reason ? String(match.reason) : 'superseded';
+          resolutionStatus = 'redirected';
+        }
+      } else if (st === 'split') {
         resolutionStatus = 'split';
-        const rawSplits = match.split_successors;
+        const rawSplits =
+          match.current_successor_entity_ids ??
+          match.successor_entity_ids ??
+          match.split_successors;
         if (Array.isArray(rawSplits)) {
           splitSuccessors = rawSplits.map(String).filter(isValidEntityId);
         } else if (typeof rawSplits === 'string' && rawSplits.trim()) {
@@ -1484,8 +1506,9 @@ export async function loadEntityDossier(
     for (const r of idRows) {
       const rowEid = String(r.entity_id ?? r.org_id ?? r.person_id ?? '').trim();
       if (rowEid !== resolvedId) continue;
-      if (r.source_system && r.identifier) {
-        addChip(String(r.source_system), String(r.identifier));
+      const rawIdentifier = r.source_identifier ?? r.identifier;
+      if (r.source_system && rawIdentifier != null && String(rawIdentifier).trim()) {
+        addChip(String(r.source_system), String(rawIdentifier));
       }
     }
   }
@@ -1528,10 +1551,14 @@ export async function loadEntityDossier(
   const subsidiariesRaw: Omit<DossierOwnershipEdge, 'receipts'>[] = [];
   const otherRelRaw: Omit<DossierRelationship, 'receipts'>[] = [];
   const touchedRelationshipKeys = new Set<string>();
+  const publishableRelKeys = new Set<string>();
 
   if (manifest.tables.projected_relationships) {
     const relRows = await readPublishableTableRows(manifest, 'projected_relationships', { ...options, warnings });
     for (const r of relRows) {
+      const allRowKey = String(r.relationship_key ?? '').trim();
+      if (allRowKey) publishableRelKeys.add(allRowKey);
+
       const subjId = String(r.subject_entity_id ?? '').trim();
       const objId = String(r.object_entity_id ?? '').trim();
       if (subjId !== resolvedId && objId !== resolvedId) continue;
@@ -1611,7 +1638,7 @@ export async function loadEntityDossier(
     }
   }
 
-  // Derived α-ICON Ultimate Controller
+  // Derived α-ICON Ultimate Controller (fail-closed containment against publishable entities & relationships)
   let derivedCore: Omit<DerivedUltimateController, 'ultimateControllerName' | 'conduitNames' | 'supportingReceipts'> | null = null;
   const ucPin = manifest.derivedTables?.ultimate_controllers;
   if (ucPin) {
@@ -1622,7 +1649,32 @@ export async function loadEntityDossier(
     const matchRow = decodedUc.rows.find(r => String(r.subject_entity_id ?? '').trim() === resolvedId);
     if (matchRow) {
       derivedCore = parseDerivedUltimateControllerRow(matchRow, resolvedId);
+      if (
+        derivedCore.ultimateControllerEntityId !== null &&
+        !entityNameMap.has(derivedCore.ultimateControllerEntityId)
+      ) {
+        throw new SpicyEntitiesClientError(
+          `Fail-closed privacy refusal: derived ultimate_controller_entity_id "${derivedCore.ultimateControllerEntityId}" is absent from publishable entities`,
+        );
+      }
+      for (const cid of derivedCore.conduitEntityIds) {
+        if (!entityNameMap.has(cid)) {
+          throw new SpicyEntitiesClientError(
+            `Fail-closed privacy refusal: derived conduit_entity_id "${cid}" is absent from publishable entities`,
+          );
+        }
+      }
+      if (derivedCore.supportingRelationshipKeys.length > 0 && !manifest.tables.projected_relationships) {
+        throw new SpicyEntitiesClientError(
+          'Fail-closed integrity refusal: derived_ultimate_controllers references supporting_relationship_keys without projected_relationships',
+        );
+      }
       for (const rk of derivedCore.supportingRelationshipKeys) {
+        if (!publishableRelKeys.has(rk)) {
+          throw new SpicyEntitiesClientError(
+            `Fail-closed integrity refusal: derived supporting_relationship_key "${rk}" is absent from publishable projected_relationships`,
+          );
+        }
         touchedRelationshipKeys.add(rk);
       }
     }
@@ -2014,6 +2066,42 @@ export function parsePowerDiffV1(raw: unknown): PowerDiffV1 {
   for (const key of summaryKeys) {
     if (!isNonNegSafeInt(raw.summary[key])) {
       throw new SpicyEntitiesClientError(`power_diff.summary.${key}: invalid integer count`);
+    }
+  }
+  if (!isPlainObject(raw.prev_release) || typeof raw.prev_release.release_id !== 'string' || !raw.prev_release.release_id.trim()) {
+    throw new SpicyEntitiesClientError('power_diff missing valid prev_release.release_id');
+  }
+  if (!isPlainObject(raw.curr_release) || typeof raw.curr_release.release_id !== 'string' || !raw.curr_release.release_id.trim()) {
+    throw new SpicyEntitiesClientError('power_diff missing valid curr_release.release_id');
+  }
+  if (!Array.isArray(raw.entities_redirected)) {
+    throw new SpicyEntitiesClientError('power_diff.entities_redirected must be an array');
+  }
+  for (let i = 0; i < raw.entities_redirected.length; i++) {
+    const item = raw.entities_redirected[i];
+    if (
+      !isPlainObject(item) ||
+      typeof item.superseded_id !== 'string' ||
+      !item.superseded_id.trim() ||
+      typeof item.current_id !== 'string' ||
+      !item.current_id.trim()
+    ) {
+      throw new SpicyEntitiesClientError(`power_diff.entities_redirected[${i}] is invalid`);
+    }
+  }
+  if (!Array.isArray(raw.entities_split)) {
+    throw new SpicyEntitiesClientError('power_diff.entities_split must be an array');
+  }
+  for (let i = 0; i < raw.entities_split.length; i++) {
+    const item = raw.entities_split[i];
+    if (
+      !isPlainObject(item) ||
+      typeof item.superseded_id !== 'string' ||
+      !item.superseded_id.trim() ||
+      !Array.isArray(item.successor_ids) ||
+      !item.successor_ids.every(id => typeof id === 'string' && id.trim().length > 0)
+    ) {
+      throw new SpicyEntitiesClientError(`power_diff.entities_split[${i}] is invalid`);
     }
   }
   if (!isPlainObject(raw.buckets)) {

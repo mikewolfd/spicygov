@@ -106,14 +106,25 @@ function cacheShard(key: string, graph: CsrGraphIndex): void {
 export async function handleWorkerRequest(
   request: EntitiesWorkerRequest,
 ): Promise<EntitiesWorkerResponse> {
+  const requestId =
+    request && typeof (request as { requestId?: unknown }).requestId === 'string'
+      ? (request as { requestId: string }).requestId
+      : '';
   try {
+    if (!request || typeof request !== 'object') {
+      return {
+        type: 'error',
+        requestId,
+        message: 'Malformed worker request payload.',
+      };
+    }
     switch (request.type) {
       case 'load-manifest-shard': {
         const graph = await loadCsrGraphShard(request.manifest, request.family);
         cacheShard(request.shardKey, graph);
         return {
           type: 'shard-ready',
-          requestId: request.requestId,
+          requestId,
           shardKey: request.shardKey,
           numNodes: graph.numNodes,
           numEdges: graph.numDirectedEdges,
@@ -139,7 +150,7 @@ export async function handleWorkerRequest(
         cacheShard(request.shardKey, graph);
         return {
           type: 'shard-ready',
-          requestId: request.requestId,
+          requestId,
           shardKey: request.shardKey,
           numNodes: graph.numNodes,
           numEdges: graph.numDirectedEdges,
@@ -154,7 +165,7 @@ export async function handleWorkerRequest(
         const result = findShortestPaths(graph, request.options);
         return {
           type: 'paths-result',
-          requestId: request.requestId,
+          requestId,
           shardKey: request.shardKey,
           result,
         };
@@ -164,14 +175,14 @@ export async function handleWorkerRequest(
         if (!graph) {
           return {
             type: 'nodes-result',
-            requestId: request.requestId,
+            requestId,
             shardKey: request.shardKey,
             hits: [],
           };
         }
         return {
           type: 'nodes-result',
-          requestId: request.requestId,
+          requestId,
           shardKey: request.shardKey,
           hits: searchCsrNodes(graph, request.query, request.limit ?? 12),
         };
@@ -180,15 +191,23 @@ export async function handleWorkerRequest(
         loadedShards.delete(request.shardKey);
         return {
           type: 'evicted',
-          requestId: request.requestId,
+          requestId,
           shardKey: request.shardKey,
+        };
+      }
+      default: {
+        const unknownType = (request as { type?: unknown }).type;
+        return {
+          type: 'error',
+          requestId,
+          message: `Unsupported worker request type: ${String(unknownType)}`,
         };
       }
     }
   } catch (error) {
     return {
       type: 'error',
-      requestId: request.requestId,
+      requestId,
       message: error instanceof Error ? error.message : String(error),
     };
   }

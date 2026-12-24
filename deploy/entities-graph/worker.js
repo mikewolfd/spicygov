@@ -115,11 +115,26 @@ export function resolveAllowlistedKey(rawPath) {
       if (famMatch && ALLOWLISTED_FAMILIES.has(famMatch[1])) {
         return { key, contentType: "application/vnd.apache.parquet" };
       }
+      if (file.endsWith(".parquet")) {
+        const tableName = file.slice(0, -".parquet".length);
+        if (ALLOWLISTED_PUBLISHABLE_TABLES.has(tableName)) {
+          return { key, contentType: "application/vnd.apache.parquet" };
+        }
+      }
       return null;
     }
 
     if (segments[2] === "tables" && segments.length >= 5 && segments.length <= 7) {
       const tableName = segments[3];
+      const leaf = segments[segments.length - 1];
+      if (!ALLOWLISTED_PUBLISHABLE_TABLES.has(tableName)) return null;
+      if (!leaf.endsWith(".parquet")) return null;
+      return { key, contentType: "application/vnd.apache.parquet" };
+    }
+
+    // Real publish_public.py v2 sharded path layout: releases/<release>/<tableName>/<partition...>/<file>.parquet
+    if (segments.length >= 4 && segments.length <= 7) {
+      const tableName = segments[2];
       const leaf = segments[segments.length - 1];
       if (!ALLOWLISTED_PUBLISHABLE_TABLES.has(tableName)) return null;
       if (!leaf.endsWith(".parquet")) return null;
@@ -293,7 +308,30 @@ export async function serveEntitiesGraph(
     return failure(request, 502, "Upstream object missing strong ETag");
   }
 
-  // When a Range was requested and upstream returned 206, validate Content-Range and Content-Length.
+  // Enforce exact status-vs-Range semantics:
+  // - Reject unsolicited 206 when no Range was requested.
+  // - Reject 200 when an unconditional Range (no If-Range) was requested.
+  if (origin.status === 206 && !parsedRange) {
+    if (origin.body) await origin.body.cancel().catch(() => {});
+    return failure(request, 502, "Unexpected partial response without Range request");
+  }
+  if (origin.status === 200 && parsedRange && !ifRange) {
+    if (origin.body) await origin.body.cancel().catch(() => {});
+    return failure(request, 502, "Upstream ignored unconditional Range request");
+  }
+
+  // Require exact numeric Content-Length on both 200 and 206 so unbounded chunked bodies are never streamed.
+  const clHeader = origin.headers.get("Content-Length");
+  if (clHeader === null || !/^\d+$/.test(clHeader.trim())) {
+    if (origin.body) await origin.body.cancel().catch(() => {});
+    return failure(request, 502, "Upstream response missing valid Content-Length");
+  }
+  const declaredLength = Number(clHeader.trim());
+  if (!Number.isSafeInteger(declaredLength) || declaredLength < 0) {
+    if (origin.body) await origin.body.cancel().catch(() => {});
+    return failure(request, 502, "Upstream Content-Length out of safe range");
+  }
+
   if (parsedRange && origin.status === 206) {
     const contentRange = origin.headers.get("Content-Range") ?? "";
     const crMatch = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(contentRange);
@@ -305,30 +343,34 @@ export async function serveEntitiesGraph(
     const rEnd = Number(crMatch[2]);
     const rTotal = Number(crMatch[3]);
     const rLen = rEnd - rStart + 1;
+    const validBounds =
+      Number.isSafeInteger(rTotal) &&
+      rTotal > 0 &&
+      rStart >= 0 &&
+      rEnd >= rStart &&
+      rEnd < rTotal &&
+      rLen > 0 &&
+      rLen <= MAX_RANGE_BYTES;
     const validExplicit =
+      validBounds &&
       parsedRange.kind === "explicit" &&
       rStart === parsedRange.start &&
-      rEnd <= parsedRange.end &&
-      rLen > 0 &&
-      rLen <= MAX_RANGE_BYTES;
+      rEnd <= parsedRange.end;
     const validSuffix =
+      validBounds &&
       parsedRange.kind === "suffix" &&
       rEnd === rTotal - 1 &&
-      rLen > 0 &&
-      rLen <= parsedRange.length &&
-      rLen <= MAX_RANGE_BYTES;
+      rStart === Math.max(0, rTotal - parsedRange.length);
     if (!validExplicit && !validSuffix) {
       if (origin.body) await origin.body.cancel().catch(() => {});
       return failure(request, 502, "Upstream Content-Range disagreed with requested span");
     }
-    const cl = origin.headers.get("Content-Length");
-    if (cl !== null && cl !== String(rLen)) {
+    if (declaredLength !== rLen) {
       if (origin.body) await origin.body.cancel().catch(() => {});
       return failure(request, 502, "Upstream Content-Length mismatch");
     }
   } else if (origin.status === 200) {
-    const cl = origin.headers.get("Content-Length");
-    if (cl !== null && (!/^\d+$/.test(cl) || Number(cl) > MAX_RANGE_BYTES)) {
+    if (declaredLength > MAX_RANGE_BYTES) {
       if (origin.body) await origin.body.cancel().catch(() => {});
       return failure(request, 413, "Full object exceeds 20 MiB ceiling; issue a bounded Range request");
     }

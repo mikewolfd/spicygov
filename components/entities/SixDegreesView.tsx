@@ -259,6 +259,8 @@ export function SixDegreesView({
   const workerRef = useRef<Worker | null>(null);
   const loadedWorkerShardRef = useRef<string | null>(null);
   const fallbackGraphRef = useRef<{ key: string; graph: CsrGraphIndex } | null>(null);
+  const reqSeqRef = useRef(0);
+  const searchSeqRef = useRef(0);
 
   useEffect(() => {
     setSrcInput(srcEntityId);
@@ -270,6 +272,7 @@ export function SixDegreesView({
     return () => {
       workerRef.current?.terminate();
       workerRef.current = null;
+      loadedWorkerShardRef.current = null;
     };
   }, []);
 
@@ -282,20 +285,41 @@ export function SixDegreesView({
         );
       }
       const worker = workerRef.current;
-      const onMessage = (event: MessageEvent<EntitiesWorkerResponse>) => {
-        if (event.data.requestId !== req.requestId) return;
+      const cleanup = () => {
         worker.removeEventListener('message', onMessage);
         worker.removeEventListener('error', onError);
+        worker.removeEventListener('messageerror', onMessageError);
+      };
+      const resetWorker = () => {
+        cleanup();
+        if (workerRef.current === worker) {
+          workerRef.current.terminate();
+          workerRef.current = null;
+          loadedWorkerShardRef.current = null;
+        }
+      };
+      const onMessage = (event: MessageEvent<EntitiesWorkerResponse>) => {
+        if (!event.data || event.data.requestId !== req.requestId) return;
+        cleanup();
         resolve(event.data);
       };
       const onError = (err: ErrorEvent) => {
-        worker.removeEventListener('message', onMessage);
-        worker.removeEventListener('error', onError);
+        resetWorker();
         reject(new Error(err.message || 'Graph Web Worker error'));
+      };
+      const onMessageError = () => {
+        resetWorker();
+        reject(new Error('Graph Web Worker failed to deserialize message'));
       };
       worker.addEventListener('message', onMessage);
       worker.addEventListener('error', onError);
-      worker.postMessage(req);
+      worker.addEventListener('messageerror', onMessageError);
+      try {
+        worker.postMessage(req);
+      } catch (err) {
+        resetWorker();
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
     });
   }, []);
 
@@ -307,6 +331,7 @@ export function SixDegreesView({
 
   const runSearch = useCallback(
     async (src: string, dst: string) => {
+      const searchSeq = ++searchSeqRef.current;
       const cleanSrc = src.trim();
       const cleanDst = dst.trim();
       if (!isValidEntityId(cleanSrc) || !isValidEntityId(cleanDst)) {
@@ -348,20 +373,22 @@ export function SixDegreesView({
             setStatusNote(`Loading ${shardFamily === 'all' ? 'full' : shardFamily} CSR shard in Web Worker…`);
             const loadRes = await callWorker({
               type: 'load-manifest-shard',
-              requestId: `load-${Date.now()}`,
+              requestId: `load-${++reqSeqRef.current}`,
               shardKey,
               manifest,
               family: shardFamily,
             });
+            if (searchSeq !== searchSeqRef.current) return;
             if (loadRes.type === 'error') throw new Error(loadRes.message);
             loadedWorkerShardRef.current = shardKey;
           }
           const pathRes = await callWorker({
             type: 'search-paths',
-            requestId: `paths-${Date.now()}`,
+            requestId: `paths-${++reqSeqRef.current}`,
             shardKey,
             options: searchOptions,
           });
+          if (searchSeq !== searchSeqRef.current) return;
           if (pathRes.type === 'error') throw new Error(pathRes.message);
           if (pathRes.type === 'paths-result') {
             setResult(pathRes.result);
@@ -377,11 +404,14 @@ export function SixDegreesView({
           graph = fallbackGraphRef.current.graph;
         } else {
           graph = await loadCsrGraphShard(manifest, shardFamily);
+          if (searchSeq !== searchSeqRef.current) return;
           fallbackGraphRef.current = { key: shardKey, graph };
         }
+        if (searchSeq !== searchSeqRef.current) return;
         setResult(findShortestPaths(graph, searchOptions));
         setStatusNote(null);
       } catch (err) {
+        if (searchSeq !== searchSeqRef.current) return;
         const message = err instanceof Error ? err.message : String(err);
         if (remoteWorkerUrl && message.includes('exceeds browser limit')) {
           try {
@@ -399,7 +429,9 @@ export function SixDegreesView({
           setError(message);
         }
       } finally {
-        setLoading(false);
+        if (searchSeq === searchSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [manifest, selectedFamilies, maxHops, includeAssumedOpen, callWorker, remoteWorkerUrl],
@@ -416,8 +448,15 @@ export function SixDegreesView({
     event.preventDefault();
     const s = srcInput.trim();
     const d = dstInput.trim();
-    onUpdateQuery(s, d);
-    void runSearch(s, d);
+    const validPair = isValidEntityId(s) && isValidEntityId(d);
+    const propsWillChange = s !== srcEntityId || d !== dstEntityId;
+    if (propsWillChange) {
+      onUpdateQuery(s, d);
+    }
+    // Avoid double-firing when valid changed props will immediately trigger the useEffect above.
+    if (!validPair || !manifest || !propsWillChange) {
+      void runSearch(s, d);
+    }
   }
 
   function handleSwap() {
