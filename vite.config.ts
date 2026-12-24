@@ -36,6 +36,7 @@ export default defineConfig({
     main: fileURLToPath(new URL('./index.html', import.meta.url)),
     mcp: fileURLToPath(new URL('./mcp/index.html', import.meta.url)),
     search: fileURLToPath(new URL('./search/index.html', import.meta.url)),
+    entities: fileURLToPath(new URL('./entities/index.html', import.meta.url)),
     topics: fileURLToPath(new URL('./topics/index.html', import.meta.url)),
   } } },
   resolve: { alias: { '@': fileURLToPath(new URL('.', import.meta.url)) } },

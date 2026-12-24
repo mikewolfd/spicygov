@@ -3,7 +3,7 @@ import { ArrowUpRight, Menu, X } from 'lucide-react';
 import { explorerHref } from '../lib/explorer-location';
 import './site-header.css';
 
-export type NavPageId = 'home' | 'search' | 'explore' | 'topics' | 'sources' | 'mcp';
+export type NavPageId = 'home' | 'search' | 'explore' | 'entities' | 'topics' | 'sources' | 'mcp';
 
 type NavItem = {
   id: Exclude<NavPageId, 'home'>;
@@ -15,6 +15,7 @@ type NavItem = {
 const navItems: NavItem[] = [
   { id: 'search', label: 'Search', href: '/search/', hint: 'Members, bills, IDs' },
   { id: 'explore', label: 'Explore', href: explorerHref, hint: 'Data tables' },
+  { id: 'entities', label: 'Entities', href: '/entities/', hint: 'Dossiers, paths & diffs' },
   { id: 'topics', label: 'Topics', href: '/topics/', hint: 'Rules & hearings' },
   { id: 'sources', label: 'Sources', href: '/sources/', hint: 'Catalog & downloads' },
   { id: 'mcp', label: 'MCP', href: '/mcp/', hint: 'Connect your AI' },
