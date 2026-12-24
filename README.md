@@ -36,6 +36,8 @@ npm run build
 
 ## Deployment
 
+**spicygov.ai is now built from [spicydash](https://github.com/mikewolfd/spicydash).** This repository holds the address, so `.github/workflows/publish-site.yml` runs that repository's build here every six hours. To bring back the site described below, disable that workflow under Actions, then run "Deploy SpicyGov" with `build_only` off.
+
 Pushes to `main` and scheduled runs build and retain artifacts. Deployment requires explicit workflow dispatch and reviewed inputs. See the [release runbook](docs/release-runbook.md) for ordinary UI releases, completed coverage data, catalog proposals, exact retained releases and rollback. Repository Pages settings use GitHub Actions and the custom domain `spicygov.ai`.
 
 The site is hosted at the root of its custom domain. It intentionally uses root-relative asset paths. GitHub Pages custom domains for Actions deployments are configured in repository settings, not through a CNAME artifact.
