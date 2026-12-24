@@ -25,14 +25,16 @@ on:
       - components/site-header.css
       - lib/spicyentities-*.ts
       - lib/exact-parquet.ts
+      - lib/explorer-location.ts
       - app/globals.css
+      - vendor/shadcn-tailwind-*
+      - LICENSE
+      - NOTICE
       - package.json
       - package-lock.json
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: github-pages

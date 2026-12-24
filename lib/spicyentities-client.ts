@@ -881,6 +881,10 @@ export async function readVerifiedParquet(
   });
 }
 
+export interface DecodedBoundedParquetResult extends DecodedParquetResult {
+  bytesRead: number;
+}
+
 export interface BoundedRangeReadOptions extends ClientRequestOptions {
   columns?: string[];
   label?: string;
@@ -889,11 +893,71 @@ export interface BoundedRangeReadOptions extends ClientRequestOptions {
   maxRangeBudgetBytes?: number;
 }
 
+async function readBoundedResponseBody(
+  response: Response,
+  expectedLength: number,
+  label: string,
+): Promise<ArrayBuffer> {
+  const clHeader = response.headers.get('content-length');
+  if (clHeader !== null) {
+    if (!/^\d+$/.test(clHeader.trim())) {
+      await response.body?.cancel().catch(() => {});
+      throw new SpicyEntitiesClientError(`${label}: malformed Content-Length header`);
+    }
+    const declared = Number(clHeader.trim());
+    if (!Number.isSafeInteger(declared) || declared !== expectedLength) {
+      await response.body?.cancel().catch(() => {});
+      throw new SpicyEntitiesClientError(
+        `${label}: Content-Length (${declared}) !== expected (${expectedLength})`,
+      );
+    }
+  }
+
+  if (response.body) {
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > expectedLength) {
+        await reader.cancel().catch(() => {});
+        throw new SpicyEntitiesClientError(
+          `${label}: streamed response exceeded expected ${expectedLength} bytes`,
+        );
+      }
+      chunks.push(value);
+    }
+    if (total !== expectedLength) {
+      throw new SpicyEntitiesClientError(
+        `${label}: payload length (${total}) !== expected (${expectedLength})`,
+      );
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return out.buffer;
+  }
+
+  const ab = await response.arrayBuffer();
+  if (ab.byteLength !== expectedLength) {
+    throw new SpicyEntitiesClientError(
+      `${label}: payload length (${ab.byteLength}) !== expected (${expectedLength})`,
+    );
+  }
+  return ab;
+}
+
 /**
  * Create a fail-closed HTTP Byte-Range `AsyncBuffer` for `hyparquet` over a pinned Parquet artifact
  * that exceeds the 20 MiB full-file browser cap (e.g. sharded `search_entities` or `graph_nodes`).
- * Enforces same-origin, `redirect: 'error'`, single-range `<= MAX_PARQUET_BYTES`, cumulative byte
- * budget ceiling, and exact `Content-Range` total length matching `artifact.bytes`.
+ * Enforces same-origin, `redirect: 'error'`, single-range `<= MAX_PARQUET_BYTES`, synchronous
+ * reservation against a cumulative byte budget ceiling, streaming body cap, and exact
+ * `Content-Range` total length matching `artifact.bytes`.
  */
 export function createBoundedRangeAsyncBuffer(
   artifact: PublicationArtifactPin,
@@ -914,6 +978,7 @@ export function createBoundedRangeAsyncBuffer(
     64 * 1024,
     Math.min(options.maxRangeBudgetBytes ?? 8 * 1024 * 1024, MAX_PARQUET_BYTES),
   );
+  let bytesReserved = 0;
   let bytesRead = 0;
 
   return {
@@ -932,79 +997,83 @@ export function createBoundedRangeAsyncBuffer(
           `${label}: single byte-range request (${span} bytes) exceeds 20 MiB ceiling`,
         );
       }
-      if (bytesRead + span > maxBudget) {
+      if (bytesReserved + span > maxBudget) {
         throw new SpicyEntitiesClientError(
           `${label}: cumulative byte-range budget (${(maxBudget / (1024 * 1024)).toFixed(1)} MiB) exceeded`,
         );
       }
 
-      const response = await fetchFn(safeUrl, {
-        method: 'GET',
-        redirect: 'error',
-        signal: options.signal,
-        headers: {
-          Range: `bytes=${clampedStart}-${clampedEnd - 1}`,
-        },
-      });
+      // Reserve synchronously before awaiting so parallel hyparquet slice() calls cannot race past maxBudget.
+      let reservedForCall = span;
+      bytesReserved += span;
 
-      if (response.redirected || (response.status >= 300 && response.status < 400)) {
+      try {
+        const response = await fetchFn(safeUrl, {
+          method: 'GET',
+          redirect: 'error',
+          signal: options.signal,
+          headers: {
+            Range: `bytes=${clampedStart}-${clampedEnd - 1}`,
+          },
+        });
+
+        if (response.redirected || (response.status >= 300 && response.status < 400)) {
+          await response.body?.cancel().catch(() => {});
+          throw new SpicyEntitiesClientError(`${label}: HTTP redirects are refused fail-closed`);
+        }
+        if (response.url) {
+          try {
+            assertSameOriginUrl(response.url, expectedOrigin, `${label} response.url`, allowLocalHttp);
+          } catch (error) {
+            await response.body?.cancel().catch(() => {});
+            throw error;
+          }
+        }
+        if (response.status === 206) {
+          const cr = response.headers.get('content-range') ?? '';
+          const crMatch = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(cr.trim());
+          if (!crMatch) {
+            await response.body?.cancel().catch(() => {});
+            throw new SpicyEntitiesClientError(`${label}: malformed Content-Range header "${cr}"`);
+          }
+          const rStart = Number(crMatch[1]);
+          const rEnd = Number(crMatch[2]);
+          const rTotal = Number(crMatch[3]);
+          if (rStart !== clampedStart || rEnd !== clampedEnd - 1 || rTotal !== artifact.bytes) {
+            await response.body?.cancel().catch(() => {});
+            throw new SpicyEntitiesClientError(
+              `${label}: Content-Range "${cr}" disagreed with pinned bytes (${clampedStart}-${clampedEnd - 1}/${artifact.bytes})`,
+            );
+          }
+          const ab = await readBoundedResponseBody(response, span, label);
+          bytesRead += ab.byteLength;
+          return ab;
+        }
+
+        if (response.status === 200) {
+          // Only accept full 200 fallback when the entire object fits inside the remaining reserved budget.
+          const extraNeeded = artifact.bytes - reservedForCall;
+          if (extraNeeded > 0) {
+            if (bytesReserved + extraNeeded > maxBudget) {
+              await response.body?.cancel().catch(() => {});
+              throw new SpicyEntitiesClientError(
+                `${label}: server returned 200 instead of 206 Range for oversized shard`,
+              );
+            }
+            bytesReserved += extraNeeded;
+            reservedForCall += extraNeeded;
+          }
+          const ab = await readBoundedResponseBody(response, artifact.bytes, label);
+          bytesRead += ab.byteLength;
+          return ab.slice(clampedStart, clampedEnd);
+        }
+
         await response.body?.cancel().catch(() => {});
-        throw new SpicyEntitiesClientError(`${label}: HTTP redirects are refused fail-closed`);
+        throw new SpicyEntitiesClientError(`${label}: HTTP ${response.status} on Range request`);
+      } catch (error) {
+        bytesReserved = Math.max(bytesRead, bytesReserved - reservedForCall);
+        throw error;
       }
-      if (response.url) {
-        try {
-          assertSameOriginUrl(response.url, expectedOrigin, `${label} response.url`, allowLocalHttp);
-        } catch (error) {
-          await response.body?.cancel().catch(() => {});
-          throw error;
-        }
-      }
-      if (response.status === 206) {
-        const cr = response.headers.get('content-range') ?? '';
-        const crMatch = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(cr.trim());
-        if (!crMatch) {
-          await response.body?.cancel().catch(() => {});
-          throw new SpicyEntitiesClientError(`${label}: malformed Content-Range header "${cr}"`);
-        }
-        const rStart = Number(crMatch[1]);
-        const rEnd = Number(crMatch[2]);
-        const rTotal = Number(crMatch[3]);
-        if (rStart !== clampedStart || rEnd !== clampedEnd - 1 || rTotal !== artifact.bytes) {
-          await response.body?.cancel().catch(() => {});
-          throw new SpicyEntitiesClientError(
-            `${label}: Content-Range "${cr}" disagreed with pinned bytes (${clampedStart}-${clampedEnd - 1}/${artifact.bytes})`,
-          );
-        }
-        const ab = await response.arrayBuffer();
-        if (ab.byteLength !== span) {
-          throw new SpicyEntitiesClientError(
-            `${label}: Range payload length (${ab.byteLength}) !== expected (${span})`,
-          );
-        }
-        bytesRead += ab.byteLength;
-        return ab;
-      }
-
-      if (response.status === 200) {
-        // Only accept full 200 fallback when the whole object fits inside the remaining budget.
-        if (artifact.bytes > maxBudget - bytesRead) {
-          await response.body?.cancel().catch(() => {});
-          throw new SpicyEntitiesClientError(
-            `${label}: server returned 200 instead of 206 Range for oversized shard`,
-          );
-        }
-        const ab = await response.arrayBuffer();
-        if (ab.byteLength !== artifact.bytes) {
-          throw new SpicyEntitiesClientError(
-            `${label}: 200 payload length (${ab.byteLength}) !== pinned bytes (${artifact.bytes})`,
-          );
-        }
-        bytesRead += ab.byteLength;
-        return ab.slice(clampedStart, clampedEnd);
-      }
-
-      await response.body?.cancel().catch(() => {});
-      throw new SpicyEntitiesClientError(`${label}: HTTP ${response.status} on Range request`);
     },
   };
 }
@@ -1017,7 +1086,7 @@ export async function readBoundedParquetRows(
   artifact: PublicationArtifactPin,
   expectedOrigin: string,
   options: BoundedRangeReadOptions = {},
-): Promise<DecodedParquetResult> {
+): Promise<DecodedBoundedParquetResult> {
   const asyncBuf = createBoundedRangeAsyncBuffer(artifact, expectedOrigin, {
     fetchImpl: options.fetchImpl,
     signal: options.signal,
@@ -1042,12 +1111,12 @@ export async function readBoundedParquetRows(
     }
   }
   if (numRows === 0) {
-    return { metadata, keyValueMetadata, rows: [] };
+    return { metadata, keyValueMetadata, rows: [], bytesRead: asyncBuf.bytesRead };
   }
   const rowStart = Math.max(0, Math.trunc(options.rowStart ?? 0));
   const rowEnd = Math.min(numRows, Math.trunc(options.rowEnd ?? Math.min(numRows, rowStart + 5000)));
   if (rowEnd <= rowStart) {
-    return { metadata, keyValueMetadata, rows: [] };
+    return { metadata, keyValueMetadata, rows: [], bytesRead: asyncBuf.bytesRead };
   }
   const resolvedColumns = intersectSchemaColumns(metadata, options.columns);
   const rows = (await parquetReadObjects({
@@ -1060,7 +1129,7 @@ export async function readBoundedParquetRows(
     rowEnd,
     geoparquet: false,
   })) as Record<string, unknown>[];
-  return { metadata, keyValueMetadata, rows };
+  return { metadata, keyValueMetadata, rows, bytesRead: asyncBuf.bytesRead };
 }
 
 // ── Evidence Locators & Filing Receipts ─────────────────────────────────────
@@ -1575,11 +1644,16 @@ export interface EntityDossier {
   };
 }
 
+const DOTGOV_HOST_RE =
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.gov$/i;
+
 /**
  * Complete display metadata & official lookup URLs for all 77 canonical `seed-v71`
  * identifier schemes (`spicyentities.guards.SYSTEM_DEFINITIONS`) plus crosswalk column aliases.
  */
-export const CROSSWALK_SYSTEM_META: Readonly<Record<string, { label: string; url?: (val: string) => string }>> = {
+export const CROSSWALK_SYSTEM_META: Readonly<
+  Record<string, { label: string; url?: (val: string) => string | undefined }>
+> = {
   // Core federal organization & agency registries
   sam: { label: 'UEI', url: v => `https://sam.gov/search/?index=ei&q=${encodeURIComponent(v)}` },
   uei: { label: 'UEI', url: v => `https://sam.gov/search/?index=ei&q=${encodeURIComponent(v)}` },
@@ -1619,7 +1693,13 @@ export const CROSSWALK_SYSTEM_META: Readonly<Record<string, { label: string; url
   bic: { label: 'ISO BIC' },
   mic: { label: 'ISO MIC' },
   fdic_cert: { label: 'FDIC Cert', url: v => `https://banks.data.fdic.gov/bankfind-suite/bankfind?cert=${encodeURIComponent(v)}` },
-  ror: { label: 'ROR', url: v => `https://ror.org/${encodeURIComponent(v)}` },
+  ror: {
+    label: 'ROR',
+    url: v => {
+      const clean = v.trim().replace(/^https?:\/\/(?:www\.)?ror\.org\/+/i, '').replace(/^\/+/, '');
+      return clean ? `https://ror.org/${encodeURIComponent(clean)}` : undefined;
+    },
+  },
   pudl_ex21_sub: { label: 'SEC Ex. 21 Sub' },
   state_charter: { label: 'State Charter' },
 
@@ -1639,7 +1719,13 @@ export const CROSSWALK_SYSTEM_META: Readonly<Record<string, { label: string; url
   epa_frs: { label: 'EPA FRS', url: v => `https://ofmpub.epa.gov/frs_public2/fii_query_detail.disp_program_facility?p_registry_id=${encodeURIComponent(v)}` },
   epa_tri_facility: { label: 'EPA TRI Facility', url: v => `https://enviro.epa.gov/facts/tri/ef-facilities/#/Release/${encodeURIComponent(v)}` },
   epa_tri_org: { label: 'EPA TRI Org' },
-  dotgov_domain: { label: '.gov Domain', url: v => `https://${v.replace(/^https?:\/\//i, '')}` },
+  dotgov_domain: {
+    label: '.gov Domain',
+    url: v => {
+      const host = v.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+      return DOTGOV_HOST_RE.test(host) ? `https://${host.toLowerCase()}` : undefined;
+    },
+  },
   cisa_dotgov_org: { label: 'CISA .gov Org' },
   ipeds_unitid: { label: 'IPEDS UnitID', url: v => `https://nces.ed.gov/collegenavigator/?id=${encodeURIComponent(v)}` },
   ipeds_unitid_previous: { label: 'IPEDS UnitID (Prior)' },
@@ -1690,17 +1776,53 @@ export const OWNERSHIP_CHILD_TO_PARENT: ReadonlySet<string> = new Set([
   'ror_parent_of',
   'pudl_ex21_subsidiary_of',
   'controlled_by_exempt_org',
+  'cms_ma_parent_of',
+  'epa_tri_parent_of',
 ]);
 
 export const OWNERSHIP_PARENT_TO_CHILD: ReadonlySet<string> = new Set([
   'parent_of',
   'cms_direct_owner_of',
   'cms_indirect_owner_of',
-  'cms_ma_parent_of',
   'sec_adv_direct_owner_of',
   'sec_adv_indirect_owner_of',
-  'epa_tri_parent_of',
 ]);
+
+const ORG_CROSSWALK_COLUMN_SYSTEMS: Readonly<Record<string, string>> = {
+  uei: 'sam',
+  ein: 'ein',
+  sec_cik: 'sec',
+  fec_committee_id: 'fec_committee',
+  agency_id: 'federal_agencies',
+  agency_code: 'regulations_gov_agency',
+  regulations_gov_agency_codes: 'regulations_gov_agency',
+  lda_registrant_id: 'lda_registrant',
+  lda_client_id: 'lda_client',
+  lei: 'lei',
+  fdic_cert: 'fdic_cert',
+  ror: 'ror',
+  npi: 'npi',
+  cms_pac_id: 'cms_pac_id',
+  cms_ccn: 'cms_ccn',
+  fcc_frn: 'fcc_frn',
+  fara_reg: 'fara_reg',
+  ofac_uid: 'ofac_uid',
+  sam_exclusion_id: 'sam_exclusion_id',
+};
+
+const PERSON_CROSSWALK_COLUMN_SYSTEMS: Readonly<Record<string, string>> = {
+  bioguide_id: 'bioguide',
+  fjc_nid: 'fjc',
+  courtlistener_person_id: 'courtlistener_person',
+  scdb_justice_id: 'scdb_justice',
+  fec_candidate_id: 'fec_candidate',
+  fec_candidate_ids: 'fec_candidate',
+  npi: 'nppes',
+  icpsr_id: 'icpsr',
+  icpsr_ids: 'icpsr',
+};
+
+const MENTION_SOURCE_SYSTEMS: ReadonlySet<string> = new Set(['org_mention', 'person_mention']);
 
 const AUDIENCE_REQUIRED_TABLES: ReadonlySet<string> = new Set([
   'people',
@@ -2007,20 +2129,12 @@ export async function loadEntityDossier(
         }
         continue;
       }
+      const colSystemMap =
+        cwTable === 'person_crosswalk' ? PERSON_CROSSWALK_COLUMN_SYSTEMS : ORG_CROSSWALK_COLUMN_SYSTEMS;
       for (const [col, val] of Object.entries(r)) {
-        if (
-          val == null ||
-          val === '' ||
-          col === coreIdCol ||
-          col === 'entity_id' ||
-          col === 'audience' ||
-          col === 'canonical_name' ||
-          col === 'org_kind' ||
-          col === 'as_of'
-        ) {
-          continue;
-        }
-        const sysKey = col.replace(/_id$/, '');
+        if (val == null || val === '') continue;
+        const sysKey = colSystemMap[col];
+        if (!sysKey) continue;
         if (Array.isArray(val)) {
           for (const item of val) {
             if (item != null && String(item).trim()) addChip(sysKey, String(item));
@@ -2034,7 +2148,7 @@ export async function loadEntityDossier(
 
   // Positive, unretracted crosswalk/merge provenance judgements (`entity_judgements.parquet`)
   const judgements: DossierJudgement[] = [];
-  if (manifest.tables.entity_judgements) {
+  if (manifest.tables.entity_judgements && entityKind !== 'government_unit') {
     const jRows = await readPublishableTableRows(manifest, 'entity_judgements', {
       ...options,
       partFilter: kindFilter,
@@ -2042,10 +2156,12 @@ export async function loadEntityDossier(
     });
     const seenJudgements = new Set<string>();
     for (const r of jRows) {
-      // Fail-closed: only positive, unretracted judgements are publishable.
+      // Fail-closed: require explicit verdict === 'positive', unretracted, matching entity_kind, and non-mention systems.
       const verdict = String(r.judgement ?? '').trim().toLowerCase();
-      if (verdict && verdict !== 'positive') continue;
+      if (verdict !== 'positive') continue;
       if (r.retracted_at != null && String(r.retracted_at).trim() !== '') continue;
+      const rowKind = String(r.entity_kind ?? '').trim().toLowerCase();
+      if (rowKind !== entityKind) continue;
       const grade = parseEvidenceGrade(r.evidence_grade);
       if (!grade) continue;
 
@@ -2053,6 +2169,7 @@ export async function loadEntityDossier(
       const lVal = String(r.left_source_identifier ?? '').trim();
       const rSys = String(r.right_source_system ?? '').trim().toLowerCase();
       const rVal = String(r.right_source_identifier ?? '').trim();
+      if (MENTION_SOURCE_SYSTEMS.has(lSys) || MENTION_SOURCE_SYSTEMS.has(rSys)) continue;
       const leftKey = lSys && lVal ? `${lSys}|${lVal}` : '';
       const rightKey = rSys && rVal ? `${rSys}|${rVal}` : '';
       const leftEid = r.left_entity_id == null ? '' : String(r.left_entity_id).trim();
@@ -3201,6 +3318,67 @@ function orderSearchParts(parts: readonly PublicationPartPin[], preferredSources
   });
 }
 
+const MAX_SEARCH_SHARD_CACHE_ENTRIES = 16;
+const searchShardRowCache = new Map<string, Record<string, unknown>[]>();
+
+function cacheSearchShardRows(cacheKey: string, rows: Record<string, unknown>[]): void {
+  if (searchShardRowCache.has(cacheKey)) searchShardRowCache.delete(cacheKey);
+  searchShardRowCache.set(cacheKey, rows);
+  while (searchShardRowCache.size > MAX_SEARCH_SHARD_CACHE_ENTRIES) {
+    const oldest = searchShardRowCache.keys().next().value;
+    if (oldest !== undefined) searchShardRowCache.delete(oldest);
+  }
+}
+
+function isMatchingAliasRow(r: Record<string, unknown>): boolean {
+  return String(r.label_kind ?? '').trim().toLowerCase() === 'matching_alias';
+}
+
+function selectBalancedSearchParts(
+  parts: readonly PublicationPartPin[],
+  preferredOrder: readonly string[],
+  maxParts: number,
+): PublicationPartPin[] {
+  const bySource = new Map<string, PublicationPartPin[]>();
+  for (const part of parts) {
+    const src = part.partitionValues.source_id ?? '';
+    let bucket = bySource.get(src);
+    if (!bucket) {
+      bucket = [];
+      bySource.set(src, bucket);
+    }
+    bucket.push(part);
+  }
+  for (const bucket of bySource.values()) {
+    bucket.sort((a, b) => a.partId.localeCompare(b.partId));
+  }
+  const sourceOrder = [
+    ...preferredOrder.filter(s => bySource.has(s)),
+    ...Array.from(bySource.keys())
+      .filter(s => !preferredOrder.includes(s))
+      .sort((a, b) => (DIRECTORY_SOURCE_PRIORITY[a] ?? 5) - (DIRECTORY_SOURCE_PRIORITY[b] ?? 5) || a.localeCompare(b)),
+  ];
+
+  // Round-robin across source buckets so multi-bucket organizations never starve people or entity_labels.
+  const selected: PublicationPartPin[] = [];
+  const cursors = new Map<string, number>();
+  while (selected.length < maxParts) {
+    let progressed = false;
+    for (const src of sourceOrder) {
+      if (selected.length >= maxParts) break;
+      const bucket = bySource.get(src)!;
+      const idx = cursors.get(src) ?? 0;
+      if (idx < bucket.length) {
+        selected.push(bucket[idx]);
+        cursors.set(src, idx + 1);
+        progressed = true;
+      }
+    }
+    if (!progressed) break;
+  }
+  return selected;
+}
+
 function appendDirectoryRow(
   r: Record<string, unknown>,
   seen: Set<string>,
@@ -3209,6 +3387,7 @@ function appendDirectoryRow(
 ): void {
   if (out.length >= maxItems) return;
   if (Object.hasOwn(r, 'audience') && r.audience !== 'publishable') return;
+  if (isMatchingAliasRow(r)) return; // P5 D6: matching_alias tokens must never surface in autocomplete
   const eid = String(r.entity_id ?? '').trim();
   if (!isValidEntityId(eid) || seen.has(eid)) return;
   const rawName = String(r.canonical_name ?? r.title ?? r.label ?? eid).trim() || eid;
@@ -3227,8 +3406,9 @@ function appendDirectoryRow(
  * - Prefers `graphArtifacts.nodes` (using full SHA-256 verified decode when `<= 20 MiB`, or
  *   bounded HTTP Byte-Range reads when `> 20 MiB`).
  * - Falls back cleanly to sharded `searchEntities` in `publication.v2.json`: prioritizes
- *   `organizations` and `people` partitions, projects only compact columns, and uses bounded
- *   HTTP Byte-Range reads for shards exceeding `20 MiB` instead of silently skipping them.
+ *   `organizations` and `people` partitions, projects only compact columns, excludes
+ *   `matching_alias` tokens, and uses bounded HTTP Byte-Range reads for shards exceeding
+ *   `20 MiB` instead of silently skipping them.
  */
 export async function loadEntityDirectory(
   manifest: PublicationV2Manifest,
@@ -3280,7 +3460,7 @@ export async function loadEntityDirectory(
   if (manifest.searchEntities) {
     const primarySources = new Set(['organizations', 'people', '']);
     const orderedParts = orderSearchParts(manifest.searchEntities.parts, primarySources);
-    const searchCols = ['entity_id', 'canonical_name', 'title', 'entity_kind', 'audience'];
+    const searchCols = ['entity_id', 'canonical_name', 'title', 'entity_kind', 'label_kind', 'audience'];
     let bytesBudgetRemaining = maxTotalBytes;
 
     for (const part of orderedParts) {
@@ -3295,7 +3475,7 @@ export async function loadEntityDirectory(
           columns: searchCols,
           label: `searchEntities/${part.partId}`,
         });
-        bytesBudgetRemaining -= part.bytes;
+        bytesBudgetRemaining = Math.max(0, bytesBudgetRemaining - part.bytes);
         for (const r of decoded.rows) {
           appendDirectoryRow(r, seen, out, maxItems);
           if (out.length >= maxItems) break;
@@ -3313,7 +3493,7 @@ export async function loadEntityDirectory(
             maxRangeBudgetBytes: perPartBudget,
             label: `searchEntities/${part.partId}(range)`,
           });
-          bytesBudgetRemaining -= Math.min(perPartBudget, Math.max(64 * 1024, decoded.rows.length * 128));
+          bytesBudgetRemaining = Math.max(0, bytesBudgetRemaining - decoded.bytesRead);
           for (const r of decoded.rows) {
             appendDirectoryRow(r, seen, out, maxItems);
             if (out.length >= maxItems) break;
@@ -3334,11 +3514,15 @@ export interface SearchEntityShardsOptions extends ClientRequestOptions {
   maxPartsToScan?: number;
   maxRangeBudgetBytes?: number;
   maxRowsPerOversizedPart?: number;
+  bypassCache?: boolean;
 }
 
 /**
  * Perform a bounded on-demand prefix/substring lookup across `publication.v2.json` sharded
  * `searchEntities` parts (including shards larger than `20 MiB` via HTTP Byte-Range reads).
+ * Enforces a single cumulative byte budget across all scanned parts, balances coverage across
+ * `organizations`/`people`/`entity_labels`, excludes `matching_alias` tokens, and caches
+ * decoded shard slices in a bounded LRU keyed by `(releaseId, partId, sha256)`.
  */
 export async function searchEntityShards(
   manifest: PublicationV2Manifest,
@@ -3351,7 +3535,7 @@ export async function searchEntityShards(
   const limit = Math.max(1, Math.min(50, Math.trunc(options.limit ?? 12)));
   const maxBytes = Math.min(options.maxParquetBytes ?? MAX_PARQUET_BYTES, MAX_PARQUET_BYTES);
   const maxParts = Math.max(1, Math.min(12, Math.trunc(options.maxPartsToScan ?? 6)));
-  const maxRangeBudgetBytes = Math.max(
+  let bytesBudgetRemaining = Math.max(
     128 * 1024,
     Math.min(options.maxRangeBudgetBytes ?? 6 * 1024 * 1024, MAX_PARQUET_BYTES),
   );
@@ -3359,44 +3543,63 @@ export async function searchEntityShards(
 
   const looksLikeEntityId = /^(?:org|person|gov_unit|ref_org|ref_person):/i.test(trimmed);
   const looksLikeCode = /^[A-Z0-9_-]{4,24}$/i.test(trimmed) && /\d/.test(trimmed);
-  const preferredSources = new Set<string>(['organizations', 'people', '']);
-  if (looksLikeEntityId) preferredSources.add('entity_redirects');
-  if (looksLikeCode) preferredSources.add('entity_identifiers');
-  if (!looksLikeEntityId && !looksLikeCode) preferredSources.add('entity_labels');
+  const preferredOrder = looksLikeEntityId
+    ? ['organizations', 'people', 'entity_redirects', '']
+    : looksLikeCode
+      ? ['entity_identifiers', 'organizations', 'people', '']
+      : ['organizations', 'people', 'entity_labels', ''];
 
-  const parts = orderSearchParts(manifest.searchEntities.parts, preferredSources).slice(0, maxParts);
-  const cols = ['entity_id', 'canonical_name', 'title', 'label', 'source_identifier', 'audience'];
+  const parts = selectBalancedSearchParts(manifest.searchEntities.parts, preferredOrder, maxParts);
+  const cols = ['entity_id', 'canonical_name', 'title', 'label', 'label_kind', 'source_identifier', 'audience'];
 
   const scored = new Map<string, { item: DirectoryEntityItem; score: number }>();
 
   for (const part of parts) {
     if (options.signal?.aborted) break;
-    let rows: Record<string, unknown>[] = [];
-    try {
-      if (part.bytes <= maxBytes) {
-        const decoded = await readVerifiedParquet(part, manifest.origin, {
-          ...options,
-          columns: cols,
-          label: `searchEntities/${part.partId}`,
-        });
-        rows = decoded.rows;
-      } else {
-        const decoded = await readBoundedParquetRows(part, manifest.origin, {
-          ...options,
-          columns: cols,
-          rowStart: 0,
-          rowEnd: maxRowsPerOversizedPart,
-          maxRangeBudgetBytes,
-          label: `searchEntities/${part.partId}(range)`,
-        });
-        rows = decoded.rows;
+    const isFullEligible = part.bytes <= maxBytes && part.bytes <= bytesBudgetRemaining;
+    const modeTag = isFullEligible ? 'full' : `range:${maxRowsPerOversizedPart}`;
+    const cacheKey = `${manifest.releaseId}\0${part.partId}\0${part.sha256}\0${modeTag}`;
+
+    let rows: Record<string, unknown>[] | undefined = options.bypassCache
+      ? undefined
+      : searchShardRowCache.get(cacheKey);
+    if (rows) {
+      // Refresh LRU recency.
+      cacheSearchShardRows(cacheKey, rows);
+    } else {
+      if (bytesBudgetRemaining < 64 * 1024) break;
+      try {
+        if (isFullEligible) {
+          const decoded = await readVerifiedParquet(part, manifest.origin, {
+            ...options,
+            columns: cols,
+            label: `searchEntities/${part.partId}`,
+          });
+          bytesBudgetRemaining = Math.max(0, bytesBudgetRemaining - part.bytes);
+          rows = decoded.rows;
+        } else {
+          const decoded = await readBoundedParquetRows(part, manifest.origin, {
+            ...options,
+            columns: cols,
+            rowStart: 0,
+            rowEnd: maxRowsPerOversizedPart,
+            maxRangeBudgetBytes: bytesBudgetRemaining,
+            label: `searchEntities/${part.partId}(range)`,
+          });
+          bytesBudgetRemaining = Math.max(0, bytesBudgetRemaining - decoded.bytesRead);
+          rows = decoded.rows;
+        }
+        if (!options.bypassCache) {
+          cacheSearchShardRows(cacheKey, rows);
+        }
+      } catch {
+        continue;
       }
-    } catch {
-      continue;
     }
 
     for (const r of rows) {
       if (Object.hasOwn(r, 'audience') && r.audience !== 'publishable') continue;
+      if (isMatchingAliasRow(r)) continue; // P5 D6: never leak matching_alias into search results
       const eid = String(r.entity_id ?? '').trim();
       if (!isValidEntityId(eid)) continue;
       const cname = String(r.canonical_name ?? r.title ?? eid).trim() || eid;

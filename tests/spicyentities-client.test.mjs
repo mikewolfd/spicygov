@@ -1017,19 +1017,34 @@ test('parseEvidenceLocator and EvidenceReceiptList distinguish primary vs derive
   assert.match(diffHtml, /Weekly Power-Diff/);
 });
 
-test('OWNERSHIP_PARENT_TO_CHILD pins all 7 spicy-regs predicates and restores CMS/EPA/ADV edges into Ownership Tree', async () => {
-  const expected7 = [
+test('OWNERSHIP_PARENT_TO_CHILD (5) and OWNERSHIP_CHILD_TO_PARENT (11) match canonical spicyentities edge directions including epa_tri_parent_of and cms_ma_parent_of', async () => {
+  const expectedParentToChild5 = [
     'parent_of',
     'cms_direct_owner_of',
     'cms_indirect_owner_of',
-    'cms_ma_parent_of',
     'sec_adv_direct_owner_of',
     'sec_adv_indirect_owner_of',
+  ];
+  const expectedChildToParent11 = [
+    'ultimate_parent',
+    'subsidiary_of',
+    'owned_by',
+    'majority_owned_by',
+    'gleif_direct_parent',
+    'gleif_ultimate_parent',
+    'ror_parent_of',
+    'pudl_ex21_subsidiary_of',
+    'controlled_by_exempt_org',
+    'cms_ma_parent_of',
     'epa_tri_parent_of',
   ];
-  assert.equal(client.OWNERSHIP_PARENT_TO_CHILD.size, 7);
-  for (const pred of expected7) {
-    assert.equal(client.OWNERSHIP_PARENT_TO_CHILD.has(pred), true, `Missing ownership predicate ${pred}`);
+  assert.equal(client.OWNERSHIP_PARENT_TO_CHILD.size, 5);
+  for (const pred of expectedParentToChild5) {
+    assert.equal(client.OWNERSHIP_PARENT_TO_CHILD.has(pred), true, `Missing parent->child predicate ${pred}`);
+  }
+  assert.equal(client.OWNERSHIP_CHILD_TO_PARENT.size, 11);
+  for (const pred of expectedChildToParent11) {
+    assert.equal(client.OWNERSHIP_CHILD_TO_PARENT.has(pred), true, `Missing child->parent predicate ${pred}`);
   }
 
   const script = `
@@ -1044,49 +1059,55 @@ def write_zstd(t):
 
 orgs = pa.table({
     "org_id": pa.array([
-        "org:root_co", "org:sub_cms_ind", "org:sub_epa", "org:sub_adv_ind", "org:parent_cms_ma", "org:sub_cms_dir",
+        "org:root_co", "org:sub_cms_ind", "org:sub_epa_fac", "org:sub_adv_ind", "org:parent_cms_ma", "org:sub_cms_dir", "org:parent_epa",
     ], type=pa.string()),
     "canonical_name": pa.array([
-        "Root Co", "CMS Indirect Sub", "EPA TRI Facility Sub", "SEC ADV Indirect Sub", "CMS MA Parent Corp", "CMS Direct Sub",
+        "Root Co", "CMS Indirect Sub", "EPA TRI Facility", "SEC ADV Indirect Sub", "CMS MA Parent Corp", "CMS Direct Sub", "EPA Parent Corp",
     ], type=pa.string()),
-    "status": pa.array(["active"] * 6, type=pa.string()),
-    "role_or_kind": pa.array(["corporation"] * 6, type=pa.string()),
-    "audience": pa.array(["publishable"] * 6, type=pa.string()),
+    "status": pa.array(["active"] * 7, type=pa.string()),
+    "role_or_kind": pa.array(["corporation"] * 7, type=pa.string()),
+    "audience": pa.array(["publishable"] * 7, type=pa.string()),
 })
 
+# Canonical directions:
+# - parent->child: cms_direct_owner_of, cms_indirect_owner_of, sec_adv_indirect_owner_of (subject=owner/parent, object=child)
+# - child->parent: epa_tri_parent_of, cms_ma_parent_of (subject=facility/MA plan child, object=parent org)
 rels = pa.table({
-    "relationship_key": pa.array(["rk_1", "rk_2", "rk_3", "rk_4", "rk_5"], type=pa.string()),
+    "relationship_key": pa.array(["rk_1", "rk_2", "rk_3", "rk_4", "rk_5", "rk_6"], type=pa.string()),
     "relationship_type": pa.array([
         "cms_indirect_owner_of",
         "epa_tri_parent_of",
         "sec_adv_indirect_owner_of",
         "cms_ma_parent_of",
         "cms_direct_owner_of",
+        "epa_tri_parent_of",
     ], type=pa.string()),
     "subject_entity_id": pa.array([
-        "org:root_co",
-        "org:root_co",
-        "org:root_co",
-        "org:parent_cms_ma",
-        "org:root_co",
+        "org:root_co",      # parent -> child (sub_cms_ind)
+        "org:sub_epa_fac",  # child facility -> parent (root_co)
+        "org:root_co",      # parent -> child (sub_adv_ind)
+        "org:root_co",      # child MA plan -> parent (parent_cms_ma)
+        "org:root_co",      # parent -> child (sub_cms_dir)
+        "org:root_co",      # child facility -> parent (parent_epa)
     ], type=pa.string()),
     "object_entity_id": pa.array([
         "org:sub_cms_ind",
-        "org:sub_epa",
-        "org:sub_adv_ind",
         "org:root_co",
+        "org:sub_adv_ind",
+        "org:parent_cms_ma",
         "org:sub_cms_dir",
+        "org:parent_epa",
     ], type=pa.string()),
-    "role_detail": pa.array([None] * 5, type=pa.string()),
-    "valid_from": pa.array(["2024-01-01"] * 5, type=pa.string()),
-    "valid_through": pa.array([None] * 5, type=pa.string()),
-    "is_current": pa.array([True] * 5, type=pa.bool_()),
-    "assumed_open": pa.array([False] * 5, type=pa.bool_()),
-    "conflict": pa.array([False] * 5, type=pa.bool_()),
-    "asserted_by": pa.array(["cms", "epa-tri", "sec-adv", "cms-ma", "cms"], type=pa.string()),
-    "episode_count": pa.array([3, 1, 2, 4, 2], type=pa.int32()),
-    "date_precision": pa.array(["day", "year", "month", "day", "day"], type=pa.string()),
-    "audience": pa.array(["publishable"] * 5, type=pa.string()),
+    "role_detail": pa.array([None] * 6, type=pa.string()),
+    "valid_from": pa.array(["2024-01-01"] * 6, type=pa.string()),
+    "valid_through": pa.array([None] * 6, type=pa.string()),
+    "is_current": pa.array([True] * 6, type=pa.bool_()),
+    "assumed_open": pa.array([False] * 6, type=pa.bool_()),
+    "conflict": pa.array([False] * 6, type=pa.bool_()),
+    "asserted_by": pa.array(["cms", "epa-tri", "sec-adv", "cms-ma", "cms", "epa-tri"], type=pa.string()),
+    "episode_count": pa.array([3, 1, 2, 4, 2, 1], type=pa.int32()),
+    "date_precision": pa.array(["day", "year", "month", "day", "day", "year"], type=pa.string()),
+    "audience": pa.array(["publishable"] * 6, type=pa.string()),
 })
 
 episodes = pa.table({
@@ -1131,24 +1152,38 @@ print(json.dumps({
     buildValidManifest({ tables, derivedTables: undefined }),
     MANIFEST_URL,
   );
-  const dossier = await client.loadEntityDossier(manifest, 'org:root_co', {
-    fetchImpl: async url => {
-      const body = urlMap.get(String(url));
-      return body ? new Response(body, { status: 200, headers: { 'Content-Length': String(body.byteLength) } }) : new Response('404', { status: 404 });
-    },
-  });
+  const mockFetch = async url => {
+    const body = urlMap.get(String(url));
+    return body ? new Response(body, { status: 200, headers: { 'Content-Length': String(body.byteLength) } }) : new Response('404', { status: 404 });
+  };
+  const dossier = await client.loadEntityDossier(manifest, 'org:root_co', { fetchImpl: mockFetch });
 
-  // Outgoing parent-to-child edges become subsidiaries; incoming parent-to-child (`cms_ma_parent_of`) becomes a parent!
+  // Outgoing child->parent (`cms_ma_parent_of`, `epa_tri_parent_of`) land in root_co's parents!
   assert.deepEqual(
-    dossier.ownershipTree.parents.map(p => [p.entityId, p.relationshipType]),
-    [['org:parent_cms_ma', 'cms_ma_parent_of']],
+    dossier.ownershipTree.parents.map(p => [p.entityId, p.relationshipType]).sort(),
+    [
+      ['org:parent_cms_ma', 'cms_ma_parent_of'],
+      ['org:parent_epa', 'epa_tri_parent_of'],
+    ],
   );
-  const subTypes = new Set(dossier.ownershipTree.subsidiaries.map(s => s.relationshipType));
-  assert.equal(dossier.ownershipTree.subsidiaries.length, 4);
-  for (const t of ['cms_indirect_owner_of', 'epa_tri_parent_of', 'sec_adv_indirect_owner_of', 'cms_direct_owner_of']) {
-    assert.equal(subTypes.has(t), true, `Expected ${t} in ownershipTree.subsidiaries`);
-  }
+  // Outgoing parent->child (`cms_indirect_owner_of`, `sec_adv_indirect_owner_of`, `cms_direct_owner_of`)
+  // AND incoming child->parent (`sub_epa_fac --epa_tri_parent_of--> root_co`) land in root_co's subsidiaries!
+  const subPairs = dossier.ownershipTree.subsidiaries.map(s => [s.entityId, s.relationshipType]).sort();
+  assert.deepEqual(subPairs, [
+    ['org:sub_adv_ind', 'sec_adv_indirect_owner_of'],
+    ['org:sub_cms_dir', 'cms_direct_owner_of'],
+    ['org:sub_cms_ind', 'cms_indirect_owner_of'],
+    ['org:sub_epa_fac', 'epa_tri_parent_of'],
+  ]);
   assert.equal(dossier.otherRelationships.length, 0);
+
+  // Also check from the facility child's perspective: root_co appears in sub_epa_fac's parents!
+  const facDossier = await client.loadEntityDossier(manifest, 'org:sub_epa_fac', { fetchImpl: mockFetch });
+  assert.deepEqual(
+    facDossier.ownershipTree.parents.map(p => [p.entityId, p.relationshipType]),
+    [['org:root_co', 'epa_tri_parent_of']],
+  );
+  assert.equal(facDossier.ownershipTree.subsidiaries.length, 0);
 
   // Verify episode_count, datePrecision, dateBasis, endKind, observedAt hydrated on ownership edges & receipts
   const cmsInd = dossier.ownershipTree.subsidiaries.find(s => s.relationshipKey === 'rk_1');
@@ -1185,12 +1220,19 @@ test('CROSSWALK_SYSTEM_META covers all 77 canonical seed-v71 identifier schemes 
     const meta = client.CROSSWALK_SYSTEM_META[scheme];
     assert.ok(meta && typeof meta.label === 'string' && meta.label.length > 0, `Missing CROSSWALK_SYSTEM_META entry for ${scheme}`);
   }
-  // Key mismatch fixes specifically verified
+  // Key mismatch & URL hardening fixes specifically verified
   assert.equal(client.CROSSWALK_SYSTEM_META.fara_reg.label, 'FARA Reg');
   assert.equal(client.CROSSWALK_SYSTEM_META.ofac_uid.label, 'OFAC SDN UID');
   assert.equal(client.CROSSWALK_SYSTEM_META.pudl_ex21_sub.label, 'SEC Ex. 21 Sub');
   assert.equal(client.CROSSWALK_SYSTEM_META.fcc_frn.label, 'FCC FRN');
   assert.equal(client.CROSSWALK_SYSTEM_META.opm_plum_appointee.label, 'OPM Plum Appointee');
+  // P1-1: ROR full URLs do not double-prefix, and dotgov_domain validates strict .gov hosts
+  assert.equal(client.CROSSWALK_SYSTEM_META.ror.url('https://ror.org/03vek6s52'), 'https://ror.org/03vek6s52');
+  assert.equal(client.CROSSWALK_SYSTEM_META.ror.url('03vek6s52'), 'https://ror.org/03vek6s52');
+  assert.equal(client.CROSSWALK_SYSTEM_META.dotgov_domain.url('NASA.gov'), 'https://nasa.gov');
+  assert.equal(client.CROSSWALK_SYSTEM_META.dotgov_domain.url('https://epa.gov/'), 'https://epa.gov');
+  assert.equal(client.CROSSWALK_SYSTEM_META.dotgov_domain.url('evil.com/phish'), undefined);
+  assert.equal(client.CROSSWALK_SYSTEM_META.dotgov_domain.url('bad host.gov'), undefined);
 });
 
 test('dark seed-v71 tables (entity_judgements, entity_lifecycle_events, full entity_labels) load fail-closed and render on EntityDossierView', async () => {
@@ -1224,25 +1266,61 @@ identifiers = pa.table({
 })
 
 judgements = pa.table({
-    "judgement_id": pa.array(["jdg-1111111111111111", "jdg-2222222222222222", "jdg-3333333333333333", "jdg-4444444444444444"], type=pa.string()),
-    "entity_kind": pa.array(["organization"] * 4, type=pa.string()),
-    "left_source_system": pa.array(["sec", "sec", "sec", "sec"], type=pa.string()),
-    "left_source_identifier": pa.array(["0000999888"] * 4, type=pa.string()),
-    "right_source_system": pa.array(["fara_reg", "ofac_uid", "ofac_uid", "fara_reg"], type=pa.string()),
-    "right_source_identifier": pa.array(["6543", "OFAC-4411", "OFAC-4411", "6543"], type=pa.string()),
-    "judgement": pa.array(["positive", "positive", "negative", "positive"], type=pa.string()),
-    "evidence_grade": pa.array(["E1", "E3", "E2", "E4"], type=pa.string()),
-    "method_version": pa.array(["anchor:direct@v1", "gleif-crosswalk@v2", "neg-test@v1", "retracted@v1"], type=pa.string()),
-    "actor": pa.array(["pipeline", "pipeline", "reviewer", "reviewer"], type=pa.string()),
-    "created_at": pa.array(["2026-10-01T00:00:00Z"] * 4, type=pa.string()),
-    "retracted_at": pa.array([None, None, None, "2026-11-01T00:00:00Z"], type=pa.string()),
+    "judgement_id": pa.array([
+        "jdg-1111111111111111", "jdg-2222222222222222", "jdg-3333333333333333",
+        "jdg-4444444444444444", "jdg-5555555555555555", "jdg-6666666666666666",
+        "jdg-7777777777777777", "jdg-8888888888888888",
+    ], type=pa.string()),
+    "entity_kind": pa.array([
+        "organization", "organization", "organization", "organization",
+        "organization", "organization", "person", "organization",
+    ], type=pa.string()),
+    "left_source_system": pa.array(["sec"] * 7 + ["org_mention"], type=pa.string()),
+    "left_source_identifier": pa.array(["0000999888"] * 7 + ["m:abcdef0123456789"], type=pa.string()),
+    "right_source_system": pa.array([
+        "fara_reg", "ofac_uid", "ofac_uid", "fara_reg",
+        "fara_reg", "fara_reg", "fara_reg", "sec",
+    ], type=pa.string()),
+    "right_source_identifier": pa.array([
+        "6543", "OFAC-4411", "OFAC-4411", "6543",
+        "6543", "6543", "6543", "0000999888",
+    ], type=pa.string()),
+    "judgement": pa.array([
+        "positive", "positive", "negative", "positive",
+        None, "", "positive", "positive",
+    ], type=pa.string()),
+    "evidence_grade": pa.array(["E1", "E3", "E2", "E4", "E1", "E1", "E1", "E2"], type=pa.string()),
+    "method_version": pa.array([
+        "anchor:direct@v1", "gleif-crosswalk@v2", "neg-test@v1", "retracted@v1",
+        "null-verdict@v1", "blank-verdict@v1", "wrong-kind@v1", "mention-link@v1",
+    ], type=pa.string()),
+    "actor": pa.array(["pipeline"] * 8, type=pa.string()),
+    "created_at": pa.array(["2026-10-01T00:00:00Z"] * 8, type=pa.string()),
+    "retracted_at": pa.array([None, None, None, "2026-11-01T00:00:00Z", None, None, None, None], type=pa.string()),
     "rationale": pa.array([
         "Direct publisher CIK-FARA registration crosswalk",
         "Pinned third-party OFAC match",
         "MUST NOT LEAK negative judgement",
         "MUST NOT LEAK retracted judgement",
+        "MUST NOT LEAK null verdict",
+        "MUST NOT LEAK empty verdict",
+        "MUST NOT LEAK wrong entity_kind",
+        "MUST NOT LEAK org_mention system",
     ], type=pa.string()),
-    "audience": pa.array(["publishable", "publishable", "publishable", "publishable"], type=pa.string()),
+    "audience": pa.array(["publishable"] * 8, type=pa.string()),
+})
+
+org_cw = pa.table({
+    "org_id": pa.array(["org:target_agency"], type=pa.string()),
+    "canonical_name": pa.array(["Bureau of Public Energy"], type=pa.string()),
+    "status": pa.array(["active"], type=pa.string()),
+    "state": pa.array(["DC"], type=pa.string()),
+    "country": pa.array(["US"], type=pa.string()),
+    "parent_org_id": pa.array(["org:successor_agency"], type=pa.string()),
+    "identifier_count": pa.array([3], type=pa.int32()),
+    "affiliated_person_count": pa.array([12], type=pa.int32()),
+    "uei": pa.array(["ABC123456789"], type=pa.string()),
+    "audience": pa.array(["publishable"], type=pa.string()),
 })
 
 lifecycle = pa.table({
@@ -1274,6 +1352,7 @@ labels = pa.table({
 
 print(json.dumps({
     "organizations": {"b64": write_zstd(orgs), "rows": orgs.num_rows},
+    "organization_crosswalk": {"b64": write_zstd(org_cw), "rows": org_cw.num_rows},
     "entity_identifiers": {"b64": write_zstd(identifiers), "rows": identifiers.num_rows},
     "entity_judgements": {"b64": write_zstd(judgements), "rows": judgements.num_rows},
     "entity_lifecycle_events": {"b64": write_zstd(lifecycle), "rows": lifecycle.num_rows},
@@ -1309,7 +1388,7 @@ print(json.dumps({
     },
   });
 
-  // Judgements: ONLY positive, unretracted rows kept; grades attached to crosswalk chips
+  // Judgements: ONLY explicit positive, unretracted, kind-matched, non-mention rows kept; grades attached to crosswalk chips
   assert.equal(dossier.judgements.length, 2);
   assert.deepEqual(dossier.judgements.map(j => j.evidenceGrade), ['E1', 'E3']);
   assert.equal(dossier.judgements.some(j => j.rationale?.includes('MUST NOT LEAK')), false);
@@ -1318,6 +1397,12 @@ print(json.dumps({
   assert.equal(faraChip?.methodVersion, 'anchor:direct@v1');
   const ofacChip = dossier.crosswalk.find(c => c.system === 'ofac_uid');
   assert.equal(ofacChip?.evidenceGrade, 'E3');
+
+  // P2-4: organization_crosswalk metadata columns (status, state, country, parent_org_id, identifier_count, affiliated_person_count) never emit spurious chips; uei maps to sam
+  assert.ok(dossier.crosswalk.some(c => c.system === 'sam' && c.value === 'ABC123456789'));
+  for (const metaCol of ['status', 'state', 'country', 'parent_org', 'identifier_count', 'affiliated_person_count']) {
+    assert.equal(dossier.crosswalk.some(c => c.system === metaCol), false, `Unexpected metadata chip ${metaCol}`);
+  }
 
   // Lifecycle events: sorted chronologically, internal related entity omitted fail-closed
   assert.equal(dossier.lifecycleEvents.length, 3);
@@ -1349,6 +1434,7 @@ print(json.dumps({
         totalDirectNeighbors: 2,
         hubCap: 250,
         hubNeighborsSkippedForShared: 0,
+        sharedPeersTruncated: false,
         mode: 'strict_links',
         relationshipFamilies: [],
         elapsedMs: 1.2,
@@ -1407,6 +1493,27 @@ print(json.dumps({
   assert.match(html, /Grid Oversight Corp/);
   assert.match(html, /2 shared/);
 
+  // P1-1: EntityDossierView sanitizes unsafe crosswalk chip hrefs through isSafeHttpsHref
+  const unsafeChipHtml = renderToStaticMarkup(
+    React.createElement(EntityDossierView, {
+      manifest: null,
+      manifestError: null,
+      entityId: 'org:target_agency',
+      directory: [],
+      initialDossier: {
+        ...dossier,
+        crosswalk: [
+          { system: 'dotgov_domain', label: '.gov Domain', value: 'bad', href: 'javascript:alert(1)' },
+          { system: 'ror', label: 'ROR', value: '03vek6s52', href: 'https://ror.org/03vek6s52' },
+        ],
+      },
+      onNavigateEntity: () => {},
+      onOpenSixDegrees: () => {},
+    }),
+  );
+  assert.doesNotMatch(unsafeChipHtml, /href="javascript:/i);
+  assert.match(unsafeChipHtml, /href="https:\/\/ror\.org\/03vek6s52"/);
+
   // Standalone EgoNetworkPanel smoke render
   const egoHtml = renderToStaticMarkup(
     React.createElement(EgoNetworkPanel, {
@@ -1437,18 +1544,20 @@ org_shard = pa.table({
     "canonical_name": pa.array(["Solar Grid Holdings", "Wind Power Alliance", "Hidden Private Co"], type=pa.string()),
     "title": pa.array(["Solar Grid Holdings", "Wind Power Alliance", "Hidden Private Co"], type=pa.string()),
     "entity_kind": pa.array(["organization"] * 3, type=pa.string()),
+    "label_kind": pa.array([None, None, None], type=pa.string()),
     "audience": pa.array(["publishable", "publishable", "internal_evidence_only"], type=pa.string()),
 })
 
 label_shard = pa.table({
-    "source_id": pa.array(["entity_labels"], type=pa.string()),
-    "entity_id": pa.array(["org:solar_grid"], type=pa.string()),
-    "canonical_name": pa.array(["Solar Grid Holdings"], type=pa.string()),
-    "title": pa.array(["Solar Grid Holdings"], type=pa.string()),
-    "label": pa.array(["SunGrid DBA"], type=pa.string()),
-    "source_identifier": pa.array([None], type=pa.string()),
-    "entity_kind": pa.array(["organization"], type=pa.string()),
-    "audience": pa.array(["publishable"], type=pa.string()),
+    "source_id": pa.array(["entity_labels"] * 2, type=pa.string()),
+    "entity_id": pa.array(["org:solar_grid", "org:wind_power"], type=pa.string()),
+    "canonical_name": pa.array(["Solar Grid Holdings", "Wind Power Alliance"], type=pa.string()),
+    "title": pa.array(["Solar Grid Holdings", "Wind Power Alliance"], type=pa.string()),
+    "label": pa.array(["SunGrid DBA", "hidden_matching_token_xyz"], type=pa.string()),
+    "label_kind": pa.array(["dba", "matching_alias"], type=pa.string()),
+    "source_identifier": pa.array([None, None], type=pa.string()),
+    "entity_kind": pa.array(["organization", "organization"], type=pa.string()),
+    "audience": pa.array(["publishable", "publishable"], type=pa.string()),
 })
 
 print(json.dumps({
@@ -1540,6 +1649,7 @@ print(json.dumps({
   assert.equal(directory.some(d => d.entityId === 'org:internal_skip'), false);
 
   // On-demand shard search finds alias match across sharded entity_labels even over Range!
+  const callsBeforeSearch = rangeCalls;
   const hits = await client.searchEntityShards(manifest, 'SunGrid', {
     fetchImpl: rangeFetch,
     maxParquetBytes: 512,
@@ -1547,4 +1657,48 @@ print(json.dumps({
   assert.equal(hits.length, 1);
   assert.equal(hits[0].entityId, 'org:solar_grid');
   assert.equal(hits[0].matchedLabel, 'SunGrid DBA');
+  assert.ok(rangeCalls > callsBeforeSearch);
+
+  // P0-2: matching_alias row in search_entities MUST NEVER surface in autocomplete results!
+  const callsBeforeCachedSearch = rangeCalls;
+  const aliasLeakHits = await client.searchEntityShards(manifest, 'hidden_matching_token_xyz', {
+    fetchImpl: rangeFetch,
+    maxParquetBytes: 512,
+  });
+  assert.equal(aliasLeakHits.length, 0);
+  // P1-3: repeated query hits bounded LRU cache with zero extra network range requests!
+  assert.equal(rangeCalls, callsBeforeCachedSearch);
+
+  // P1-3: concurrent slice() calls on createBoundedRangeAsyncBuffer cannot race past maxRangeBudgetBytes
+  const fakePin = {
+    path: orgPath,
+    url: orgUrl,
+    sha256: sha256(orgBuf),
+    bytes: 200 * 1024,
+    rows: 3,
+  };
+  const tightBuf = client.createBoundedRangeAsyncBuffer(fakePin, ORIGIN, {
+    maxRangeBudgetBytes: 64 * 1024, // min clamp is 64 KiB
+    fetchImpl: async (_url, init) => {
+      await new Promise(resolve => setTimeout(resolve, 10));
+      const m = /^bytes=(\d+)-(\d+)$/.exec(init.headers.Range);
+      const start = Number(m[1]);
+      const end = Number(m[2]);
+      const len = end - start + 1;
+      return new Response(new Uint8Array(len), {
+        status: 206,
+        headers: {
+          'Content-Length': String(len),
+          'Content-Range': `bytes ${start}-${end}/${fakePin.bytes}`,
+        },
+      });
+    },
+  });
+  const [r1, r2] = await Promise.allSettled([
+    tightBuf.slice(0, 40 * 1024),
+    tightBuf.slice(40 * 1024, 80 * 1024),
+  ]);
+  assert.equal(r1.status, 'fulfilled');
+  assert.equal(r2.status, 'rejected');
+  assert.match(String(r2.reason), /budget/);
 });

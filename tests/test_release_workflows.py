@@ -57,6 +57,12 @@ class Conditions(unittest.TestCase):
         self.assertIn('cp -R spicygov/dist-entities/entities spicydash/dist/entities',workflow)
         self.assertIn('path: spicydash/dist',workflow)
         self.assertIn('actions/deploy-pages@v4',workflow)
+        self.assertIn('lib/explorer-location.ts',workflow)
+        self.assertIn('vendor/shadcn-tailwind-*',workflow)
+        # Least-privilege permissions: pages: write & id-token: write stay scoped to deploy job only.
+        before_jobs=workflow.split('jobs:',1)[0]
+        self.assertNotIn('pages: write',before_jobs)
+        self.assertNotIn('id-token: write',before_jobs)
         self.assertTrue((ROOT/'vite.entities.config.ts').is_file())
 
     def test_every_workflow_test_path_exists(self):

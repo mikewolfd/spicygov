@@ -416,6 +416,9 @@ test('deploy/entities-graph worker enforces strict path allowlist, bounded Range
     '/entities-graph/releases/seed-v71/tables/review_queue/part-0.parquet',
     '/entities-graph/releases/seed-v71/tables/entity_relationships/part-0.parquet',
     '/entities-graph/releases/seed-v71/graph_topology_unknown_family.parquet',
+    '/entities-graph/releases/seed-v71/graph/graph_topology_unknown.parquet',
+    '/entities-graph/releases/seed-v71/graph/evil.parquet',
+    '/entities-graph/releases/seed-v71/graph/sub/graph_topology_lobbying_fara.parquet',
     '/other-prefix/publication.v2.json',
   ]) {
     assert.equal(resolveAllowlistedKey(badPath), null, badPath);
@@ -701,4 +704,15 @@ test('extractEgoNetwork builds 1-hop family clusters, ranks 2-hop shared neighbo
   assert.equal(openEgo.totalDirectNeighbors, 4);
   assert.equal(openEgo.clusters.some(c => c.neighbors.some(n => n.entityId === 'org:assumed_nb' && n.assumedOpenOnly)), true);
   assert.equal(openEgo.clusters.some(c => c.neighbors.some(n => n.entityId === 'org:conflict_nb')), false);
+
+  // P1-4: connector & 2-hop visit caps sort connectors by ascending degree and report sharedPeersTruncated
+  const cappedEgo = graph.extractEgoNetwork(csr, {
+    entityId: 'org:center',
+    maxConnectorsForShared: 1,
+  });
+  assert.equal(cappedEgo.sharedPeersTruncated, true);
+  assert.equal(cappedEgo.sharedPeers.length, 1);
+  assert.equal(cappedEgo.sharedPeers[0].sharedCount, 1);
+  // Lowest-degree connector (Alice, deg 3) expands before Bob (deg 4)!
+  assert.deepEqual(cappedEgo.sharedPeers[0].sharedConnectors.map(c => c.entityId), ['person:conn_a']);
 });

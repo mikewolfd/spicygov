@@ -1618,6 +1618,8 @@ export interface EgoNetworkOptions {
   maxNeighborsPerCluster?: number;
   maxSharedPeers?: number;
   hubCap?: number;
+  maxConnectorsForShared?: number;
+  maxTwoHopVisits?: number;
 }
 
 export interface EgoNeighborItem {
@@ -1666,6 +1668,7 @@ export interface EgoNetworkResult {
   totalDirectNeighbors: number;
   hubCap: number;
   hubNeighborsSkippedForShared: number;
+  sharedPeersTruncated: boolean;
   mode: 'strict_links' | 'links_with_assumed_open';
   relationshipFamilies: RelationshipFamily[];
   elapsedMs: number;
@@ -1705,6 +1708,8 @@ export function extractEgoNetwork(
   const maxNeighborsPerCluster = Math.max(1, Math.min(50, Math.trunc(options.maxNeighborsPerCluster ?? 12)));
   const maxSharedPeers = Math.max(1, Math.min(30, Math.trunc(options.maxSharedPeers ?? 10)));
   const hubCap = Math.max(1, Math.trunc(options.hubCap ?? DEFAULT_TIER1_HUB_CAP));
+  const maxConnectorsForShared = Math.max(1, Math.min(5000, Math.trunc(options.maxConnectorsForShared ?? 500)));
+  const maxTwoHopVisits = Math.max(10, Math.min(200_000, Math.trunc(options.maxTwoHopVisits ?? 50_000)));
   const families: RelationshipFamily[] = (options.relationshipFamilies ?? []).filter(f =>
     RELATIONSHIP_FAMILY_IDS.has(f),
   );
@@ -1720,6 +1725,7 @@ export function extractEgoNetwork(
       totalDirectNeighbors: 0,
       hubCap,
       hubNeighborsSkippedForShared: 0,
+      sharedPeersTruncated: false,
       mode,
       relationshipFamilies: families,
       elapsedMs: performance.now() - t0,
@@ -1826,15 +1832,36 @@ export function extractEgoNetwork(
 
   const peerMap = new Map<number, PeerAcc>();
   let hubNeighborsSkippedForShared = 0;
+  let sharedPeersTruncated = false;
 
-  for (const [connectorIdx, connectorAgg] of directMap.entries()) {
-    const cDeg = nodeDeg[connectorIdx];
-    if (cDeg > hubCap) {
+  // Sort eligible non-hub connectors by ascending degree so tightest institutional bridges expand first.
+  const eligibleConnectors: [number, DirectAgg][] = [];
+  for (const entry of directMap.entries()) {
+    const [connectorIdx] = entry;
+    if (nodeDeg[connectorIdx] > hubCap) {
       hubNeighborsSkippedForShared++;
       continue;
     }
+    eligibleConnectors.push(entry);
+  }
+  eligibleConnectors.sort((a, b) => nodeDeg[a[0]] - nodeDeg[b[0]] || a[0] - b[0]);
+
+  let connectorsExpanded = 0;
+  let twoHopVisits = 0;
+  for (const [connectorIdx, connectorAgg] of eligibleConnectors) {
+    if (connectorsExpanded >= maxConnectorsForShared || twoHopVisits >= maxTwoHopVisits) {
+      sharedPeersTruncated = true;
+      break;
+    }
+    connectorsExpanded++;
+    const cDeg = nodeDeg[connectorIdx];
     const aaContribution = 1 / Math.log2(Math.max(cDeg, 2));
     forEachValidNeighbor(graph, connectorIdx, includeAssumedOpen, allowedRelTypes, (peerIdx, _edgeIdx, relTypeId) => {
+      if (twoHopVisits >= maxTwoHopVisits) {
+        sharedPeersTruncated = true;
+        return;
+      }
+      twoHopVisits++;
       if (peerIdx === centerIdx) return;
       const relType = graph.relTypeVocab[relTypeId] ?? `rel_${relTypeId}`;
       const fam = classifyRelationshipFamily(relType);
@@ -1897,6 +1924,7 @@ export function extractEgoNetwork(
     totalDirectNeighbors: directMap.size,
     hubCap,
     hubNeighborsSkippedForShared,
+    sharedPeersTruncated,
     mode,
     relationshipFamilies: families,
     elapsedMs: performance.now() - t0,

@@ -297,6 +297,9 @@ export function SixDegreesView({
   const [result, setResult] = useState<SixDegreesSearchResult | null>(null);
 
   const workerRef = useRef<Worker | null>(null);
+  const pendingReqsRef = useRef<
+    Map<string, { resolve: (res: EntitiesWorkerResponse) => void; reject: (err: Error) => void }>
+  >(new Map());
   const loadedWorkerShardRef = useRef<string | null>(null);
   const fallbackGraphRef = useRef<{ key: string; graph: CsrGraphIndex } | null>(null);
   const reqSeqRef = useRef(0);
@@ -307,61 +310,62 @@ export function SixDegreesView({
     setDstInput(dstEntityId);
   }, [srcEntityId, dstEntityId]);
 
+  const resetWorker = useCallback((reason?: string) => {
+    if (workerRef.current) {
+      workerRef.current.terminate();
+      workerRef.current = null;
+    }
+    loadedWorkerShardRef.current = null;
+    if (pendingReqsRef.current.size > 0) {
+      const err = new Error(reason || 'Graph Web Worker reset');
+      for (const pending of pendingReqsRef.current.values()) {
+        pending.reject(err);
+      }
+      pendingReqsRef.current.clear();
+    }
+  }, []);
+
   // Clean up Web Worker on unmount.
   useEffect(() => {
     return () => {
-      workerRef.current?.terminate();
-      workerRef.current = null;
-      loadedWorkerShardRef.current = null;
+      resetWorker('SixDegreesView unmounted');
     };
-  }, []);
+  }, [resetWorker]);
 
-  const callWorker = useCallback((req: EntitiesWorkerRequest): Promise<EntitiesWorkerResponse> => {
-    return new Promise((resolve, reject) => {
-      if (!workerRef.current) {
-        workerRef.current = new Worker(
-          new URL('../../lib/spicyentities-worker.ts', import.meta.url),
-          { type: 'module' },
-        );
-      }
-      const worker = workerRef.current;
-      const cleanup = () => {
-        worker.removeEventListener('message', onMessage);
-        worker.removeEventListener('error', onError);
-        worker.removeEventListener('messageerror', onMessageError);
-      };
-      const resetWorker = () => {
-        cleanup();
-        if (workerRef.current === worker) {
-          workerRef.current.terminate();
-          workerRef.current = null;
-          loadedWorkerShardRef.current = null;
+  const callWorker = useCallback(
+    (req: EntitiesWorkerRequest): Promise<EntitiesWorkerResponse> => {
+      return new Promise((resolve, reject) => {
+        if (!workerRef.current) {
+          const worker = new Worker(
+            new URL('../../lib/spicyentities-worker.ts', import.meta.url),
+            { type: 'module' },
+          );
+          worker.addEventListener('message', (event: MessageEvent<EntitiesWorkerResponse>) => {
+            const data = event.data;
+            if (!data || typeof data.requestId !== 'string') return;
+            const pending = pendingReqsRef.current.get(data.requestId);
+            if (!pending) return;
+            pendingReqsRef.current.delete(data.requestId);
+            pending.resolve(data);
+          });
+          worker.addEventListener('error', (err: ErrorEvent) => {
+            resetWorker(err.message || 'Graph Web Worker error');
+          });
+          worker.addEventListener('messageerror', () => {
+            resetWorker('Graph Web Worker failed to deserialize message');
+          });
+          workerRef.current = worker;
         }
-      };
-      const onMessage = (event: MessageEvent<EntitiesWorkerResponse>) => {
-        if (!event.data || event.data.requestId !== req.requestId) return;
-        cleanup();
-        resolve(event.data);
-      };
-      const onError = (err: ErrorEvent) => {
-        resetWorker();
-        reject(new Error(err.message || 'Graph Web Worker error'));
-      };
-      const onMessageError = () => {
-        resetWorker();
-        reject(new Error('Graph Web Worker failed to deserialize message'));
-      };
-      worker.addEventListener('message', onMessage);
-      worker.addEventListener('error', onError);
-      worker.addEventListener('messageerror', onMessageError);
-      try {
-        worker.postMessage(req);
-      } catch (err) {
-        resetWorker();
-        reject(err instanceof Error ? err : new Error(String(err)));
-      }
-    });
-  }, []);
+        pendingReqsRef.current.set(req.requestId, { resolve, reject });
+        try {
+          workerRef.current.postMessage(req);
+        } catch (err) {
+          resetWorker(err instanceof Error ? err.message : String(err));
+        }
+      });
+    },
+    [resetWorker],
+  );
 
   function toggleFamily(fam: RelationshipFamily) {
     setSelectedFamilies(prev =>

@@ -47,7 +47,8 @@ function chooseDefaultShardFamily(manifest: PublicationV2Manifest): Relationship
   }
   for (const fam of RELATIONSHIP_FAMILIES) {
     const shard = ga.familyShards[fam.id];
-    if (shard && shard.topology.bytes <= MAX_PARQUET_BYTES) {
+    const nodesBytes = (shard?.nodes ?? ga.nodes).bytes;
+    if (shard && shard.topology.bytes <= MAX_PARQUET_BYTES && nodesBytes <= MAX_PARQUET_BYTES) {
       return fam.id;
     }
   }
@@ -62,24 +63,25 @@ export function EgoNetworkPanel({
   onNavigateEntity,
   onOpenSixDegreesPair,
 }: EgoNetworkPanelProps) {
-  const [selectedFamily, setSelectedFamily] = useState<RelationshipFamily | 'all'>(() =>
-    manifest ? chooseDefaultShardFamily(manifest) : 'all',
-  );
+  const [userSelectedFamily, setUserSelectedFamily] = useState<RelationshipFamily | 'all' | null>(null);
+  const selectedFamily: RelationshipFamily | 'all' =
+    userSelectedFamily ?? (manifest ? chooseDefaultShardFamily(manifest) : 'all');
   const [ego, setEgo] = useState<EgoNetworkResult | null>(initialEgoNetwork);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const workerRef = useRef<Worker | null>(null);
+  const pendingReqsRef = useRef<
+    Map<string, { resolve: (res: EntitiesWorkerResponse) => void; reject: (err: Error) => void }>
+  >(new Map());
   const loadedShardRef = useRef<string | null>(null);
   const fallbackGraphRef = useRef<{ key: string; graph: CsrGraphIndex } | null>(null);
   const reqSeqRef = useRef(0);
   const querySeqRef = useRef(0);
 
   useEffect(() => {
-    if (manifest) {
-      setSelectedFamily(chooseDefaultShardFamily(manifest));
-    }
-  }, [manifest]);
+    setUserSelectedFamily(null);
+  }, [manifest?.releaseId]);
 
   useEffect(() => {
     if (initialEgoNetwork !== null) {
@@ -87,60 +89,61 @@ export function EgoNetworkPanel({
     }
   }, [initialEgoNetwork]);
 
-  useEffect(() => {
-    return () => {
-      workerRef.current?.terminate();
+  const resetWorker = useCallback((reason?: string) => {
+    if (workerRef.current) {
+      workerRef.current.terminate();
       workerRef.current = null;
-      loadedShardRef.current = null;
-    };
+    }
+    loadedShardRef.current = null;
+    if (pendingReqsRef.current.size > 0) {
+      const err = new Error(reason || 'Graph Web Worker reset');
+      for (const pending of pendingReqsRef.current.values()) {
+        pending.reject(err);
+      }
+      pendingReqsRef.current.clear();
+    }
   }, []);
 
-  const callWorker = useCallback((req: EntitiesWorkerRequest): Promise<EntitiesWorkerResponse> => {
-    return new Promise((resolve, reject) => {
-      if (!workerRef.current) {
-        workerRef.current = new Worker(
-          new URL('../../lib/spicyentities-worker.ts', import.meta.url),
-          { type: 'module' },
-        );
-      }
-      const worker = workerRef.current;
-      const cleanup = () => {
-        worker.removeEventListener('message', onMessage);
-        worker.removeEventListener('error', onError);
-        worker.removeEventListener('messageerror', onMessageError);
-      };
-      const resetWorker = () => {
-        cleanup();
-        if (workerRef.current === worker) {
-          workerRef.current.terminate();
-          workerRef.current = null;
-          loadedShardRef.current = null;
+  useEffect(() => {
+    return () => {
+      resetWorker('EgoNetworkPanel unmounted');
+    };
+  }, [resetWorker]);
+
+  const callWorker = useCallback(
+    (req: EntitiesWorkerRequest): Promise<EntitiesWorkerResponse> => {
+      return new Promise((resolve, reject) => {
+        if (!workerRef.current) {
+          const worker = new Worker(
+            new URL('../../lib/spicyentities-worker.ts', import.meta.url),
+            { type: 'module' },
+          );
+          worker.addEventListener('message', (event: MessageEvent<EntitiesWorkerResponse>) => {
+            const data = event.data;
+            if (!data || typeof data.requestId !== 'string') return;
+            const pending = pendingReqsRef.current.get(data.requestId);
+            if (!pending) return;
+            pendingReqsRef.current.delete(data.requestId);
+            pending.resolve(data);
+          });
+          worker.addEventListener('error', (err: ErrorEvent) => {
+            resetWorker(err.message || 'Graph Web Worker error');
+          });
+          worker.addEventListener('messageerror', () => {
+            resetWorker('Graph Web Worker failed to deserialize message');
+          });
+          workerRef.current = worker;
         }
-      };
-      const onMessage = (event: MessageEvent<EntitiesWorkerResponse>) => {
-        if (!event.data || event.data.requestId !== req.requestId) return;
-        cleanup();
-        resolve(event.data);
-      };
-      const onError = (err: ErrorEvent) => {
-        resetWorker();
-        reject(new Error(err.message || 'Graph Web Worker error'));
-      };
-      const onMessageError = () => {
-        resetWorker();
-        reject(new Error('Graph Web Worker failed to deserialize message'));
-      };
-      worker.addEventListener('message', onMessage);
-      worker.addEventListener('error', onError);
-      worker.addEventListener('messageerror', onMessageError);
-      try {
-        worker.postMessage(req);
-      } catch (err) {
-        resetWorker();
-        reject(err instanceof Error ? err : new Error(String(err)));
-      }
-    });
-  }, []);
+        pendingReqsRef.current.set(req.requestId, { resolve, reject });
+        try {
+          workerRef.current.postMessage(req);
+        } catch (err) {
+          resetWorker(err instanceof Error ? err.message : String(err));
+        }
+      });
+    },
+    [resetWorker],
+  );
 
   useEffect(() => {
     if (!manifest?.graphArtifacts || !entityId) return;
@@ -244,7 +247,7 @@ export function EgoNetworkPanel({
             type="button"
             className={`se-family-chip is-compact${selectedFamily === 'all' ? ' is-active' : ''}`}
             aria-pressed={selectedFamily === 'all'}
-            onClick={() => setSelectedFamily('all')}
+            onClick={() => setUserSelectedFamily('all')}
           >
             All families
           </button>
@@ -254,7 +257,7 @@ export function EgoNetworkPanel({
               type="button"
               className={`se-family-chip is-compact${selectedFamily === fam.id ? ' is-active' : ''}`}
               aria-pressed={selectedFamily === fam.id}
-              onClick={() => setSelectedFamily(fam.id)}
+              onClick={() => setUserSelectedFamily(fam.id)}
             >
               {fam.shortLabel}
             </button>
@@ -347,6 +350,7 @@ export function EgoNetworkPanel({
                 {ego.hubNeighborsSkippedForShared > 0
                   ? ` (${ego.hubNeighborsSkippedForShared} hub${ego.hubNeighborsSkippedForShared === 1 ? '' : 's'} skipped)`
                   : ''}
+                {ego.sharedPeersTruncated ? ' · Bounded 2-hop scan (lowest-degree connectors first)' : ''}
               </span>
             </div>
 

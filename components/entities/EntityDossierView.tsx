@@ -30,7 +30,7 @@ import {
   type PublicationV2Manifest,
 } from '../../lib/spicyentities-client';
 import type { EgoNetworkResult } from '../../lib/spicyentities-graph';
-import { EvidenceReceiptList } from './EvidenceReceiptList';
+import { EvidenceReceiptList, isSafeHttpsHref } from './EvidenceReceiptList';
 import { EgoNetworkPanel } from './EgoNetworkPanel';
 
 export interface EntityDossierViewProps {
@@ -623,7 +623,7 @@ export function EntityDossierView({
                   <ul className="se-aka-list">
                     {dossier.labels.map((item, idx) => (
                       <li
-                        key={`${item.kind ?? 'alias'}-${item.label}-${item.tenure ?? idx}-${item.validFrom ?? ''}`}
+                        key={`${item.kind ?? 'alias'}-${item.label}-${item.tenure ?? idx}-${item.validFrom ?? ''}-${item.validThrough ?? ''}`}
                         className="se-aka-chip"
                       >
                         <span className="se-aka-kind">{formatLabelKind(item.kind)}</span>
@@ -661,41 +661,44 @@ export function EntityDossierView({
                   Crosswalk identifiers ({dossier.crosswalk.length})
                 </span>
                 <ul className="se-crosswalk-grid">
-                  {dossier.crosswalk.map(chip => (
-                    <li key={`${chip.system}-${chip.value}`}>
-                      {chip.href ? (
-                        <a
-                          href={chip.href}
-                          target={chip.href.startsWith('http') ? '_blank' : undefined}
-                          rel={chip.href.startsWith('http') ? 'noopener noreferrer' : undefined}
-                          className="se-crosswalk-chip is-link"
-                        >
-                          <span className="se-cw-label">{chip.label}</span>
-                          <code>{chip.value}</code>
-                          {chip.evidenceGrade && (
-                            <GradeBadge
-                              grade={chip.evidenceGrade}
-                              methodVersion={chip.methodVersion}
-                              rationale={chip.rationale}
-                            />
-                          )}
-                          {chip.href.startsWith('http') && <ArrowUpRight size={12} aria-hidden="true" />}
-                        </a>
-                      ) : (
-                        <span className="se-crosswalk-chip">
-                          <span className="se-cw-label">{chip.label}</span>
-                          <code>{chip.value}</code>
-                          {chip.evidenceGrade && (
-                            <GradeBadge
-                              grade={chip.evidenceGrade}
-                              methodVersion={chip.methodVersion}
-                              rationale={chip.rationale}
-                            />
-                          )}
-                        </span>
-                      )}
-                    </li>
-                  ))}
+                  {dossier.crosswalk.map(chip => {
+                    const safeHref = isSafeHttpsHref(chip.href) ? chip.href : undefined;
+                    return (
+                      <li key={`${chip.system}-${chip.value}`}>
+                        {safeHref ? (
+                          <a
+                            href={safeHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="se-crosswalk-chip is-link"
+                          >
+                            <span className="se-cw-label">{chip.label}</span>
+                            <code>{chip.value}</code>
+                            {chip.evidenceGrade && (
+                              <GradeBadge
+                                grade={chip.evidenceGrade}
+                                methodVersion={chip.methodVersion}
+                                rationale={chip.rationale}
+                              />
+                            )}
+                            <ArrowUpRight size={12} aria-hidden="true" />
+                          </a>
+                        ) : (
+                          <span className="se-crosswalk-chip">
+                            <span className="se-cw-label">{chip.label}</span>
+                            <code>{chip.value}</code>
+                            {chip.evidenceGrade && (
+                              <GradeBadge
+                                grade={chip.evidenceGrade}
+                                methodVersion={chip.methodVersion}
+                                rationale={chip.rationale}
+                              />
+                            )}
+                          </span>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
 
                 {dossier.judgements && dossier.judgements.length > 0 && (
