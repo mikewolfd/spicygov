@@ -1,0 +1,2270 @@
+/**
+ * Hardened fail-closed browser client for SpicyEntities `publication.v2.json`,
+ * ZSTD Parquet shards (via `hyparquet` + `hyparquet-compressors`),
+ * 1-hop `entity_redirects`, `derivedTables.ultimate_controllers` (`α-ICON v1`),
+ * CSR family shards, and static `power_diff` changelogs.
+ */
+
+import { parquetMetadataAsync, parquetReadObjects, type FileMetaData } from 'hyparquet';
+import { compressors } from 'hyparquet-compressors';
+import { exactParsers } from './exact-parquet';
+import {
+  buildCsrGraph,
+  classifyRelationshipFamily,
+  RELATIONSHIP_FAMILY_IDS,
+  type CsrGraphIndex,
+  type GraphNodeRow,
+  type GraphTopologyRow,
+  type RelationshipFamily,
+} from './spicyentities-graph';
+
+export const DEFAULT_PUBLICATION_URL = 'https://data.spicygov.ai/spicyentities/publication.v2.json';
+export const DEFAULT_POWER_DIFF_INDEX_URL = 'https://data.spicygov.ai/spicyentities/power_diff/index.json';
+export const DEFAULT_RAW_ARCHIVE_BASE = 'https://data.spicygov.ai/spicyregs/raw/';
+
+export const MAX_PARQUET_BYTES = 20 * 1024 * 1024; // 20 MiB hard browser shard limit
+export const MAX_MANIFEST_BYTES = 8 * 1024 * 1024; // 8 MiB hard JSON manifest/diff limit
+
+export const ENTITY_ID_RE = /^(?:org|person|gov_unit|ref_org|ref_person):[A-Za-z0-9._-]{1,64}$/;
+const HEX64_RE = /^[0-9a-f]{64}$/;
+const SAFE_SEGMENT_RE = /^[A-Za-z0-9._=-]{1,128}$/;
+
+export const FORBIDDEN_INTERNAL_TABLES: ReadonlySet<string> = new Set([
+  'identity_review_events',
+  'identity-review-events',
+  'ct_witness_appearances',
+  'ct-witness-appearances',
+  'review_queue',
+  'review-queue',
+  'bundle_identifier_claims',
+  'bundle-identifier-claims',
+  'relationship_mentions',
+  'relationship-mentions',
+  'entity_overrides',
+  'entity-overrides',
+  'entity_matches',
+  'entity-matches',
+  'ct_meetings',
+  'ct-meetings',
+  'witness_public_mint_admissions',
+  'witness-public-mint-admissions',
+  'entity_relationships',
+  'entity-relationships',
+  'identifier_attributes',
+  'identifier-attributes',
+  'acquisitions',
+  'originals',
+  'normalized_entity_names',
+  'normalized-entity-names',
+]);
+
+export const FORBIDDEN_TABLE_PREFIXES: readonly string[] = ['quarantine'];
+
+const VALID_CONTROL_STATUSES: ReadonlySet<ControlStatus> = new Set([
+  'sole_majority',
+  'blocking_minority_25',
+  'cycle_solved_majority',
+  'dispersed_or_cycle_unresolved',
+]);
+
+export class SpicyEntitiesClientError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SpicyEntitiesClientError';
+  }
+}
+
+export function isValidEntityId(value: unknown): value is string {
+  return typeof value === 'string' && ENTITY_ID_RE.test(value);
+}
+
+export function isTier2ReferenceId(entityId: string): boolean {
+  return entityId.startsWith('ref_org:') || entityId.startsWith('ref_person:');
+}
+
+export function entityKindFromId(entityId: string): 'organization' | 'person' | 'government_unit' {
+  if (entityId.startsWith('gov_unit:')) return 'government_unit';
+  if (entityId.startsWith('person:') || entityId.startsWith('ref_person:')) return 'person';
+  return 'organization';
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** Rejects booleans, NaN, Infinity, floats, and negative values. */
+export function isNonNegSafeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+/** Rejects booleans, NaN, Infinity, floats, and non-positive values. */
+export function isPosSafeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+/** Rejects booleans, NaN, Infinity, and non-number types. */
+export function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isForbiddenTableName(name: string): boolean {
+  const low = name.trim().toLowerCase();
+  const alt = low.replace(/-/g, '_');
+  if (FORBIDDEN_INTERNAL_TABLES.has(low) || FORBIDDEN_INTERNAL_TABLES.has(alt)) return true;
+  return FORBIDDEN_TABLE_PREFIXES.some(pref => low.startsWith(pref) || alt.startsWith(pref));
+}
+
+function validateRelativePath(raw: unknown, label: string): string {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    throw new SpicyEntitiesClientError(`${label}: missing relative path`);
+  }
+  if (raw.includes('\0') || raw.includes('\\') || raw.startsWith('/') || raw.endsWith('/')) {
+    throw new SpicyEntitiesClientError(`${label}: unsafe relative path "${raw}"`);
+  }
+  const segments = raw.split('/');
+  for (const seg of segments) {
+    if (!seg || seg === '.' || seg === '..' || !SAFE_SEGMENT_RE.test(seg)) {
+      throw new SpicyEntitiesClientError(`${label}: invalid path segment "${seg}"`);
+    }
+  }
+  return raw;
+}
+
+function isAllowedProtocol(url: URL, allowLocalHttp: boolean): boolean {
+  if (url.protocol === 'https:') return true;
+  if (allowLocalHttp && url.protocol === 'http:' && (url.hostname === '127.0.0.1' || url.hostname === 'localhost')) {
+    return true;
+  }
+  return false;
+}
+
+export function assertSameOriginUrl(
+  urlStr: unknown,
+  expectedOrigin: string,
+  label: string,
+  allowLocalHttp = false,
+): string {
+  if (typeof urlStr !== 'string' || !urlStr.trim()) {
+    throw new SpicyEntitiesClientError(`${label}: missing URL`);
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(urlStr);
+  } catch {
+    throw new SpicyEntitiesClientError(`${label}: malformed URL "${urlStr}"`);
+  }
+  if (!isAllowedProtocol(parsed, allowLocalHttp)) {
+    throw new SpicyEntitiesClientError(`${label}: URL must use HTTPS (${parsed.protocol})`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new SpicyEntitiesClientError(`${label}: credentials in URL are forbidden`);
+  }
+  if (parsed.origin !== expectedOrigin) {
+    throw new SpicyEntitiesClientError(
+      `${label}: cross-origin URL refused (got ${parsed.origin}, expected ${expectedOrigin})`,
+    );
+  }
+  return parsed.href;
+}
+
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const digest = await crypto.subtle.digest('SHA-256', copy);
+  return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+}
+
+export interface FetchStrictOptions {
+  fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
+  maxBytes: number;
+  expectedOrigin: string;
+  expectedSha256?: string;
+  allowLocalHttp?: boolean;
+  label?: string;
+}
+
+/**
+ * Fetch bytes fail-closed with `redirect: 'error'`, same-origin verification,
+ * streaming byte ceiling, and optional exact SHA-256 digest verification.
+ */
+export async function fetchStrictBytes(
+  url: string,
+  options: FetchStrictOptions,
+): Promise<Uint8Array> {
+  const label = options.label ?? url;
+  const allowLocalHttp = options.allowLocalHttp ?? false;
+  const safeUrl = assertSameOriginUrl(url, options.expectedOrigin, label, allowLocalHttp);
+  if (!isPosSafeInt(options.maxBytes)) {
+    throw new SpicyEntitiesClientError(`${label}: invalid maxBytes`);
+  }
+  options.signal?.throwIfAborted();
+
+  const fetchFn = options.fetchImpl ?? fetch;
+  const response = await fetchFn(safeUrl, {
+    method: 'GET',
+    redirect: 'error',
+    signal: options.signal,
+  });
+
+  if (response.redirected || (response.status >= 300 && response.status < 400)) {
+    await response.body?.cancel().catch(() => {});
+    throw new SpicyEntitiesClientError(`${label}: HTTP redirects are refused fail-closed`);
+  }
+  if (response.url) {
+    try {
+      assertSameOriginUrl(response.url, options.expectedOrigin, `${label} response.url`, allowLocalHttp);
+    } catch (error) {
+      await response.body?.cancel().catch(() => {});
+      throw error;
+    }
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw new SpicyEntitiesClientError(`${label}: HTTP ${response.status}`);
+  }
+
+  const contentLengthHeader = response.headers.get('content-length');
+  if (contentLengthHeader !== null) {
+    if (!/^\d+$/.test(contentLengthHeader.trim())) {
+      await response.body?.cancel().catch(() => {});
+      throw new SpicyEntitiesClientError(`${label}: malformed Content-Length header`);
+    }
+    const declared = Number(contentLengthHeader.trim());
+    if (!Number.isSafeInteger(declared) || declared > options.maxBytes) {
+      await response.body?.cancel().catch(() => {});
+      throw new SpicyEntitiesClientError(
+        `${label}: payload (${declared} bytes) exceeds limit (${options.maxBytes} bytes)`,
+      );
+    }
+  }
+
+  let bytes: Uint8Array;
+  if (response.body) {
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > options.maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new SpicyEntitiesClientError(
+          `${label}: response exceeded ${options.maxBytes} byte limit while streaming`,
+        );
+      }
+      chunks.push(value);
+    }
+    bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+  } else {
+    const ab = await response.arrayBuffer();
+    if (ab.byteLength > options.maxBytes) {
+      throw new SpicyEntitiesClientError(
+        `${label}: response (${ab.byteLength} bytes) exceeds ${options.maxBytes} byte limit`,
+      );
+    }
+    bytes = new Uint8Array(ab);
+  }
+
+  if (options.expectedSha256) {
+    const actualSha = await sha256Hex(bytes);
+    if (actualSha !== options.expectedSha256) {
+      throw new SpicyEntitiesClientError(
+        `${label}: SHA-256 mismatch (expected ${options.expectedSha256}, got ${actualSha})`,
+      );
+    }
+  }
+
+  return bytes;
+}
+
+export async function fetchStrictJson(
+  url: string,
+  options: FetchStrictOptions,
+): Promise<unknown> {
+  const bytes = await fetchStrictBytes(url, options);
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  try {
+    return JSON.parse(text) as unknown;
+  } catch (error) {
+    throw new SpicyEntitiesClientError(
+      `${options.label ?? url}: invalid JSON (${error instanceof Error ? error.message : String(error)})`,
+    );
+  }
+}
+
+export interface PublicationArtifactPin {
+  path: string;
+  url: string;
+  sha256: string;
+  bytes: number;
+  rows: number;
+}
+
+export interface PublicationPartPin extends PublicationArtifactPin {
+  partId: string;
+  partitionValues: Record<string, string>;
+}
+
+export interface PublicationTablePin {
+  tableName: string;
+  audience: 'publishable';
+  rows: number;
+  bytes: number;
+  partitionKeys: string[];
+  parts: PublicationPartPin[];
+}
+
+export interface FamilyCsrShardPin {
+  family: RelationshipFamily;
+  topology: PublicationArtifactPin;
+  nodes?: PublicationArtifactPin;
+}
+
+export interface PublicationGraphArtifacts {
+  audience: 'publishable';
+  topology: PublicationArtifactPin;
+  nodes: PublicationArtifactPin;
+  familyShards: Partial<Record<RelationshipFamily, FamilyCsrShardPin>>;
+}
+
+export interface DerivedUltimateControllersPin extends PublicationArtifactPin {
+  assertionBasis: 'derived';
+  methodVersion: string;
+}
+
+export interface PublicationDerivedTables {
+  audience: 'publishable';
+  ultimate_controllers?: DerivedUltimateControllersPin;
+}
+
+export interface PublicationPowerDiffPointer {
+  audience: 'publishable';
+  indexUrl?: string;
+  latestUrl?: string;
+  latestSha256?: string;
+  latestBytes?: number;
+}
+
+export interface PublicationV2Manifest {
+  schemaVersion: 'spicyentities.publication.v2';
+  releaseId: string;
+  lockSha256: string;
+  publishedAt: string;
+  origin: string;
+  baseUrl: string;
+  statutoryNotice: string;
+  privacyAudit: { passed: true; [key: string]: unknown };
+  tables: Record<string, PublicationTablePin>;
+  searchEntities?: PublicationTablePin;
+  graphArtifacts?: PublicationGraphArtifacts;
+  derivedTables?: PublicationDerivedTables;
+  powerDiff?: PublicationPowerDiffPointer;
+}
+
+function parseArtifactPin(
+  raw: unknown,
+  label: string,
+  baseUrl: string,
+  expectedOrigin: string,
+  allowLocalHttp: boolean,
+): PublicationArtifactPin {
+  if (!isPlainObject(raw)) {
+    throw new SpicyEntitiesClientError(`${label}: expected artifact object`);
+  }
+  const path = validateRelativePath(raw.path, `${label}.path`);
+  const sha = raw.sha256;
+  if (typeof sha !== 'string' || !HEX64_RE.test(sha)) {
+    throw new SpicyEntitiesClientError(`${label}: invalid sha256`);
+  }
+  if (!isPosSafeInt(raw.bytes)) {
+    throw new SpicyEntitiesClientError(`${label}: invalid byte count (${String(raw.bytes)})`);
+  }
+  if (!isNonNegSafeInt(raw.rows)) {
+    throw new SpicyEntitiesClientError(`${label}: invalid row count (${String(raw.rows)})`);
+  }
+  const resolvedUrl =
+    raw.url !== undefined
+      ? assertSameOriginUrl(raw.url, expectedOrigin, `${label}.url`, allowLocalHttp)
+      : assertSameOriginUrl(`${baseUrl.replace(/\/+$/, '')}/${path}`, expectedOrigin, `${label}.url`, allowLocalHttp);
+
+  return {
+    path,
+    url: resolvedUrl,
+    sha256: sha,
+    bytes: raw.bytes,
+    rows: raw.rows,
+  };
+}
+
+function parseTablePin(
+  tableName: string,
+  raw: unknown,
+  baseUrl: string,
+  expectedOrigin: string,
+  allowLocalHttp: boolean,
+): PublicationTablePin {
+  if (!isPlainObject(raw)) {
+    throw new SpicyEntitiesClientError(`tables.${tableName}: expected object`);
+  }
+  if (raw.audience !== 'publishable') {
+    throw new SpicyEntitiesClientError(
+      `Fail-closed privacy refusal: table "${tableName}" has audience=${String(raw.audience)}`,
+    );
+  }
+  if (!isNonNegSafeInt(raw.rows)) {
+    throw new SpicyEntitiesClientError(`tables.${tableName}: invalid rows (${String(raw.rows)})`);
+  }
+  if (!isPosSafeInt(raw.bytes)) {
+    throw new SpicyEntitiesClientError(`tables.${tableName}: invalid bytes (${String(raw.bytes)})`);
+  }
+
+  const rawPartitionKeys = raw.partitionKeys ?? [];
+  if (!Array.isArray(rawPartitionKeys) || !rawPartitionKeys.every(k => typeof k === 'string')) {
+    throw new SpicyEntitiesClientError(`tables.${tableName}: partitionKeys must be an array of strings`);
+  }
+  const partitionKeys = [...rawPartitionKeys];
+  if (new Set(partitionKeys).size !== partitionKeys.length) {
+    throw new SpicyEntitiesClientError(`tables.${tableName}: duplicate key in partitionKeys`);
+  }
+
+  if (!Array.isArray(raw.parts) || raw.parts.length === 0) {
+    throw new SpicyEntitiesClientError(`tables.${tableName}: must declare non-empty parts[]`);
+  }
+
+  const seenPartIds = new Set<string>();
+  const seenPaths = new Set<string>();
+  const parts: PublicationPartPin[] = [];
+  let sumRows = 0;
+  let sumBytes = 0;
+
+  for (let i = 0; i < raw.parts.length; i++) {
+    const rawPart = raw.parts[i];
+    if (!isPlainObject(rawPart)) {
+      throw new SpicyEntitiesClientError(`tables.${tableName}.parts[${i}]: expected object`);
+    }
+    const partId = rawPart.partId;
+    if (typeof partId !== 'string' || !partId.trim()) {
+      throw new SpicyEntitiesClientError(`tables.${tableName}.parts[${i}]: missing partId`);
+    }
+    if (seenPartIds.has(partId)) {
+      throw new SpicyEntitiesClientError(`tables.${tableName}: duplicate partId "${partId}"`);
+    }
+    seenPartIds.add(partId);
+
+    const pin = parseArtifactPin(rawPart, `tables.${tableName}.parts[${i}]`, baseUrl, expectedOrigin, allowLocalHttp);
+    if (seenPaths.has(pin.path)) {
+      throw new SpicyEntitiesClientError(`tables.${tableName}: duplicate part path "${pin.path}"`);
+    }
+    seenPaths.add(pin.path);
+
+    const rawPvals = rawPart.partitionValues ?? {};
+    if (!isPlainObject(rawPvals)) {
+      throw new SpicyEntitiesClientError(`tables.${tableName}.parts[${i}]: partitionValues must be an object`);
+    }
+    const partitionValues: Record<string, string> = {};
+    for (const [k, v] of Object.entries(rawPvals)) {
+      partitionValues[k] = String(v);
+    }
+    if (partitionKeys.length > 0) {
+      const keys = Object.keys(partitionValues);
+      if (keys.length !== partitionKeys.length || !partitionKeys.every(k => Object.hasOwn(partitionValues, k))) {
+        throw new SpicyEntitiesClientError(
+          `tables.${tableName}.parts[${i}]: partitionValues keys do not match partitionKeys`,
+        );
+      }
+    }
+
+    sumRows += pin.rows;
+    sumBytes += pin.bytes;
+    parts.push({ ...pin, partId, partitionValues });
+  }
+
+  if (sumRows !== raw.rows) {
+    throw new SpicyEntitiesClientError(
+      `tables.${tableName}: part row sum (${sumRows}) !== table rows (${raw.rows})`,
+    );
+  }
+  if (sumBytes !== raw.bytes) {
+    throw new SpicyEntitiesClientError(
+      `tables.${tableName}: part byte sum (${sumBytes}) !== table bytes (${raw.bytes})`,
+    );
+  }
+
+  return {
+    tableName,
+    audience: 'publishable',
+    rows: raw.rows,
+    bytes: raw.bytes,
+    partitionKeys,
+    parts,
+  };
+}
+
+/**
+ * Parse and fail-closed validate a `spicyentities.publication.v2` manifest.
+ */
+export function parsePublicationV2(
+  raw: unknown,
+  manifestUrl: string,
+  options: { allowLocalHttp?: boolean } = {},
+): PublicationV2Manifest {
+  const allowLocalHttp = options.allowLocalHttp ?? false;
+  let parsedManifestUrl: URL;
+  try {
+    parsedManifestUrl = new URL(manifestUrl);
+  } catch {
+    throw new SpicyEntitiesClientError(`Invalid manifest URL: "${manifestUrl}"`);
+  }
+  if (!isAllowedProtocol(parsedManifestUrl, allowLocalHttp)) {
+    throw new SpicyEntitiesClientError(`Manifest URL must use HTTPS (${parsedManifestUrl.protocol})`);
+  }
+  const origin = parsedManifestUrl.origin;
+
+  if (!isPlainObject(raw)) {
+    throw new SpicyEntitiesClientError('publication.v2.json must be a JSON object');
+  }
+  if (raw.schemaVersion !== 'spicyentities.publication.v2') {
+    throw new SpicyEntitiesClientError(
+      `Unsupported schemaVersion "${String(raw.schemaVersion)}"; expected "spicyentities.publication.v2"`,
+    );
+  }
+  if (!isPlainObject(raw.privacyAudit) || raw.privacyAudit.passed !== true) {
+    throw new SpicyEntitiesClientError(
+      'Fail-closed privacy refusal: publication.v2.json requires privacyAudit.passed === true',
+    );
+  }
+  if (typeof raw.releaseId !== 'string' || !raw.releaseId.trim()) {
+    throw new SpicyEntitiesClientError('publication.v2.json missing valid releaseId');
+  }
+  if (typeof raw.lockSha256 !== 'string' || !HEX64_RE.test(raw.lockSha256)) {
+    throw new SpicyEntitiesClientError('publication.v2.json has invalid lockSha256');
+  }
+  if (typeof raw.publishedAt !== 'string' || !raw.publishedAt.trim()) {
+    throw new SpicyEntitiesClientError('publication.v2.json missing valid publishedAt');
+  }
+
+  const defaultBase = new URL('./', parsedManifestUrl).href.replace(/\/+$/, '');
+  const baseUrl =
+    raw.baseUrl !== undefined
+      ? assertSameOriginUrl(raw.baseUrl, origin, 'baseUrl', allowLocalHttp).replace(/\/+$/, '')
+      : defaultBase;
+
+  if (!isPlainObject(raw.tables) || Object.keys(raw.tables).length === 0) {
+    throw new SpicyEntitiesClientError('publication.v2.json missing non-empty tables mapping');
+  }
+
+  const tables: Record<string, PublicationTablePin> = {};
+  for (const [name, entry] of Object.entries(raw.tables)) {
+    if (isForbiddenTableName(name)) {
+      throw new SpicyEntitiesClientError(
+        `Fail-closed privacy refusal: forbidden internal table "${name}" in publication.v2.json`,
+      );
+    }
+    tables[name] = parseTablePin(name, entry, baseUrl, origin, allowLocalHttp);
+  }
+
+  let searchEntities: PublicationTablePin | undefined;
+  if (raw.searchEntities !== undefined) {
+    searchEntities = parseTablePin('searchEntities', raw.searchEntities, baseUrl, origin, allowLocalHttp);
+  }
+
+  let graphArtifacts: PublicationGraphArtifacts | undefined;
+  if (raw.graphArtifacts !== undefined) {
+    if (!isPlainObject(raw.graphArtifacts)) {
+      throw new SpicyEntitiesClientError('graphArtifacts must be an object');
+    }
+    if (raw.graphArtifacts.audience !== 'publishable') {
+      throw new SpicyEntitiesClientError(
+        `Fail-closed privacy refusal: graphArtifacts.audience=${String(raw.graphArtifacts.audience)}`,
+      );
+    }
+    const topology = parseArtifactPin(
+      raw.graphArtifacts.topology,
+      'graphArtifacts.topology',
+      baseUrl,
+      origin,
+      allowLocalHttp,
+    );
+    const nodes = parseArtifactPin(
+      raw.graphArtifacts.nodes,
+      'graphArtifacts.nodes',
+      baseUrl,
+      origin,
+      allowLocalHttp,
+    );
+
+    const familyShards: Partial<Record<RelationshipFamily, FamilyCsrShardPin>> = {};
+    if (raw.graphArtifacts.familyShards !== undefined) {
+      if (!isPlainObject(raw.graphArtifacts.familyShards)) {
+        throw new SpicyEntitiesClientError('graphArtifacts.familyShards must be an object');
+      }
+      for (const [famKey, famRaw] of Object.entries(raw.graphArtifacts.familyShards)) {
+        if (!RELATIONSHIP_FAMILY_IDS.has(famKey as RelationshipFamily)) {
+          throw new SpicyEntitiesClientError(`Unknown relationship family shard "${famKey}"`);
+        }
+        const fam = famKey as RelationshipFamily;
+        if (!isPlainObject(famRaw)) {
+          throw new SpicyEntitiesClientError(`graphArtifacts.familyShards.${fam}: expected object`);
+        }
+        if (famRaw.audience !== undefined && famRaw.audience !== 'publishable') {
+          throw new SpicyEntitiesClientError(
+            `Fail-closed privacy refusal: familyShards.${fam}.audience=${String(famRaw.audience)}`,
+          );
+        }
+        const topoPin =
+          famRaw.topology !== undefined
+            ? parseArtifactPin(famRaw.topology, `graphArtifacts.familyShards.${fam}.topology`, baseUrl, origin, allowLocalHttp)
+            : parseArtifactPin(famRaw, `graphArtifacts.familyShards.${fam}`, baseUrl, origin, allowLocalHttp);
+        const nodesPin =
+          famRaw.nodes !== undefined
+            ? parseArtifactPin(famRaw.nodes, `graphArtifacts.familyShards.${fam}.nodes`, baseUrl, origin, allowLocalHttp)
+            : undefined;
+        familyShards[fam] = { family: fam, topology: topoPin, nodes: nodesPin };
+      }
+    }
+
+    graphArtifacts = {
+      audience: 'publishable',
+      topology,
+      nodes,
+      familyShards,
+    };
+  }
+
+  let derivedTables: PublicationDerivedTables | undefined;
+  if (raw.derivedTables !== undefined) {
+    if (!isPlainObject(raw.derivedTables)) {
+      throw new SpicyEntitiesClientError('derivedTables must be an object');
+    }
+    if (raw.derivedTables.audience !== 'publishable') {
+      throw new SpicyEntitiesClientError(
+        `Fail-closed privacy refusal: derivedTables.audience=${String(raw.derivedTables.audience)}`,
+      );
+    }
+    const allowedKeys = new Set(['audience', 'ultimate_controllers']);
+    for (const key of Object.keys(raw.derivedTables)) {
+      if (!allowedKeys.has(key)) {
+        throw new SpicyEntitiesClientError(`Disallowed derivedTables key "${key}"`);
+      }
+    }
+    let ultimate_controllers: DerivedUltimateControllersPin | undefined;
+    if (raw.derivedTables.ultimate_controllers !== undefined) {
+      const rawUc = raw.derivedTables.ultimate_controllers;
+      if (!isPlainObject(rawUc)) {
+        throw new SpicyEntitiesClientError('derivedTables.ultimate_controllers must be an object');
+      }
+      if (rawUc.assertionBasis !== 'derived') {
+        throw new SpicyEntitiesClientError(
+          `derivedTables.ultimate_controllers.assertionBasis must be "derived" (got ${String(rawUc.assertionBasis)})`,
+        );
+      }
+      if (typeof rawUc.methodVersion !== 'string' || !rawUc.methodVersion.trim()) {
+        throw new SpicyEntitiesClientError('derivedTables.ultimate_controllers missing methodVersion');
+      }
+      const pin = parseArtifactPin(
+        rawUc,
+        'derivedTables.ultimate_controllers',
+        baseUrl,
+        origin,
+        allowLocalHttp,
+      );
+      ultimate_controllers = {
+        ...pin,
+        assertionBasis: 'derived',
+        methodVersion: rawUc.methodVersion.trim(),
+      };
+    }
+    derivedTables = {
+      audience: 'publishable',
+      ultimate_controllers,
+    };
+  }
+
+  let powerDiff: PublicationPowerDiffPointer | undefined;
+  if (raw.powerDiff !== undefined) {
+    if (!isPlainObject(raw.powerDiff)) {
+      throw new SpicyEntitiesClientError('powerDiff must be an object');
+    }
+    if (raw.powerDiff.audience !== undefined && raw.powerDiff.audience !== 'publishable') {
+      throw new SpicyEntitiesClientError(
+        `Fail-closed privacy refusal: powerDiff.audience=${String(raw.powerDiff.audience)}`,
+      );
+    }
+    let indexUrl: string | undefined;
+    if (isPlainObject(raw.powerDiff.index)) {
+      const p = raw.powerDiff.index.path ? validateRelativePath(raw.powerDiff.index.path, 'powerDiff.index.path') : undefined;
+      indexUrl =
+        raw.powerDiff.index.url !== undefined
+          ? assertSameOriginUrl(raw.powerDiff.index.url, origin, 'powerDiff.index.url', allowLocalHttp)
+          : p
+            ? assertSameOriginUrl(`${baseUrl}/${p}`, origin, 'powerDiff.index.url', allowLocalHttp)
+            : undefined;
+    } else if (typeof raw.powerDiff.indexUrl === 'string') {
+      indexUrl = assertSameOriginUrl(raw.powerDiff.indexUrl, origin, 'powerDiff.indexUrl', allowLocalHttp);
+    }
+
+    let latestUrl: string | undefined;
+    let latestSha256: string | undefined;
+    let latestBytes: number | undefined;
+    if (isPlainObject(raw.powerDiff.latest)) {
+      const p = raw.powerDiff.latest.path ? validateRelativePath(raw.powerDiff.latest.path, 'powerDiff.latest.path') : undefined;
+      latestUrl =
+        raw.powerDiff.latest.url !== undefined
+          ? assertSameOriginUrl(raw.powerDiff.latest.url, origin, 'powerDiff.latest.url', allowLocalHttp)
+          : p
+            ? assertSameOriginUrl(`${baseUrl}/${p}`, origin, 'powerDiff.latest.url', allowLocalHttp)
+            : undefined;
+      if (raw.powerDiff.latest.sha256 !== undefined) {
+        if (typeof raw.powerDiff.latest.sha256 !== 'string' || !HEX64_RE.test(raw.powerDiff.latest.sha256)) {
+          throw new SpicyEntitiesClientError('powerDiff.latest.sha256 is invalid');
+        }
+        latestSha256 = raw.powerDiff.latest.sha256;
+      }
+      if (raw.powerDiff.latest.bytes !== undefined) {
+        if (!isPosSafeInt(raw.powerDiff.latest.bytes) || raw.powerDiff.latest.bytes > MAX_MANIFEST_BYTES) {
+          throw new SpicyEntitiesClientError('powerDiff.latest.bytes is invalid or exceeds limit');
+        }
+        latestBytes = raw.powerDiff.latest.bytes;
+      }
+    }
+    powerDiff = { audience: 'publishable', indexUrl, latestUrl, latestSha256, latestBytes };
+  }
+
+  return {
+    schemaVersion: 'spicyentities.publication.v2',
+    releaseId: raw.releaseId.trim(),
+    lockSha256: raw.lockSha256,
+    publishedAt: raw.publishedAt.trim(),
+    origin,
+    baseUrl,
+    statutoryNotice:
+      typeof raw.statutoryNotice === 'string' && raw.statutoryNotice.trim()
+        ? raw.statutoryNotice.trim()
+        : 'Public publishable SpicyEntities release. Excludes private individuals, campaign contribution edges, and financial disclosures.',
+    privacyAudit: raw.privacyAudit as { passed: true; [key: string]: unknown },
+    tables,
+    searchEntities,
+    graphArtifacts,
+    derivedTables,
+    powerDiff,
+  };
+}
+
+export interface ClientRequestOptions {
+  fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
+  allowLocalHttp?: boolean;
+  maxParquetBytes?: number;
+}
+
+export async function fetchPublicationV2(
+  manifestUrl = DEFAULT_PUBLICATION_URL,
+  options: ClientRequestOptions = {},
+): Promise<PublicationV2Manifest> {
+  const allowLocalHttp = options.allowLocalHttp ?? false;
+  let parsed: URL;
+  try {
+    parsed = new URL(manifestUrl);
+  } catch {
+    throw new SpicyEntitiesClientError(`Invalid publication URL: "${manifestUrl}"`);
+  }
+  const raw = await fetchStrictJson(manifestUrl, {
+    fetchImpl: options.fetchImpl,
+    signal: options.signal,
+    maxBytes: MAX_MANIFEST_BYTES,
+    expectedOrigin: parsed.origin,
+    allowLocalHttp,
+    label: 'publication.v2.json',
+  });
+  return parsePublicationV2(raw, manifestUrl, { allowLocalHttp });
+}
+
+export interface DecodedParquetResult {
+  metadata: FileMetaData;
+  keyValueMetadata: Record<string, string>;
+  rows: Record<string, unknown>[];
+}
+
+/**
+ * Decode a Parquet `ArrayBuffer` or `Uint8Array` directly via `hyparquet` + `hyparquet-compressors` (ZSTD).
+ */
+export async function decodeParquetBuffer(
+  input: ArrayBuffer | Uint8Array,
+  options: { columns?: string[]; expectedRows?: number } = {},
+): Promise<DecodedParquetResult> {
+  const buffer =
+    input instanceof ArrayBuffer
+      ? input
+      : input.buffer.slice(input.byteOffset, input.byteOffset + input.byteLength) as ArrayBuffer;
+
+  const metadata = await parquetMetadataAsync(buffer, { geoparquet: false });
+  const numRows = Number(metadata.num_rows);
+  if (!Number.isSafeInteger(numRows) || numRows < 0) {
+    throw new SpicyEntitiesClientError('Invalid Parquet num_rows in file metadata');
+  }
+  if (options.expectedRows !== undefined && numRows !== options.expectedRows) {
+    throw new SpicyEntitiesClientError(
+      `Parquet row count mismatch (expected ${options.expectedRows}, footer reported ${numRows})`,
+    );
+  }
+
+  const keyValueMetadata: Record<string, string> = {};
+  for (const kv of metadata.key_value_metadata ?? []) {
+    if (kv && typeof kv.key === 'string' && typeof kv.value === 'string') {
+      keyValueMetadata[kv.key] = kv.value;
+    }
+  }
+
+  const rows =
+    numRows === 0
+      ? []
+      : ((await parquetReadObjects({
+          file: buffer,
+          metadata,
+          compressors,
+          parsers: exactParsers,
+          columns: options.columns,
+          geoparquet: false,
+        })) as Record<string, unknown>[]);
+
+  return { metadata, keyValueMetadata, rows };
+}
+
+/**
+ * Fetch, verify (same-origin, no-redirect, `<= MAX_PARQUET_BYTES`, exact bytes + SHA-256 + row count),
+ * and decode a pinned ZSTD Parquet artifact via `hyparquet`.
+ */
+export async function readVerifiedParquet(
+  artifact: PublicationArtifactPin,
+  expectedOrigin: string,
+  options: ClientRequestOptions & { columns?: string[]; label?: string } = {},
+): Promise<DecodedParquetResult> {
+  const maxBytes = Math.min(options.maxParquetBytes ?? MAX_PARQUET_BYTES, MAX_PARQUET_BYTES);
+  const label = options.label ?? artifact.path;
+  if (artifact.bytes > maxBytes) {
+    throw new SpicyEntitiesClientError(
+      `${label}: shard (${(artifact.bytes / (1024 * 1024)).toFixed(1)} MiB) exceeds browser limit (${(maxBytes / (1024 * 1024)).toFixed(1)} MiB)`,
+    );
+  }
+  const bytes = await fetchStrictBytes(artifact.url, {
+    fetchImpl: options.fetchImpl,
+    signal: options.signal,
+    maxBytes,
+    expectedOrigin,
+    expectedSha256: artifact.sha256,
+    allowLocalHttp: options.allowLocalHttp,
+    label,
+  });
+  if (bytes.byteLength !== artifact.bytes) {
+    throw new SpicyEntitiesClientError(
+      `${label}: byte length mismatch (expected ${artifact.bytes}, got ${bytes.byteLength})`,
+    );
+  }
+  return decodeParquetBuffer(bytes, {
+    columns: options.columns,
+    expectedRows: artifact.rows,
+  });
+}
+
+// ── Evidence Locators & Filing Receipts ─────────────────────────────────────
+
+export interface EvidenceReceipt {
+  rawLocator: string;
+  sourceTag: string;
+  label: string;
+  href?: string;
+}
+
+const ARCHIVE_KEY_RE = /^(?:objects|acquisitions|raw)\/[A-Za-z0-9._/-]+$/;
+
+/**
+ * Parse a verbatim `relationship_episodes.evidence_locator` string into a structured
+ * primary-source receipt with a safe HTTPS link (official publisher URL or public archive mirror).
+ * Never emits `javascript:`, `file:`, or private filesystem paths.
+ */
+export function parseEvidenceLocator(
+  rawLocator: string,
+  archiveBase = DEFAULT_RAW_ARCHIVE_BASE,
+): EvidenceReceipt {
+  const trimmed = rawLocator.trim();
+  if (!trimmed) {
+    return { rawLocator: '', sourceTag: 'Filing', label: 'Empty locator' };
+  }
+
+  // Direct HTTPS URL locator
+  if (/^https:\/\//i.test(trimmed)) {
+    try {
+      const u = new URL(trimmed);
+      if (u.protocol === 'https:' && !u.username && !u.password) {
+        const host = u.hostname.replace(/^www\./, '');
+        return {
+          rawLocator: trimmed,
+          sourceTag: host.toUpperCase().split('.')[0] || 'HTTPS',
+          label: `${host}${u.pathname}${u.search ? '…' : ''}`,
+          href: u.href,
+        };
+      }
+    } catch {
+      // Fall through to non-link receipt
+    }
+  }
+
+  // Known archive mirror relative key (e.g. `objects/sha256/...`)
+  if (ARCHIVE_KEY_RE.test(trimmed) && !trimmed.includes('..')) {
+    const cleanBase = archiveBase.endsWith('/') ? archiveBase : `${archiveBase}/`;
+    return {
+      rawLocator: trimmed,
+      sourceTag: 'Archive',
+      label: trimmed,
+      href: `${cleanBase}${trimmed.replace(/^raw\//, '')}`,
+    };
+  }
+
+  // Structured publisher locators (e.g., `lda:...`, `fara:...`, `sec:...`, `gleif:...`, `cms:...`, `ofac:...`, `sam:...`)
+  const prefixMatch = /^([a-z0-9_-]{2,24})[:/|](.+)$/i.exec(trimmed);
+  if (prefixMatch) {
+    const prefix = prefixMatch[1].toLowerCase();
+    const rest = prefixMatch[2].trim();
+    if (prefix === 'sec' || prefix === 'edgar') {
+      const accession = /\b(\d{10}-\d{2}-\d{6})\b/.exec(rest)?.[1];
+      return {
+        rawLocator: trimmed,
+        sourceTag: 'SEC EDGAR',
+        label: rest,
+        href: accession
+          ? `https://www.sec.gov/edgar/search/#/q=${encodeURIComponent(accession)}`
+          : 'https://www.sec.gov/edgar/searchedgar/companysearch',
+      };
+    }
+    if (prefix === 'lda') {
+      const uuid = /\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/i.exec(rest)?.[1];
+      return {
+        rawLocator: trimmed,
+        sourceTag: 'Senate LDA',
+        label: rest,
+        href: uuid
+          ? `https://lda.senate.gov/filings/public/filing/${uuid}/print/`
+          : 'https://lda.senate.gov/system/public/',
+      };
+    }
+    if (prefix === 'fara') {
+      return {
+        rawLocator: trimmed,
+        sourceTag: 'DOJ FARA',
+        label: rest,
+        href: 'https://efile.fara.gov/ords/fara/f?p=1381:1',
+      };
+    }
+    if (prefix === 'gleif' || prefix === 'lei') {
+      const lei = /\b([A-Z0-9]{20})\b/.exec(rest)?.[1];
+      return {
+        rawLocator: trimmed,
+        sourceTag: 'GLEIF',
+        label: rest,
+        href: lei ? `https://search.gleif.org/#/record/${lei}` : 'https://search.gleif.org/',
+      };
+    }
+    if (prefix === 'cms' || prefix === 'pecos') {
+      return {
+        rawLocator: trimmed,
+        sourceTag: 'CMS',
+        label: rest,
+        href: 'https://data.cms.gov/',
+      };
+    }
+    if (prefix === 'ofac' || prefix === 'sdn') {
+      return {
+        rawLocator: trimmed,
+        sourceTag: 'OFAC SDN',
+        label: rest,
+        href: 'https://sanctionssearch.ofac.treas.gov/',
+      };
+    }
+    if (prefix === 'sam') {
+      return {
+        rawLocator: trimmed,
+        sourceTag: 'SAM.gov',
+        label: rest,
+        href: 'https://sam.gov/content/exclusions',
+      };
+    }
+    if (prefix === 'state_charter' || prefix === 'charter') {
+      return {
+        rawLocator: trimmed,
+        sourceTag: 'State Charter',
+        label: rest,
+      };
+    }
+    return {
+      rawLocator: trimmed,
+      sourceTag: prefix.toUpperCase(),
+      label: rest,
+    };
+  }
+
+  return {
+    rawLocator: trimmed,
+    sourceTag: 'Filing',
+    label: trimmed,
+  };
+}
+
+// ── Derived α-ICON v1 Ultimate Controller ───────────────────────────────────
+
+export type ControlStatus =
+  | 'sole_majority'
+  | 'blocking_minority_25'
+  | 'cycle_solved_majority'
+  | 'dispersed_or_cycle_unresolved';
+
+export interface DerivedUltimateController {
+  subjectEntityId: string;
+  ultimateControllerEntityId: string | null;
+  ultimateControllerName: string | null;
+  assertionBasis: 'derived';
+  methodVersion: string;
+  alphaThreshold: number;
+  integratedOwnershipShare: number;
+  controlStatus: ControlStatus;
+  hopCount: number;
+  crossedCycleScc: boolean;
+  weightsNormalized: boolean;
+  conduitEntityIds: string[];
+  conduitNames: Record<string, string>;
+  supportingRelationshipKeys: string[];
+  supportingReceipts: EvidenceReceipt[];
+  asOf: string | null;
+  audience: 'publishable';
+}
+
+function toStringArray(value: unknown, label: string): string[] {
+  if (!Array.isArray(value)) {
+    throw new SpicyEntitiesClientError(`${label}: expected array of strings`);
+  }
+  return value.map((item, idx) => {
+    if (typeof item !== 'string' || !item.trim()) {
+      throw new SpicyEntitiesClientError(`${label}[${idx}]: expected non-empty string`);
+    }
+    return item.trim();
+  });
+}
+
+/**
+ * Validate and extract a single `derived_ultimate_controllers.parquet` row fail-closed.
+ * Enforces `assertion_basis === 'derived'`, `audience === 'publishable'`,
+ * finite ownership share in `[0, 1]`, valid `control_status`, non-self controller,
+ * and non-empty `supporting_relationship_keys` for any resolved controller.
+ */
+export function parseDerivedUltimateControllerRow(
+  row: Record<string, unknown>,
+  expectedSubjectId: string,
+): Omit<DerivedUltimateController, 'ultimateControllerName' | 'conduitNames' | 'supportingReceipts'> {
+  if (row.assertion_basis !== 'derived') {
+    throw new SpicyEntitiesClientError(
+      `Fail-closed derived-table violation: expected assertion_basis="derived", got "${String(row.assertion_basis)}"`,
+    );
+  }
+  if (row.audience !== 'publishable') {
+    throw new SpicyEntitiesClientError(
+      `Fail-closed privacy refusal: derived_ultimate_controllers row has audience="${String(row.audience)}"`,
+    );
+  }
+  const subjectEntityId = String(row.subject_entity_id ?? '').trim();
+  if (!isValidEntityId(subjectEntityId) || subjectEntityId !== expectedSubjectId) {
+    throw new SpicyEntitiesClientError(`Invalid subject_entity_id in derived_ultimate_controllers: "${subjectEntityId}"`);
+  }
+  const ucRaw = row.ultimate_controller_entity_id;
+  const ultimateControllerEntityId = ucRaw == null || ucRaw === '' ? null : String(ucRaw).trim();
+  if (ultimateControllerEntityId !== null) {
+    if (!isValidEntityId(ultimateControllerEntityId)) {
+      throw new SpicyEntitiesClientError(
+        `Invalid ultimate_controller_entity_id: "${ultimateControllerEntityId}"`,
+      );
+    }
+    if (ultimateControllerEntityId === subjectEntityId) {
+      throw new SpicyEntitiesClientError('Invalid self-controller row in derived_ultimate_controllers');
+    }
+  }
+  if (typeof row.method_version !== 'string' || !row.method_version.trim()) {
+    throw new SpicyEntitiesClientError(
+      'Fail-closed derived-table violation: derived_ultimate_controllers row is missing method_version',
+    );
+  }
+  const methodVersion = row.method_version.trim();
+  const alphaThreshold = row.alpha_threshold;
+  if (!isFiniteNumber(alphaThreshold) || alphaThreshold <= 0 || alphaThreshold > 1) {
+    throw new SpicyEntitiesClientError(`Invalid alpha_threshold: ${String(alphaThreshold)}`);
+  }
+  const share = row.integrated_ownership_share;
+  if (!isFiniteNumber(share) || share < 0 || share > 1.000001) {
+    throw new SpicyEntitiesClientError(`Invalid integrated_ownership_share: ${String(share)}`);
+  }
+  const status = String(row.control_status ?? '') as ControlStatus;
+  if (!VALID_CONTROL_STATUSES.has(status)) {
+    throw new SpicyEntitiesClientError(`Invalid control_status: "${status}"`);
+  }
+  const hopCountRaw = typeof row.hop_count === 'bigint' ? Number(row.hop_count) : row.hop_count;
+  if (!isNonNegSafeInt(hopCountRaw)) {
+    throw new SpicyEntitiesClientError(`Invalid hop_count: ${String(row.hop_count)}`);
+  }
+  const conduitEntityIds = toStringArray(row.conduit_entity_ids ?? [], 'conduit_entity_ids');
+  for (const cid of conduitEntityIds) {
+    if (!isValidEntityId(cid) || cid === subjectEntityId) {
+      throw new SpicyEntitiesClientError(`Invalid conduit_entity_id: "${cid}"`);
+    }
+  }
+  const supportingRelationshipKeys = toStringArray(
+    row.supporting_relationship_keys ?? [],
+    'supporting_relationship_keys',
+  );
+  if (ultimateControllerEntityId !== null && supportingRelationshipKeys.length === 0) {
+    throw new SpicyEntitiesClientError(
+      'Resolved derived ultimate controller is missing supporting_relationship_keys',
+    );
+  }
+
+  return {
+    subjectEntityId,
+    ultimateControllerEntityId,
+    assertionBasis: 'derived',
+    methodVersion,
+    alphaThreshold,
+    integratedOwnershipShare: Math.min(1, share),
+    controlStatus: status,
+    hopCount: hopCountRaw,
+    crossedCycleScc: Boolean(row.crossed_cycle_scc),
+    weightsNormalized: Boolean(row.weights_normalized),
+    conduitEntityIds,
+    supportingRelationshipKeys,
+    asOf: row.as_of == null ? null : String(row.as_of),
+    audience: 'publishable',
+  };
+}
+
+// ── Instant Entity Dossier ──────────────────────────────────────────────────
+
+export interface CrosswalkChip {
+  system: string;
+  label: string;
+  value: string;
+  href?: string;
+}
+
+export interface DossierRelationship {
+  direction: 'outgoing' | 'incoming';
+  relationshipKey: string;
+  relationshipType: string;
+  family: RelationshipFamily | 'other';
+  counterpartyId: string;
+  counterpartyName: string;
+  counterpartyKind: 'organization' | 'person' | 'government_unit';
+  roleDetail: string | null;
+  validFrom: string | null;
+  validThrough: string | null;
+  isCurrent: boolean;
+  assumedOpen: boolean;
+  conflict: boolean;
+  assertedBy: string | null;
+  receipts: EvidenceReceipt[];
+}
+
+export interface DossierOwnershipEdge {
+  entityId: string;
+  canonicalName: string;
+  relationshipKey: string;
+  relationshipType: string;
+  validFrom: string | null;
+  validThrough: string | null;
+  isCurrent: boolean;
+  assumedOpen: boolean;
+  conflict: boolean;
+  receipts: EvidenceReceipt[];
+}
+
+export interface EntityDossier {
+  found: boolean;
+  requestedEntityId: string;
+  resolvedEntityId: string;
+  entityKind: 'organization' | 'person' | 'government_unit';
+  isTier2Ref: boolean;
+  canonicalName: string;
+  status: string | null;
+  roleOrKind: string | null;
+  asOf: string | null;
+  resolution: {
+    status: 'canonical' | 'redirected' | 'split' | 'not_found';
+    redirectedFrom: string[];
+    redirectReason: string | null;
+    splitSuccessors: string[];
+  };
+  crosswalk: CrosswalkChip[];
+  labels: { label: string; kind: string | null }[];
+  ownershipTree: {
+    parents: DossierOwnershipEdge[];
+    subsidiaries: DossierOwnershipEdge[];
+  };
+  derivedUltimateController: DerivedUltimateController | null;
+  leadershipAndRoles: DossierRelationship[];
+  lobbyingAndFara: DossierRelationship[];
+  sanctionsAndExclusions: DossierRelationship[];
+  otherRelationships: DossierRelationship[];
+  allReceipts: EvidenceReceipt[];
+  warnings: string[];
+  provenance: {
+    releaseId: string;
+    lockSha256: string;
+    publishedAt: string;
+    statutoryNotice: string;
+  };
+}
+
+const CROSSWALK_SYSTEM_META: Record<string, { label: string; url?: (val: string) => string }> = {
+  sam: { label: 'UEI', url: v => `https://sam.gov/search/?index=ei&q=${encodeURIComponent(v)}` },
+  uei: { label: 'UEI', url: v => `https://sam.gov/search/?index=ei&q=${encodeURIComponent(v)}` },
+  sec: { label: 'CIK', url: v => `https://www.sec.gov/edgar/browse/?CIK=${encodeURIComponent(v)}` },
+  cik: { label: 'CIK', url: v => `https://www.sec.gov/edgar/browse/?CIK=${encodeURIComponent(v)}` },
+  lei: { label: 'LEI', url: v => `https://search.gleif.org/#/record/${encodeURIComponent(v)}` },
+  gleif: { label: 'LEI', url: v => `https://search.gleif.org/#/record/${encodeURIComponent(v)}` },
+  npi: { label: 'NPI', url: v => `https://npiregistry.cms.hhs.gov/provider-view/${encodeURIComponent(v)}` },
+  bioguide: { label: 'Bioguide', url: v => `/search/?q=${encodeURIComponent(v)}` },
+  fjc: { label: 'FJC', url: v => `/search/?q=${encodeURIComponent(v)}` },
+  cms_pac_id: { label: 'CMS PAC' },
+  state_charter: { label: 'State Charter' },
+  fara: { label: 'FARA', url: () => 'https://efile.fara.gov/ords/fara/f?p=1381:1' },
+  ofac: { label: 'OFAC', url: () => 'https://sanctionssearch.ofac.treas.gov/' },
+  ein: { label: 'EIN' },
+  fdic_cert: { label: 'FDIC Cert' },
+  ror: { label: 'ROR', url: v => `https://ror.org/${encodeURIComponent(v)}` },
+  lda_registrant: { label: 'LDA Registrant', url: v => `/search/?q=${encodeURIComponent(v)}` },
+};
+
+const OWNERSHIP_CHILD_TO_PARENT = new Set([
+  'ultimate_parent',
+  'subsidiary_of',
+  'owned_by',
+  'majority_owned_by',
+  'gleif_direct_parent',
+  'gleif_ultimate_parent',
+  'ror_parent_of',
+  'pudl_ex21_subsidiary_of',
+  'controlled_by_exempt_org',
+]);
+const OWNERSHIP_PARENT_TO_CHILD = new Set([
+  'parent_of',
+  'cms_direct_owner_of',
+  'sec_adv_direct_owner_of',
+]);
+
+const AUDIENCE_REQUIRED_TABLES: ReadonlySet<string> = new Set([
+  'people',
+  'organizations',
+  'entity_resolution',
+  'person_crosswalk',
+  'organization_crosswalk',
+  'entity_identifiers',
+  'projected_relationships',
+  'relationship_episodes',
+  'government_units',
+  'government_unit_codes',
+  'government_unit_events',
+]);
+
+async function readPublishableTableRows(
+  manifest: PublicationV2Manifest,
+  tableName: string,
+  options: ClientRequestOptions & {
+    columns?: string[];
+    partFilter?: (part: PublicationPartPin) => boolean;
+    warnings?: string[];
+  } = {},
+): Promise<Record<string, unknown>[]> {
+  const table = manifest.tables[tableName];
+  if (!table) return [];
+  const maxBytes = Math.min(options.maxParquetBytes ?? MAX_PARQUET_BYTES, MAX_PARQUET_BYTES);
+  const selectedParts = options.partFilter ? table.parts.filter(options.partFilter) : table.parts;
+  const requireAudienceCol = AUDIENCE_REQUIRED_TABLES.has(tableName);
+  const rows: Record<string, unknown>[] = [];
+  for (const part of selectedParts) {
+    if (part.bytes > maxBytes) {
+      options.warnings?.push(
+        `Skipped ${tableName}/${part.partId} (${(part.bytes / (1024 * 1024)).toFixed(1)} MiB exceeds browser shard cap).`,
+      );
+      continue;
+    }
+    const decoded = await readVerifiedParquet(part, manifest.origin, {
+      ...options,
+      columns: options.columns,
+      label: `${tableName}/${part.partId}`,
+    });
+    for (const row of decoded.rows) {
+      // Fail-closed defense in depth: audience-required tables MUST carry audience === 'publishable'.
+      if (requireAudienceCol) {
+        if (row.audience !== 'publishable') continue;
+      } else if (Object.hasOwn(row, 'audience') && row.audience !== 'publishable') {
+        continue;
+      }
+      rows.push(row);
+    }
+  }
+  return rows;
+}
+
+export interface LoadDossierOptions extends ClientRequestOptions {
+  includeAssumedOpen?: boolean;
+  includeHistorical?: boolean;
+  maxRelationshipsPerBucket?: number;
+}
+
+/**
+ * Load an Instant Entity Dossier directly from verified `publication.v2.json` Parquet parts.
+ */
+export async function loadEntityDossier(
+  manifest: PublicationV2Manifest,
+  requestedEntityId: string,
+  options: LoadDossierOptions = {},
+): Promise<EntityDossier> {
+  const trimmedId = requestedEntityId.trim();
+  if (!isValidEntityId(trimmedId)) {
+    throw new SpicyEntitiesClientError(
+      `Invalid SpicyEntities ID "${requestedEntityId}". Expected org:*, person:*, gov_unit:*, ref_org:*, or ref_person:*.`,
+    );
+  }
+
+  const includeAssumedOpen = Boolean(options.includeAssumedOpen);
+  const includeHistorical = Boolean(options.includeHistorical);
+  const maxPerBucket = Math.max(1, Math.min(200, options.maxRelationshipsPerBucket ?? 60));
+  const warnings: string[] = [];
+
+  let resolvedId = trimmedId;
+  const redirectedFrom = new Set<string>();
+  let redirectReason: string | null = null;
+  let splitSuccessors: string[] = [];
+  let resolutionStatus: 'canonical' | 'redirected' | 'split' | 'not_found' = 'canonical';
+
+  // Step 1: 1-hop entity_redirects check (publishable only).
+  if (manifest.tables.entity_redirects) {
+    const redirRows = await readPublishableTableRows(manifest, 'entity_redirects', {
+      ...options,
+      warnings,
+    });
+    for (const r of redirRows) {
+      const sup = String(r.superseded_id ?? '').trim();
+      const cur = String(r.current_id ?? '').trim();
+      if (sup === trimmedId && isValidEntityId(cur) && cur !== trimmedId) {
+        resolvedId = cur;
+        redirectedFrom.add(trimmedId);
+        redirectReason = r.reason ? String(r.reason) : 'superseded';
+        resolutionStatus = 'redirected';
+        break;
+      }
+    }
+    for (const r of redirRows) {
+      const sup = String(r.superseded_id ?? '').trim();
+      const cur = String(r.current_id ?? '').trim();
+      if (cur === resolvedId && isValidEntityId(sup) && sup !== resolvedId) {
+        redirectedFrom.add(sup);
+      }
+    }
+  }
+
+  // Optional entity_resolution status/redirect/split metadata
+  if (manifest.tables.entity_resolution) {
+    const resRows = await readPublishableTableRows(manifest, 'entity_resolution', {
+      ...options,
+      warnings,
+    });
+    const match = resRows.find(
+      r => String(r.entity_id ?? '').trim() === trimmedId || String(r.entity_id ?? '').trim() === resolvedId,
+    );
+    if (match) {
+      const st = String(match.resolution_status ?? '').toLowerCase();
+      if (st === 'redirected' && resolutionStatus !== 'redirected') {
+        const cur = String(match.current_entity_id ?? match.current_id ?? '').trim();
+        if (isValidEntityId(cur) && cur !== trimmedId) {
+          resolvedId = cur;
+          redirectedFrom.add(trimmedId);
+          redirectReason = match.reason ? String(match.reason) : 'superseded';
+          resolutionStatus = 'redirected';
+        }
+      } else if (st === 'split') {
+        resolutionStatus = 'split';
+        const rawSplits =
+          match.current_successor_entity_ids ??
+          match.successor_entity_ids ??
+          match.split_successors;
+        if (Array.isArray(rawSplits)) {
+          splitSuccessors = rawSplits.map(String).filter(isValidEntityId);
+        } else if (typeof rawSplits === 'string' && rawSplits.trim()) {
+          splitSuccessors = rawSplits.split(/[\s,|]+/).filter(isValidEntityId);
+        }
+      }
+    }
+  }
+
+  const entityKind = entityKindFromId(resolvedId);
+  const coreTableName =
+    entityKind === 'person'
+      ? 'people'
+      : entityKind === 'government_unit'
+        ? 'government_units'
+        : 'organizations';
+  const coreIdCol =
+    entityKind === 'person'
+      ? 'person_id'
+      : entityKind === 'government_unit'
+        ? 'gov_unit_id'
+        : 'org_id';
+
+  // Load core tables to find entity + resolve counterparty names.
+  const entityNameMap = new Map<string, { name: string; kind: 'organization' | 'person' | 'government_unit' }>();
+  let entityRow: Record<string, unknown> | undefined;
+
+  const tablesToIndex: Array<['organizations' | 'people' | 'government_units', string, 'organization' | 'person' | 'government_unit']> = [
+    ['organizations', 'org_id', 'organization'],
+    ['people', 'person_id', 'person'],
+    ['government_units', 'gov_unit_id', 'government_unit'],
+  ];
+
+  for (const [tname, idCol, kind] of tablesToIndex) {
+    if (!manifest.tables[tname]) continue;
+    const rows = await readPublishableTableRows(manifest, tname, { ...options, warnings });
+    for (const r of rows) {
+      const id = String(r[idCol] ?? r.entity_id ?? '').trim();
+      if (!isValidEntityId(id)) continue;
+      const cname = String(r.canonical_name ?? '').trim() || id;
+      entityNameMap.set(id, { name: cname, kind });
+      if (tname === coreTableName && id === resolvedId) {
+        entityRow = r;
+      }
+    }
+  }
+
+  if (!entityRow) {
+    return {
+      found: false,
+      requestedEntityId: trimmedId,
+      resolvedEntityId: resolvedId,
+      entityKind,
+      isTier2Ref: isTier2ReferenceId(resolvedId),
+      canonicalName: resolvedId,
+      status: null,
+      roleOrKind: null,
+      asOf: manifest.publishedAt.slice(0, 10),
+      resolution: {
+        status: resolutionStatus === 'split' ? 'split' : 'not_found',
+        redirectedFrom: Array.from(redirectedFrom).sort(),
+        redirectReason,
+        splitSuccessors,
+      },
+      crosswalk: [],
+      labels: [],
+      ownershipTree: { parents: [], subsidiaries: [] },
+      derivedUltimateController: null,
+      leadershipAndRoles: [],
+      lobbyingAndFara: [],
+      sanctionsAndExclusions: [],
+      otherRelationships: [],
+      allReceipts: [],
+      warnings,
+      provenance: {
+        releaseId: manifest.releaseId,
+        lockSha256: manifest.lockSha256,
+        publishedAt: manifest.publishedAt,
+        statutoryNotice: manifest.statutoryNotice,
+      },
+    };
+  }
+
+  // Identifiers & Crosswalk chips
+  const crosswalk: CrosswalkChip[] = [];
+  const seenChips = new Set<string>();
+  const addChip = (systemRaw: string, valueRaw: string) => {
+    const sys = systemRaw.trim().toLowerCase();
+    const val = valueRaw.trim();
+    if (!sys || !val) return;
+    const key = `${sys}|${val}`;
+    if (seenChips.has(key)) return;
+    seenChips.add(key);
+    const meta = CROSSWALK_SYSTEM_META[sys];
+    crosswalk.push({
+      system: sys,
+      label: meta?.label ?? sys.toUpperCase(),
+      value: val,
+      href: meta?.url ? meta.url(val) : undefined,
+    });
+  };
+
+  if (manifest.tables.entity_identifiers) {
+    const idRows = await readPublishableTableRows(manifest, 'entity_identifiers', { ...options, warnings });
+    for (const r of idRows) {
+      const rowEid = String(r.entity_id ?? r.org_id ?? r.person_id ?? '').trim();
+      if (rowEid !== resolvedId) continue;
+      const rawIdentifier = r.source_identifier ?? r.identifier;
+      if (r.source_system && rawIdentifier != null && String(rawIdentifier).trim()) {
+        addChip(String(r.source_system), String(rawIdentifier));
+      }
+    }
+  }
+
+  const cwTable =
+    entityKind === 'person'
+      ? 'person_crosswalk'
+      : entityKind === 'government_unit'
+        ? 'government_unit_codes'
+        : 'organization_crosswalk';
+  if (manifest.tables[cwTable]) {
+    const cwRows = await readPublishableTableRows(manifest, cwTable, { ...options, warnings });
+    for (const r of cwRows) {
+      const rowEid = String(r[coreIdCol] ?? r.entity_id ?? '').trim();
+      if (rowEid !== resolvedId) continue;
+      for (const [col, val] of Object.entries(r)) {
+        if (val == null || val === '' || col === coreIdCol || col === 'entity_id' || col === 'audience' || col === 'canonical_name') continue;
+        addChip(col.replace(/_id$/, ''), String(val));
+      }
+    }
+  }
+
+  // Labels (former/DBA/aliases)
+  const labels: { label: string; kind: string | null }[] = [];
+  if (manifest.tables.entity_labels) {
+    const labelRows = await readPublishableTableRows(manifest, 'entity_labels', { ...options, warnings });
+    const seenLabels = new Set<string>();
+    for (const r of labelRows) {
+      const rowEid = String(r.entity_id ?? r[coreIdCol] ?? '').trim();
+      if (rowEid !== resolvedId) continue;
+      const lbl = String(r.label ?? r.name ?? '').trim();
+      if (!lbl || seenLabels.has(lbl)) continue;
+      seenLabels.add(lbl);
+      labels.push({ label: lbl, kind: r.label_kind ? String(r.label_kind) : null });
+    }
+  }
+
+  // Relationships
+  const parentsRaw: Omit<DossierOwnershipEdge, 'receipts'>[] = [];
+  const subsidiariesRaw: Omit<DossierOwnershipEdge, 'receipts'>[] = [];
+  const otherRelRaw: Omit<DossierRelationship, 'receipts'>[] = [];
+  const touchedRelationshipKeys = new Set<string>();
+  const publishableRelKeys = new Set<string>();
+
+  if (manifest.tables.projected_relationships) {
+    const relRows = await readPublishableTableRows(manifest, 'projected_relationships', { ...options, warnings });
+    for (const r of relRows) {
+      const allRowKey = String(r.relationship_key ?? '').trim();
+      if (allRowKey) publishableRelKeys.add(allRowKey);
+
+      const subjId = String(r.subject_entity_id ?? '').trim();
+      const objId = String(r.object_entity_id ?? '').trim();
+      if (subjId !== resolvedId && objId !== resolvedId) continue;
+
+      const assumedOpen = Boolean(r.assumed_open);
+      const isCurrent = Boolean(r.is_current);
+      if (!includeAssumedOpen && assumedOpen) continue;
+      if (!includeHistorical && !isCurrent) continue;
+
+      const direction: 'outgoing' | 'incoming' = subjId === resolvedId ? 'outgoing' : 'incoming';
+      const counterpartyId = direction === 'outgoing' ? objId : subjId;
+      if (!isValidEntityId(counterpartyId)) continue;
+      // Fail-closed: only surface counterparties confirmed publishable when core tables are indexed.
+      const cpMeta = entityNameMap.get(counterpartyId);
+      if (entityNameMap.size > 0 && !cpMeta) continue;
+
+      const rkey = String(r.relationship_key ?? '').trim();
+      const rtype = String(r.relationship_type ?? '').trim();
+      const validFrom = r.valid_from == null ? null : String(r.valid_from);
+      const validThrough = r.valid_through == null ? null : String(r.valid_through);
+      const conflict = Boolean(r.conflict);
+      const assertedBy = r.asserted_by == null ? null : String(r.asserted_by);
+      const roleDetail = r.role_detail == null ? null : String(r.role_detail);
+
+      if (rkey) touchedRelationshipKeys.add(rkey);
+
+      if (OWNERSHIP_CHILD_TO_PARENT.has(rtype)) {
+        const edge = {
+          entityId: counterpartyId,
+          canonicalName: cpMeta?.name ?? counterpartyId,
+          relationshipKey: rkey,
+          relationshipType: rtype,
+          validFrom,
+          validThrough,
+          isCurrent,
+          assumedOpen,
+          conflict,
+        };
+        if (direction === 'outgoing') parentsRaw.push(edge);
+        else subsidiariesRaw.push(edge);
+        continue;
+      }
+
+      if (OWNERSHIP_PARENT_TO_CHILD.has(rtype)) {
+        const edge = {
+          entityId: counterpartyId,
+          canonicalName: cpMeta?.name ?? counterpartyId,
+          relationshipKey: rkey,
+          relationshipType: rtype,
+          validFrom,
+          validThrough,
+          isCurrent,
+          assumedOpen,
+          conflict,
+        };
+        if (direction === 'outgoing') subsidiariesRaw.push(edge);
+        else parentsRaw.push(edge);
+        continue;
+      }
+
+      otherRelRaw.push({
+        direction,
+        relationshipKey: rkey,
+        relationshipType: rtype,
+        family: classifyRelationshipFamily(rtype),
+        counterpartyId,
+        counterpartyName: cpMeta?.name ?? counterpartyId,
+        counterpartyKind: cpMeta?.kind ?? entityKindFromId(counterpartyId),
+        roleDetail,
+        validFrom,
+        validThrough,
+        isCurrent,
+        assumedOpen,
+        conflict,
+        assertedBy,
+      });
+    }
+  }
+
+  // Derived α-ICON Ultimate Controller (fail-closed containment against publishable entities & relationships)
+  let derivedCore: Omit<DerivedUltimateController, 'ultimateControllerName' | 'conduitNames' | 'supportingReceipts'> | null = null;
+  const ucPin = manifest.derivedTables?.ultimate_controllers;
+  if (ucPin) {
+    const decodedUc = await readVerifiedParquet(ucPin, manifest.origin, {
+      ...options,
+      label: 'derivedTables.ultimate_controllers',
+    });
+    const matchRow = decodedUc.rows.find(r => String(r.subject_entity_id ?? '').trim() === resolvedId);
+    if (matchRow) {
+      derivedCore = parseDerivedUltimateControllerRow(matchRow, resolvedId);
+      if (
+        derivedCore.ultimateControllerEntityId !== null &&
+        !entityNameMap.has(derivedCore.ultimateControllerEntityId)
+      ) {
+        throw new SpicyEntitiesClientError(
+          `Fail-closed privacy refusal: derived ultimate_controller_entity_id "${derivedCore.ultimateControllerEntityId}" is absent from publishable entities`,
+        );
+      }
+      for (const cid of derivedCore.conduitEntityIds) {
+        if (!entityNameMap.has(cid)) {
+          throw new SpicyEntitiesClientError(
+            `Fail-closed privacy refusal: derived conduit_entity_id "${cid}" is absent from publishable entities`,
+          );
+        }
+      }
+      if (derivedCore.supportingRelationshipKeys.length > 0 && !manifest.tables.projected_relationships) {
+        throw new SpicyEntitiesClientError(
+          'Fail-closed integrity refusal: derived_ultimate_controllers references supporting_relationship_keys without projected_relationships',
+        );
+      }
+      for (const rk of derivedCore.supportingRelationshipKeys) {
+        if (!publishableRelKeys.has(rk)) {
+          throw new SpicyEntitiesClientError(
+            `Fail-closed integrity refusal: derived supporting_relationship_key "${rk}" is absent from publishable projected_relationships`,
+          );
+        }
+        touchedRelationshipKeys.add(rk);
+      }
+    }
+  }
+
+  // Load relationship_episodes receipts for all touched relationship keys
+  const receiptsByRkey = new Map<string, EvidenceReceipt[]>();
+  const allReceiptMap = new Map<string, EvidenceReceipt>();
+  if (touchedRelationshipKeys.size > 0 && manifest.tables.relationship_episodes) {
+    const epRows = await readPublishableTableRows(manifest, 'relationship_episodes', { ...options, warnings });
+    for (const r of epRows) {
+      const rk = String(r.relationship_key ?? '').trim();
+      if (!touchedRelationshipKeys.has(rk)) continue;
+      const loc = String(r.evidence_locator ?? '').trim();
+      if (!loc) continue;
+      const receipt = parseEvidenceLocator(loc);
+      let list = receiptsByRkey.get(rk);
+      if (!list) {
+        list = [];
+        receiptsByRkey.set(rk, list);
+      }
+      if (!list.some(x => x.rawLocator === receipt.rawLocator)) {
+        list.push(receipt);
+      }
+      allReceiptMap.set(receipt.rawLocator, receipt);
+    }
+  }
+
+  const parents: DossierOwnershipEdge[] = parentsRaw.slice(0, maxPerBucket).map(e => ({
+    ...e,
+    receipts: receiptsByRkey.get(e.relationshipKey) ?? [],
+  }));
+  const subsidiaries: DossierOwnershipEdge[] = subsidiariesRaw.slice(0, maxPerBucket).map(e => ({
+    ...e,
+    receipts: receiptsByRkey.get(e.relationshipKey) ?? [],
+  }));
+
+  const leadershipAndRoles: DossierRelationship[] = [];
+  const lobbyingAndFara: DossierRelationship[] = [];
+  const sanctionsAndExclusions: DossierRelationship[] = [];
+  const otherRelationships: DossierRelationship[] = [];
+
+  for (const rel of otherRelRaw) {
+    const hydrated: DossierRelationship = {
+      ...rel,
+      receipts: receiptsByRkey.get(rel.relationshipKey) ?? [],
+    };
+    if (rel.family === 'sanctions_exclusions') {
+      if (sanctionsAndExclusions.length < maxPerBucket) sanctionsAndExclusions.push(hydrated);
+    } else if (rel.family === 'lobbying_fara') {
+      if (lobbyingAndFara.length < maxPerBucket) lobbyingAndFara.push(hydrated);
+    } else if (rel.family === 'boards_leadership' || rel.family === 'revolving_door_hearings') {
+      if (leadershipAndRoles.length < maxPerBucket) leadershipAndRoles.push(hydrated);
+    } else {
+      if (otherRelationships.length < maxPerBucket) otherRelationships.push(hydrated);
+    }
+  }
+
+  let derivedUltimateController: DerivedUltimateController | null = null;
+  if (derivedCore) {
+    const conduitNames: Record<string, string> = {};
+    for (const cid of derivedCore.conduitEntityIds) {
+      conduitNames[cid] = entityNameMap.get(cid)?.name ?? cid;
+    }
+    const supportingReceipts: EvidenceReceipt[] = [];
+    const seenSupLoc = new Set<string>();
+    for (const rk of derivedCore.supportingRelationshipKeys) {
+      for (const rec of receiptsByRkey.get(rk) ?? []) {
+        if (!seenSupLoc.has(rec.rawLocator)) {
+          seenSupLoc.add(rec.rawLocator);
+          supportingReceipts.push(rec);
+        }
+      }
+    }
+    derivedUltimateController = {
+      ...derivedCore,
+      ultimateControllerName: derivedCore.ultimateControllerEntityId
+        ? entityNameMap.get(derivedCore.ultimateControllerEntityId)?.name ?? derivedCore.ultimateControllerEntityId
+        : null,
+      conduitNames,
+      supportingReceipts,
+    };
+  }
+
+  return {
+    found: true,
+    requestedEntityId: trimmedId,
+    resolvedEntityId: resolvedId,
+    entityKind,
+    isTier2Ref: isTier2ReferenceId(resolvedId),
+    canonicalName: String(entityRow.canonical_name ?? resolvedId),
+    status: entityRow.status == null ? null : String(entityRow.status),
+    roleOrKind: entityRow.role_or_kind == null ? null : String(entityRow.role_or_kind),
+    asOf: entityRow.as_of == null ? manifest.publishedAt.slice(0, 10) : String(entityRow.as_of),
+    resolution: {
+      status: resolutionStatus,
+      redirectedFrom: Array.from(redirectedFrom).sort(),
+      redirectReason,
+      splitSuccessors,
+    },
+    crosswalk,
+    labels,
+    ownershipTree: { parents, subsidiaries },
+    derivedUltimateController,
+    leadershipAndRoles,
+    lobbyingAndFara,
+    sanctionsAndExclusions,
+    otherRelationships,
+    allReceipts: Array.from(allReceiptMap.values()).sort((a, b) => a.rawLocator.localeCompare(b.rawLocator)),
+    warnings,
+    provenance: {
+      releaseId: manifest.releaseId,
+      lockSha256: manifest.lockSha256,
+      publishedAt: manifest.publishedAt,
+      statutoryNotice: manifest.statutoryNotice,
+    },
+  };
+}
+
+// ── CSR Graph Shard Loader ──────────────────────────────────────────────────
+
+/**
+ * Parse `spicyentities.rel_type_vocab` JSON array from Parquet key-value metadata.
+ */
+export function parseRelTypeVocab(keyValueMetadata: Record<string, string>): string[] {
+  const raw = keyValueMetadata['spicyentities.rel_type_vocab'];
+  if (!raw) {
+    throw new SpicyEntitiesClientError('graph_topology.parquet is missing spicyentities.rel_type_vocab metadata');
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new SpicyEntitiesClientError('Invalid JSON in spicyentities.rel_type_vocab metadata');
+  }
+  if (!Array.isArray(parsed) || !parsed.every(item => typeof item === 'string')) {
+    throw new SpicyEntitiesClientError('spicyentities.rel_type_vocab must be an array of strings');
+  }
+  return parsed;
+}
+
+/**
+ * Load a browser-safe CSR graph shard (either a specific family shard or the full topology if <= 20 MB).
+ */
+export async function loadCsrGraphShard(
+  manifest: PublicationV2Manifest,
+  family: RelationshipFamily | 'all',
+  options: ClientRequestOptions = {},
+): Promise<CsrGraphIndex> {
+  const ga = manifest.graphArtifacts;
+  if (!ga) {
+    throw new SpicyEntitiesClientError('This publication does not include CSR graphArtifacts.');
+  }
+
+  let topoPin: PublicationArtifactPin;
+  let nodesPin: PublicationArtifactPin;
+  if (family !== 'all' && ga.familyShards[family]) {
+    const shard = ga.familyShards[family]!;
+    topoPin = shard.topology;
+    nodesPin = shard.nodes ?? ga.nodes;
+  } else {
+    topoPin = ga.topology;
+    nodesPin = ga.nodes;
+  }
+
+  const [nodesDecoded, topoDecoded] = await Promise.all([
+    readVerifiedParquet(nodesPin, manifest.origin, {
+      ...options,
+      columns: ['node_idx', 'entity_id', 'entity_kind', 'canonical_name', 'strict_degree', 'link_degree'],
+      label: `graph_nodes(${family})`,
+    }),
+    readVerifiedParquet(topoPin, manifest.origin, {
+      ...options,
+      columns: ['edge_idx', 'src_idx', 'dst_idx', 'rel_type_id', 'flags'],
+      label: `graph_topology(${family})`,
+    }),
+  ]);
+
+  const vocab = parseRelTypeVocab(topoDecoded.keyValueMetadata);
+  return buildCsrGraph(
+    nodesDecoded.rows as unknown as GraphNodeRow[],
+    topoDecoded.rows as unknown as GraphTopologyRow[],
+    vocab,
+    { strictValidation: true },
+  );
+}
+
+// ── Weekly Power-Diff (`spicyentities.power_diff.v1`) ───────────────────────
+
+export interface PowerDiffIndexEntry {
+  prevReleaseId: string;
+  currReleaseId: string;
+  diffId?: string;
+  publishedAt?: string;
+  url: string;
+  sha256?: string;
+  bytes?: number;
+}
+
+export interface PowerDiffIndex {
+  schemaVersion: string;
+  entries: PowerDiffIndexEntry[];
+}
+
+export interface PowerDiffEntitySummary {
+  entity_id: string;
+  entity_kind?: string;
+  canonical_name: string;
+  role_or_kind?: string | null;
+}
+
+export interface PowerDiffEdgeChange {
+  change_kind: 'added' | 'ended' | 'reopened' | 'newly_conflicted' | string;
+  relationship_key: string;
+  relationship_type: string;
+  subject: PowerDiffEntitySummary;
+  object: PowerDiffEntitySummary;
+  valid_from?: string | null;
+  valid_through?: string | null;
+  is_current?: boolean;
+  assumed_open?: boolean;
+  conflict?: boolean;
+  asserted_by?: string | null;
+  locators: string[];
+}
+
+export interface PowerDiffRedirectItem {
+  superseded_id: string;
+  current_id: string;
+  canonical_name?: string;
+  reason?: string | null;
+  locators?: string[];
+}
+
+export interface PowerDiffSplitItem {
+  superseded_id: string;
+  successor_ids: string[];
+  canonical_name?: string;
+  reason?: string | null;
+  locators?: string[];
+}
+
+export interface PowerDiffV1 {
+  schema_version: 'spicyentities.power_diff.v1';
+  diff_id: string;
+  rollup_granularity: string;
+  prev_release: {
+    release_id: string;
+    lock_sha256?: string;
+    published_at?: string;
+    as_of?: string | null;
+  };
+  curr_release: {
+    release_id: string;
+    lock_sha256?: string;
+    published_at?: string;
+    as_of?: string | null;
+  };
+  summary: {
+    entities_added: number;
+    entities_redirected: number;
+    entities_split: number;
+    edges_added: number;
+    edges_ended: number;
+    edges_reopened: number;
+    edges_newly_conflicted: number;
+    leadership_changes: number;
+    ownership_changes: number;
+    lobbying_changes: number;
+    sanctions_exclusions_changes: number;
+  };
+  entities_added: PowerDiffEntitySummary[];
+  entities_redirected: PowerDiffRedirectItem[];
+  entities_split: PowerDiffSplitItem[];
+  buckets: {
+    ownership: PowerDiffEdgeChange[];
+    leadership: PowerDiffEdgeChange[];
+    lobbying: PowerDiffEdgeChange[];
+    sanctions_exclusions: PowerDiffEdgeChange[];
+  };
+  locators: string[];
+  privacy: {
+    audience: 'publishable';
+    contains_private_individuals: false;
+    statutory_notice?: string;
+  };
+}
+
+export function parsePowerDiffIndex(
+  raw: unknown,
+  indexUrl: string,
+  options: { allowLocalHttp?: boolean } = {},
+): PowerDiffIndex {
+  const allowLocalHttp = options.allowLocalHttp ?? false;
+  const parsedUrl = new URL(indexUrl);
+  const origin = parsedUrl.origin;
+  const baseDir = new URL('./', parsedUrl).href.replace(/\/+$/, '');
+
+  if (!isPlainObject(raw)) {
+    throw new SpicyEntitiesClientError('power_diff/index.json must be a JSON object');
+  }
+  const rawEntries = raw.diffs ?? raw.entries ?? raw.releases;
+  if (!Array.isArray(rawEntries)) {
+    throw new SpicyEntitiesClientError('power_diff/index.json missing entries/diffs array');
+  }
+
+  const entries: PowerDiffIndexEntry[] = [];
+  for (let i = 0; i < rawEntries.length; i++) {
+    const item = rawEntries[i];
+    if (!isPlainObject(item)) {
+      throw new SpicyEntitiesClientError(`power_diff/index.json[${i}]: expected object`);
+    }
+    const prevReleaseId = String(item.prev_release_id ?? item.prevReleaseId ?? '').trim();
+    const currReleaseId = String(item.curr_release_id ?? item.currReleaseId ?? '').trim();
+    if (!prevReleaseId || !currReleaseId) {
+      throw new SpicyEntitiesClientError(`power_diff/index.json[${i}]: missing prev/curr release ID`);
+    }
+    let resolvedUrl: string;
+    if (typeof item.url === 'string' && item.url.trim()) {
+      resolvedUrl = assertSameOriginUrl(item.url, origin, `power_diff[${i}].url`, allowLocalHttp);
+    } else {
+      const relPath =
+        item.path !== undefined
+          ? validateRelativePath(item.path, `power_diff[${i}].path`)
+          : validateRelativePath(`${prevReleaseId}__to__${currReleaseId}.v1.json`, `power_diff[${i}].path`);
+      resolvedUrl = assertSameOriginUrl(`${baseDir}/${relPath}`, origin, `power_diff[${i}].url`, allowLocalHttp);
+    }
+    let sha256: string | undefined;
+    if (item.sha256 !== undefined) {
+      if (typeof item.sha256 !== 'string' || !HEX64_RE.test(item.sha256)) {
+        throw new SpicyEntitiesClientError(`power_diff[${i}]: invalid sha256`);
+      }
+      sha256 = item.sha256;
+    }
+    let bytes: number | undefined;
+    if (item.bytes !== undefined) {
+      if (!isPosSafeInt(item.bytes) || item.bytes > MAX_MANIFEST_BYTES) {
+        throw new SpicyEntitiesClientError(`power_diff[${i}]: invalid bytes`);
+      }
+      bytes = item.bytes;
+    }
+    entries.push({
+      prevReleaseId,
+      currReleaseId,
+      diffId: typeof item.diff_id === 'string' ? item.diff_id : undefined,
+      publishedAt: typeof item.published_at === 'string' ? item.published_at : typeof item.publishedAt === 'string' ? item.publishedAt : undefined,
+      url: resolvedUrl,
+      sha256,
+      bytes,
+    });
+  }
+
+  return {
+    schemaVersion: typeof raw.schema_version === 'string' ? raw.schema_version : 'spicyentities.power_diff_index.v1',
+    entries,
+  };
+}
+
+export function parsePowerDiffV1(raw: unknown): PowerDiffV1 {
+  if (!isPlainObject(raw)) {
+    throw new SpicyEntitiesClientError('power_diff payload must be a JSON object');
+  }
+  if (raw.schema_version !== 'spicyentities.power_diff.v1') {
+    throw new SpicyEntitiesClientError(
+      `Unsupported power_diff schema_version "${String(raw.schema_version)}"`,
+    );
+  }
+  if (!isPlainObject(raw.privacy) || raw.privacy.audience !== 'publishable' || raw.privacy.contains_private_individuals !== false) {
+    throw new SpicyEntitiesClientError(
+      'Fail-closed privacy refusal: power_diff requires privacy.audience === "publishable" and contains_private_individuals === false',
+    );
+  }
+  if (!isPlainObject(raw.summary)) {
+    throw new SpicyEntitiesClientError('power_diff missing summary object');
+  }
+  const summaryKeys = [
+    'entities_added',
+    'entities_redirected',
+    'entities_split',
+    'edges_added',
+    'edges_ended',
+    'edges_reopened',
+    'edges_newly_conflicted',
+    'leadership_changes',
+    'ownership_changes',
+    'lobbying_changes',
+    'sanctions_exclusions_changes',
+  ] as const;
+  for (const key of summaryKeys) {
+    if (!isNonNegSafeInt(raw.summary[key])) {
+      throw new SpicyEntitiesClientError(`power_diff.summary.${key}: invalid integer count`);
+    }
+  }
+  if (!isPlainObject(raw.prev_release) || typeof raw.prev_release.release_id !== 'string' || !raw.prev_release.release_id.trim()) {
+    throw new SpicyEntitiesClientError('power_diff missing valid prev_release.release_id');
+  }
+  if (!isPlainObject(raw.curr_release) || typeof raw.curr_release.release_id !== 'string' || !raw.curr_release.release_id.trim()) {
+    throw new SpicyEntitiesClientError('power_diff missing valid curr_release.release_id');
+  }
+  if (!Array.isArray(raw.entities_redirected)) {
+    throw new SpicyEntitiesClientError('power_diff.entities_redirected must be an array');
+  }
+  for (let i = 0; i < raw.entities_redirected.length; i++) {
+    const item = raw.entities_redirected[i];
+    if (
+      !isPlainObject(item) ||
+      typeof item.superseded_id !== 'string' ||
+      !item.superseded_id.trim() ||
+      typeof item.current_id !== 'string' ||
+      !item.current_id.trim()
+    ) {
+      throw new SpicyEntitiesClientError(`power_diff.entities_redirected[${i}] is invalid`);
+    }
+  }
+  if (!Array.isArray(raw.entities_split)) {
+    throw new SpicyEntitiesClientError('power_diff.entities_split must be an array');
+  }
+  for (let i = 0; i < raw.entities_split.length; i++) {
+    const item = raw.entities_split[i];
+    if (
+      !isPlainObject(item) ||
+      typeof item.superseded_id !== 'string' ||
+      !item.superseded_id.trim() ||
+      !Array.isArray(item.successor_ids) ||
+      !item.successor_ids.every(id => typeof id === 'string' && id.trim().length > 0)
+    ) {
+      throw new SpicyEntitiesClientError(`power_diff.entities_split[${i}] is invalid`);
+    }
+  }
+  if (!isPlainObject(raw.buckets)) {
+    throw new SpicyEntitiesClientError('power_diff missing buckets object');
+  }
+  for (const b of ['ownership', 'leadership', 'lobbying', 'sanctions_exclusions'] as const) {
+    if (!Array.isArray(raw.buckets[b])) {
+      throw new SpicyEntitiesClientError(`power_diff.buckets.${b} must be an array`);
+    }
+  }
+  return raw as unknown as PowerDiffV1;
+}
+
+export async function fetchPowerDiffIndex(
+  indexUrl = DEFAULT_POWER_DIFF_INDEX_URL,
+  options: ClientRequestOptions = {},
+): Promise<PowerDiffIndex> {
+  const allowLocalHttp = options.allowLocalHttp ?? false;
+  const parsed = new URL(indexUrl);
+  const raw = await fetchStrictJson(indexUrl, {
+    fetchImpl: options.fetchImpl,
+    signal: options.signal,
+    maxBytes: MAX_MANIFEST_BYTES,
+    expectedOrigin: parsed.origin,
+    allowLocalHttp,
+    label: 'power_diff/index.json',
+  });
+  return parsePowerDiffIndex(raw, indexUrl, { allowLocalHttp });
+}
+
+export async function fetchPowerDiff(
+  diffUrl: string,
+  expectedOrigin: string,
+  options: ClientRequestOptions & { expectedSha256?: string } = {},
+): Promise<PowerDiffV1> {
+  const raw = await fetchStrictJson(diffUrl, {
+    fetchImpl: options.fetchImpl,
+    signal: options.signal,
+    maxBytes: MAX_MANIFEST_BYTES,
+    expectedOrigin,
+    expectedSha256: options.expectedSha256,
+    allowLocalHttp: options.allowLocalHttp,
+    label: 'power_diff.v1.json',
+  });
+  return parsePowerDiffV1(raw);
+}
+
+/**
+ * Load primary-source filing receipts (`relationship_episodes.evidence_locator`) for a specific
+ * hop between two entities in Six Degrees of Power.
+ */
+export async function loadEdgeReceipts(
+  manifest: PublicationV2Manifest,
+  entityA: string,
+  entityB: string,
+  relationshipType: string,
+  options: ClientRequestOptions = {},
+): Promise<EvidenceReceipt[]> {
+  if (!isValidEntityId(entityA) || !isValidEntityId(entityB)) return [];
+  if (!manifest.tables.projected_relationships || !manifest.tables.relationship_episodes) return [];
+
+  const relRows = await readPublishableTableRows(manifest, 'projected_relationships', {
+    ...options,
+    partFilter: part => {
+      const rt = part.partitionValues.relationship_type;
+      return !rt || rt === relationshipType;
+    },
+  });
+
+  const matchedKeys = new Set<string>();
+  for (const r of relRows) {
+    const rtype = String(r.relationship_type ?? '').trim();
+    if (relationshipType && rtype !== relationshipType) continue;
+    const s = String(r.subject_entity_id ?? '').trim();
+    const o = String(r.object_entity_id ?? '').trim();
+    if ((s === entityA && o === entityB) || (s === entityB && o === entityA)) {
+      const rk = String(r.relationship_key ?? '').trim();
+      if (rk) matchedKeys.add(rk);
+    }
+  }
+  if (matchedKeys.size === 0) return [];
+
+  const epRows = await readPublishableTableRows(manifest, 'relationship_episodes', {
+    ...options,
+    partFilter: part => {
+      const rt = part.partitionValues.relationship_type;
+      return !rt || rt === relationshipType;
+    },
+  });
+
+  const receipts = new Map<string, EvidenceReceipt>();
+  for (const r of epRows) {
+    const rk = String(r.relationship_key ?? '').trim();
+    if (!matchedKeys.has(rk)) continue;
+    const loc = String(r.evidence_locator ?? '').trim();
+    if (!loc) continue;
+    receipts.set(loc, parseEvidenceLocator(loc));
+  }
+  return Array.from(receipts.values()).sort((a, b) => a.rawLocator.localeCompare(b.rawLocator));
+}
+
+export interface DirectoryEntityItem {
+  entityId: string;
+  canonicalName: string;
+  entityKind: 'organization' | 'person' | 'government_unit';
+  isTier2Ref: boolean;
+  strictDegree: number;
+}
+
+/**
+ * Load compact searchable entity entries for Dossier & Six Degrees autocomplete pickers
+ * (prefers `graphArtifacts.nodes` when within browser shard limits, else falls back to `searchEntities`).
+ */
+export async function loadEntityDirectory(
+  manifest: PublicationV2Manifest,
+  options: ClientRequestOptions = {},
+): Promise<DirectoryEntityItem[]> {
+  const maxBytes = Math.min(options.maxParquetBytes ?? MAX_PARQUET_BYTES, MAX_PARQUET_BYTES);
+
+  if (manifest.graphArtifacts && manifest.graphArtifacts.nodes.bytes <= maxBytes) {
+    const decoded = await readVerifiedParquet(manifest.graphArtifacts.nodes, manifest.origin, {
+      ...options,
+      columns: ['entity_id', 'entity_kind', 'canonical_name', 'strict_degree'],
+      label: 'graph_nodes(directory)',
+    });
+    const out: DirectoryEntityItem[] = [];
+    for (const r of decoded.rows) {
+      const eid = String(r.entity_id ?? '').trim();
+      if (!isValidEntityId(eid)) continue;
+      out.push({
+        entityId: eid,
+        canonicalName: String(r.canonical_name ?? eid).trim() || eid,
+        entityKind: entityKindFromId(eid),
+        isTier2Ref: isTier2ReferenceId(eid),
+        strictDegree: typeof r.strict_degree === 'number' ? r.strict_degree : Number(r.strict_degree ?? 0),
+      });
+    }
+    return out;
+  }
+
+  if (manifest.searchEntities) {
+    const out: DirectoryEntityItem[] = [];
+    for (const part of manifest.searchEntities.parts) {
+      if (part.bytes > maxBytes) continue;
+      const decoded = await readVerifiedParquet(part, manifest.origin, {
+        ...options,
+        label: `searchEntities/${part.partId}`,
+      });
+      for (const r of decoded.rows) {
+        if (Object.hasOwn(r, 'audience') && r.audience !== 'publishable') continue;
+        const eid = String(r.entity_id ?? '').trim();
+        if (!isValidEntityId(eid)) continue;
+        out.push({
+          entityId: eid,
+          canonicalName: String(r.canonical_name ?? eid).trim() || eid,
+          entityKind: entityKindFromId(eid),
+          isTier2Ref: isTier2ReferenceId(eid),
+          strictDegree: 0,
+        });
+      }
+    }
+    return out;
+  }
+
+  return [];
+}
