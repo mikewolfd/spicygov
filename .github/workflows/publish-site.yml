@@ -4,7 +4,7 @@ name: Publish spicygov.ai
 # address, so it runs that repository's build every six hours and publishes the result here.
 #
 # To publish a change in spicydash at once, run this workflow by hand, or push a change to this
-# file. Last such push: 2026-12-23, spicydash pull request 30.
+# file. Last such push: 2026-12-24, spicydash pull request 31.
 #
 # To bring back the earlier site, disable this workflow, then run "Deploy SpicyGov" with
 # build_only off.
