@@ -111,6 +111,30 @@ export function EvidenceReceiptList({
                         <span className="se-receipt-text">{item.label}</span>
                       )}
                       <code className="se-receipt-raw">{item.rawLocator}</code>
+                      {(item.assertedBy ||
+                        item.datePrecision ||
+                        item.dateBasis ||
+                        item.endKind ||
+                        item.observedAt ||
+                        item.validFrom ||
+                        item.validThrough) && (
+                        <div className="se-receipt-episode-meta">
+                          {item.assertedBy && <span>Asserted by {item.assertedBy}</span>}
+                          {(item.validFrom || item.validThrough) && (
+                            <span>
+                              {item.validFrom && item.validThrough
+                                ? `${item.validFrom} – ${item.validThrough}`
+                                : item.validFrom
+                                  ? `${item.validFrom} – open`
+                                  : `Through ${item.validThrough}`}
+                            </span>
+                          )}
+                          {item.datePrecision && <span>Precision: {item.datePrecision}</span>}
+                          {item.dateBasis && <span>Basis: {item.dateBasis.replace(/_/g, ' ')}</span>}
+                          {item.endKind && <span>End: {item.endKind.replace(/_/g, ' ')}</span>}
+                          {item.observedAt && <span>Observed {item.observedAt}</span>}
+                        </div>
+                      )}
                     </div>
                     <button
                       type="button"

@@ -2,7 +2,7 @@
   "name": "spicygov-entities-graph",
   "account_id": "174055408ff1560e60601c4d12c561c4",
   "main": "worker.js",
-  "compatibility_date": "2026-12-23",
+  "compatibility_date": "2026-12-24",
   "compatibility_flags": ["global_fetch_strictly_public"],
   "workers_dev": true,
   "preview_urls": false,

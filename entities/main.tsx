@@ -62,6 +62,9 @@ const PUBLICATION_URL =
 const REMOTE_WORKER_URL =
   (import.meta.env?.VITE_ENTITIES_GRAPH_WORKER_URL as string | undefined) || undefined;
 
+const IS_COROUTE =
+  (import.meta.env?.VITE_ENTITIES_COROUTE as string | undefined) === '1';
+
 function EntitiesApp() {
   const [route, setRoute] = useState<EntitiesRoute>(() => parseRoute(window.location.search));
   const [manifest, setManifest] = useState<PublicationV2Manifest | null>(null);
@@ -120,6 +123,13 @@ function EntitiesApp() {
     [navigate],
   );
 
+  const openSixDegreesPair = useCallback(
+    (srcEntityId: string, dstEntityId: string) => {
+      navigate({ view: 'paths', id: '', src: srcEntityId, dst: dstEntityId });
+    },
+    [navigate],
+  );
+
   const updateSixDegreesQuery = useCallback(
     (src: string, dst: string) => {
       const next: EntitiesRoute = { view: 'paths', id: '', src, dst };
@@ -145,6 +155,7 @@ function EntitiesApp() {
       </a>
       <SiteHeader
         active="entities"
+        corouteMode={IS_COROUTE}
         onSamePageClick={() => navigate({ view: 'dossier', id: '', src: '', dst: '' })}
       />
 
@@ -204,6 +215,7 @@ function EntitiesApp() {
             directory={directory}
             onNavigateEntity={navigateEntity}
             onOpenSixDegrees={openSixDegreesFrom}
+            onOpenSixDegreesPair={openSixDegreesPair}
           />
         )}
 
@@ -225,7 +237,7 @@ function EntitiesApp() {
         )}
       </main>
 
-      <SiteFooter />
+      <SiteFooter corouteMode={IS_COROUTE} />
     </div>
   );
 }

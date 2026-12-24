@@ -1,20 +1,33 @@
 name: Publish spicygov.ai
 
-# spicygov.ai is built from https://github.com/mikewolfd/spicydash. This repository holds the
-# address, so it runs that repository's build every six hours and publishes the result here.
+# Co-routes https://spicygov.ai/ (built from https://github.com/mikewolfd/spicydash) and
+# https://spicygov.ai/entities/ (built from this repository's standalone /entities/ SPA)
+# inside one atomic GitHub Pages artifact. Runs every six hours, on workflow_dispatch,
+# and whenever /entities/ sources or this workflow change on main.
 #
 # To publish a change in spicydash at once, run this workflow by hand, or push a change to this
 # file. Last such push: 2026-12-24, spicydash pull request 34.
 #
-# To bring back the earlier site, disable this workflow, then run "Deploy SpicyGov" with
-# build_only off.
+# To bring back the earlier full SpicyGov site, disable this workflow, then run
+# "Deploy SpicyGov" with build_only off.
 on:
   schedule:
     - cron: "23 1,7,13,19 * * *"
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [.github/workflows/publish-site.yml]
+    paths:
+      - .github/workflows/publish-site.yml
+      - vite.entities.config.ts
+      - entities/**
+      - components/entities/**
+      - components/site-header.tsx
+      - components/site-header.css
+      - lib/spicyentities-*.ts
+      - lib/exact-parquet.ts
+      - app/globals.css
+      - package.json
+      - package-lock.json
 
 permissions:
   contents: read
@@ -26,5 +39,74 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  site:
-    uses: mikewolfd/spicydash/.github/workflows/site.yml@main
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout spicygov (for /entities/ SPA)
+        uses: actions/checkout@v5
+        with:
+          path: spicygov
+          persist-credentials: false
+
+      - name: Checkout spicydash (for root spicygov.ai site)
+        uses: actions/checkout@v5
+        with:
+          repository: mikewolfd/spicydash
+          ref: main
+          path: spicydash
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            spicydash/package-lock.json
+            spicygov/package-lock.json
+
+      - name: Build spicydash root site
+        working-directory: spicydash
+        run: |
+          npm ci
+          npm run data
+          npm run build
+
+      - name: Build spicygov /entities/ SPA bundle
+        working-directory: spicygov
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build:entities
+
+      - name: Merge /entities/ bundle into GitHub Pages artifact (collision-checked)
+        run: |
+          set -euo pipefail
+          test -f spicydash/dist/index.html
+          test ! -e spicydash/dist/entities
+          test -f spicygov/dist-entities/entities/index.html
+          extra_root="$(find spicygov/dist-entities -mindepth 1 -maxdepth 1 ! -name entities)"
+          if [ -n "$extra_root" ]; then
+            echo "Refusing unexpected files outside dist-entities/entities/: $extra_root" >&2
+            exit 1
+          fi
+          cp -R spicygov/dist-entities/entities spicydash/dist/entities
+          test -f spicydash/dist/entities/index.html
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: spicydash/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

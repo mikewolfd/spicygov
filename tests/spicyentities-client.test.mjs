@@ -40,6 +40,7 @@ async function loadTsxModule(entryPoint) {
 const client = await loadTsModule('lib/spicyentities-client.ts');
 const { EvidenceReceiptList } = await loadTsxModule('components/entities/EvidenceReceiptList.tsx');
 const { EntityDossierView } = await loadTsxModule('components/entities/EntityDossierView.tsx');
+const { EgoNetworkPanel } = await loadTsxModule('components/entities/EgoNetworkPanel.tsx');
 const { SixDegreesView } = await loadTsxModule('components/entities/SixDegreesView.tsx');
 const { PowerDiffView } = await loadTsxModule('components/entities/PowerDiffView.tsx');
 
@@ -1014,4 +1015,536 @@ test('parseEvidenceLocator and EvidenceReceiptList distinguish primary vs derive
     }),
   );
   assert.match(diffHtml, /Weekly Power-Diff/);
+});
+
+test('OWNERSHIP_PARENT_TO_CHILD pins all 7 spicy-regs predicates and restores CMS/EPA/ADV edges into Ownership Tree', async () => {
+  const expected7 = [
+    'parent_of',
+    'cms_direct_owner_of',
+    'cms_indirect_owner_of',
+    'cms_ma_parent_of',
+    'sec_adv_direct_owner_of',
+    'sec_adv_indirect_owner_of',
+    'epa_tri_parent_of',
+  ];
+  assert.equal(client.OWNERSHIP_PARENT_TO_CHILD.size, 7);
+  for (const pred of expected7) {
+    assert.equal(client.OWNERSHIP_PARENT_TO_CHILD.has(pred), true, `Missing ownership predicate ${pred}`);
+  }
+
+  const script = `
+import base64, io, json
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+def write_zstd(t):
+    b = io.BytesIO()
+    pq.write_table(t, b, compression="zstd", compression_level=3, data_page_version="1.0")
+    return base64.b64encode(b.getvalue()).decode("ascii")
+
+orgs = pa.table({
+    "org_id": pa.array([
+        "org:root_co", "org:sub_cms_ind", "org:sub_epa", "org:sub_adv_ind", "org:parent_cms_ma", "org:sub_cms_dir",
+    ], type=pa.string()),
+    "canonical_name": pa.array([
+        "Root Co", "CMS Indirect Sub", "EPA TRI Facility Sub", "SEC ADV Indirect Sub", "CMS MA Parent Corp", "CMS Direct Sub",
+    ], type=pa.string()),
+    "status": pa.array(["active"] * 6, type=pa.string()),
+    "role_or_kind": pa.array(["corporation"] * 6, type=pa.string()),
+    "audience": pa.array(["publishable"] * 6, type=pa.string()),
+})
+
+rels = pa.table({
+    "relationship_key": pa.array(["rk_1", "rk_2", "rk_3", "rk_4", "rk_5"], type=pa.string()),
+    "relationship_type": pa.array([
+        "cms_indirect_owner_of",
+        "epa_tri_parent_of",
+        "sec_adv_indirect_owner_of",
+        "cms_ma_parent_of",
+        "cms_direct_owner_of",
+    ], type=pa.string()),
+    "subject_entity_id": pa.array([
+        "org:root_co",
+        "org:root_co",
+        "org:root_co",
+        "org:parent_cms_ma",
+        "org:root_co",
+    ], type=pa.string()),
+    "object_entity_id": pa.array([
+        "org:sub_cms_ind",
+        "org:sub_epa",
+        "org:sub_adv_ind",
+        "org:root_co",
+        "org:sub_cms_dir",
+    ], type=pa.string()),
+    "role_detail": pa.array([None] * 5, type=pa.string()),
+    "valid_from": pa.array(["2024-01-01"] * 5, type=pa.string()),
+    "valid_through": pa.array([None] * 5, type=pa.string()),
+    "is_current": pa.array([True] * 5, type=pa.bool_()),
+    "assumed_open": pa.array([False] * 5, type=pa.bool_()),
+    "conflict": pa.array([False] * 5, type=pa.bool_()),
+    "asserted_by": pa.array(["cms", "epa-tri", "sec-adv", "cms-ma", "cms"], type=pa.string()),
+    "episode_count": pa.array([3, 1, 2, 4, 2], type=pa.int32()),
+    "date_precision": pa.array(["day", "year", "month", "day", "day"], type=pa.string()),
+    "audience": pa.array(["publishable"] * 5, type=pa.string()),
+})
+
+episodes = pa.table({
+    "relationship_key": pa.array(["rk_1", "rk_2"], type=pa.string()),
+    "asserted_by": pa.array(["cms-pecos", "epa-tri"], type=pa.string()),
+    "episode_ordinal": pa.array([1, 1], type=pa.int32()),
+    "valid_from": pa.array(["2024-01-01", "2024-01-01"], type=pa.string()),
+    "valid_through": pa.array([None, None], type=pa.string()),
+    "end_kind": pa.array(["open_reported", "reporting_year_only"], type=pa.string()),
+    "date_precision": pa.array(["day", "year"], type=pa.string()),
+    "date_basis": pa.array(["filing_effective_date", "reporting_year"], type=pa.string()),
+    "observed_at": pa.array(["2026-12-15", "2026-11-30"], type=pa.string()),
+    "evidence_locator": pa.array(["cms:PECOS-IND-1", "epa:TRI-9910"], type=pa.string()),
+    "audience": pa.array(["publishable", "publishable"], type=pa.string()),
+})
+
+print(json.dumps({
+    "organizations": {"b64": write_zstd(orgs), "rows": orgs.num_rows},
+    "projected_relationships": {"b64": write_zstd(rels), "rows": rels.num_rows},
+    "relationship_episodes": {"b64": write_zstd(episodes), "rows": episodes.num_rows},
+}))
+`;
+  const proc = spawnSync('python3', ['-B', '-c', script], { encoding: 'utf8' });
+  assert.equal(proc.status, 0, proc.stderr);
+  const raw = JSON.parse(proc.stdout);
+  const tables = {};
+  const urlMap = new Map();
+  for (const [name, entry] of Object.entries(raw)) {
+    const buf = Buffer.from(entry.b64, 'base64');
+    const relPath = `releases/seed-v71/${name}.parquet`;
+    const url = `${ORIGIN}/spicyentities/${relPath}`;
+    urlMap.set(url, buf);
+    tables[name] = {
+      audience: 'publishable',
+      rows: entry.rows,
+      bytes: buf.byteLength,
+      partitionKeys: [],
+      parts: [{ partId: 'single', path: relPath, url, sha256: sha256(buf), bytes: buf.byteLength, rows: entry.rows, partitionValues: {} }],
+    };
+  }
+  const manifest = client.parsePublicationV2(
+    buildValidManifest({ tables, derivedTables: undefined }),
+    MANIFEST_URL,
+  );
+  const dossier = await client.loadEntityDossier(manifest, 'org:root_co', {
+    fetchImpl: async url => {
+      const body = urlMap.get(String(url));
+      return body ? new Response(body, { status: 200, headers: { 'Content-Length': String(body.byteLength) } }) : new Response('404', { status: 404 });
+    },
+  });
+
+  // Outgoing parent-to-child edges become subsidiaries; incoming parent-to-child (`cms_ma_parent_of`) becomes a parent!
+  assert.deepEqual(
+    dossier.ownershipTree.parents.map(p => [p.entityId, p.relationshipType]),
+    [['org:parent_cms_ma', 'cms_ma_parent_of']],
+  );
+  const subTypes = new Set(dossier.ownershipTree.subsidiaries.map(s => s.relationshipType));
+  assert.equal(dossier.ownershipTree.subsidiaries.length, 4);
+  for (const t of ['cms_indirect_owner_of', 'epa_tri_parent_of', 'sec_adv_indirect_owner_of', 'cms_direct_owner_of']) {
+    assert.equal(subTypes.has(t), true, `Expected ${t} in ownershipTree.subsidiaries`);
+  }
+  assert.equal(dossier.otherRelationships.length, 0);
+
+  // Verify episode_count, datePrecision, dateBasis, endKind, observedAt hydrated on ownership edges & receipts
+  const cmsInd = dossier.ownershipTree.subsidiaries.find(s => s.relationshipKey === 'rk_1');
+  assert.ok(cmsInd);
+  assert.equal(cmsInd.episodeCount, 3);
+  assert.equal(cmsInd.datePrecision, 'day');
+  assert.equal(cmsInd.dateBasis, 'filing_effective_date');
+  assert.equal(cmsInd.endKind, 'open_reported');
+  assert.equal(cmsInd.observedAt, '2026-12-15');
+  assert.equal(cmsInd.receipts[0].dateBasis, 'filing_effective_date');
+  assert.equal(cmsInd.receipts[0].observedAt, '2026-12-15');
+});
+
+test('CROSSWALK_SYSTEM_META covers all 77 canonical seed-v71 identifier schemes and key fixes', () => {
+  const canonical77 = [
+    'bioguide', 'fjc', 'fec_candidate', 'nppes', 'sam', 'sec', 'ein', 'fec_committee',
+    'lda_registrant', 'lda_client', 'regulations_gov_agency', 'federal_agencies',
+    'federal_register_agency', 'bioguide_previous', 'ballotpedia', 'bonica_rid', 'cspan',
+    'google_entity_id', 'govtrack', 'house_history', 'icpsr', 'lis', 'maplight',
+    'opensecrets', 'pictorial', 'thomas', 'votesmart', 'wikidata', 'wikipedia',
+    'fdic_cert', 'ipeds_system', 'ipeds_unitid', 'ipeds_unitid_previous', 'lei', 'opeid',
+    'ror', 'sec_series', 'wikidata_org', 'lda_lobbyist', 'federal_hierarchy_org',
+    'fpds_agency', 'ecfr_agency', 'opm_subelement', 'lcnaf', 'house_committee',
+    'thomas_committee', 'courtlistener_court', 'pacer_pcl_court', 'fjc_court_label',
+    'sec_person', 'ct_witness_appearance', 'courtlistener_person', 'scdb_justice',
+    'senate_nomination', 'congressional_institution', 'fara_reg', 'ofac_uid',
+    'sam_exclusion_id', 'cms_pac_id', 'cms_ccn', 'npi', 'gleif_ra_entity', 'bic', 'mic',
+    'pudl_ex21_sub', 'sec_crd', 'sec_adv_file', 'dotgov_domain', 'ocd_person',
+    'ocd_organization', 'fcc_frn', 'epa_frs', 'epa_tri_facility', 'cisa_dotgov_org',
+    'epa_tri_org', 'opm_plum_appointee', 'state_charter',
+  ];
+  assert.equal(canonical77.length, 77);
+  for (const scheme of canonical77) {
+    const meta = client.CROSSWALK_SYSTEM_META[scheme];
+    assert.ok(meta && typeof meta.label === 'string' && meta.label.length > 0, `Missing CROSSWALK_SYSTEM_META entry for ${scheme}`);
+  }
+  // Key mismatch fixes specifically verified
+  assert.equal(client.CROSSWALK_SYSTEM_META.fara_reg.label, 'FARA Reg');
+  assert.equal(client.CROSSWALK_SYSTEM_META.ofac_uid.label, 'OFAC SDN UID');
+  assert.equal(client.CROSSWALK_SYSTEM_META.pudl_ex21_sub.label, 'SEC Ex. 21 Sub');
+  assert.equal(client.CROSSWALK_SYSTEM_META.fcc_frn.label, 'FCC FRN');
+  assert.equal(client.CROSSWALK_SYSTEM_META.opm_plum_appointee.label, 'OPM Plum Appointee');
+});
+
+test('dark seed-v71 tables (entity_judgements, entity_lifecycle_events, full entity_labels) load fail-closed and render on EntityDossierView', async () => {
+  const script = `
+import base64, io, json
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+def write_zstd(t):
+    b = io.BytesIO()
+    pq.write_table(t, b, compression="zstd", compression_level=3, data_page_version="1.0")
+    return base64.b64encode(b.getvalue()).decode("ascii")
+
+orgs = pa.table({
+    "org_id": pa.array(["org:target_agency", "org:successor_agency", "org:hidden_internal"], type=pa.string()),
+    "canonical_name": pa.array(["Bureau of Public Energy", "Department of Clean Energy", "Hidden Internal Org"], type=pa.string()),
+    "status": pa.array(["active", "active", "active"], type=pa.string()),
+    "role_or_kind": pa.array(["agency", "agency", "private"], type=pa.string()),
+    "audience": pa.array(["publishable", "publishable", "internal_evidence_only"], type=pa.string()),
+})
+
+identifiers = pa.table({
+    "org_id": pa.array(["org:target_agency", "org:target_agency", "org:target_agency"], type=pa.string()),
+    "entity_kind": pa.array(["organization"] * 3, type=pa.string()),
+    "source_system": pa.array(["sec", "fara_reg", "ofac_uid"], type=pa.string()),
+    "source_identifier": pa.array(["0000999888", "6543", "OFAC-4411"], type=pa.string()),
+    "is_primary": pa.array([True, False, False], type=pa.bool_()),
+    "valid_from": pa.array(["2015-01-01", "2020-06-01", "2022-03-01"], type=pa.string()),
+    "valid_through": pa.array([None, None, None], type=pa.string()),
+    "audience": pa.array(["publishable"] * 3, type=pa.string()),
+})
+
+judgements = pa.table({
+    "judgement_id": pa.array(["jdg-1111111111111111", "jdg-2222222222222222", "jdg-3333333333333333", "jdg-4444444444444444"], type=pa.string()),
+    "entity_kind": pa.array(["organization"] * 4, type=pa.string()),
+    "left_source_system": pa.array(["sec", "sec", "sec", "sec"], type=pa.string()),
+    "left_source_identifier": pa.array(["0000999888"] * 4, type=pa.string()),
+    "right_source_system": pa.array(["fara_reg", "ofac_uid", "ofac_uid", "fara_reg"], type=pa.string()),
+    "right_source_identifier": pa.array(["6543", "OFAC-4411", "OFAC-4411", "6543"], type=pa.string()),
+    "judgement": pa.array(["positive", "positive", "negative", "positive"], type=pa.string()),
+    "evidence_grade": pa.array(["E1", "E3", "E2", "E4"], type=pa.string()),
+    "method_version": pa.array(["anchor:direct@v1", "gleif-crosswalk@v2", "neg-test@v1", "retracted@v1"], type=pa.string()),
+    "actor": pa.array(["pipeline", "pipeline", "reviewer", "reviewer"], type=pa.string()),
+    "created_at": pa.array(["2026-10-01T00:00:00Z"] * 4, type=pa.string()),
+    "retracted_at": pa.array([None, None, None, "2026-11-01T00:00:00Z"], type=pa.string()),
+    "rationale": pa.array([
+        "Direct publisher CIK-FARA registration crosswalk",
+        "Pinned third-party OFAC match",
+        "MUST NOT LEAK negative judgement",
+        "MUST NOT LEAK retracted judgement",
+    ], type=pa.string()),
+    "audience": pa.array(["publishable", "publishable", "publishable", "publishable"], type=pa.string()),
+})
+
+lifecycle = pa.table({
+    "event_id": pa.array(["ev-1", "ev-2", "ev-3"], type=pa.string()),
+    "entity_id": pa.array(["org:target_agency", "org:target_agency", "org:target_agency"], type=pa.string()),
+    "entity_kind": pa.array(["organization"] * 3, type=pa.string()),
+    "event_kind": pa.array(["renamed", "merged", "merged"], type=pa.string()),
+    "effective_on": pa.array(["2018-04-01", "2024-09-15", "2025-01-01"], type=pa.string()),
+    "related_entity_id": pa.array([None, "org:successor_agency", "org:hidden_internal"], type=pa.string()),
+    "evidence": pa.array([
+        "Federal Register rename notice 83 FR 14001",
+        "sec:0000999888-24-000010",
+        "Internal merge check",
+    ], type=pa.string()),
+})
+
+# 10 displayable labels (>8!) + 1 matching_alias that MUST be excluded per P5 D6
+label_names = [f"Historical Alias {i}" for i in range(1, 11)] + ["secret_matching_token"]
+label_kinds = ["former", "dba", "short", "alias", "former", "dba", "alias", "former", "dba", "alias", "matching_alias"]
+labels = pa.table({
+    "entity_id": pa.array(["org:target_agency"] * 11, type=pa.string()),
+    "entity_kind": pa.array(["organization"] * 11, type=pa.string()),
+    "label": pa.array(label_names, type=pa.string()),
+    "label_kind": pa.array(label_kinds, type=pa.string()),
+    "tenure": pa.array([0] * 11, type=pa.int64()),
+    "valid_from": pa.array(["2010-01-01"] * 11, type=pa.string()),
+    "valid_through": pa.array(["2018-03-31", None, None, None, "2019-12-31", None, None, "2020-06-30", None, None, None], type=pa.string()),
+})
+
+print(json.dumps({
+    "organizations": {"b64": write_zstd(orgs), "rows": orgs.num_rows},
+    "entity_identifiers": {"b64": write_zstd(identifiers), "rows": identifiers.num_rows},
+    "entity_judgements": {"b64": write_zstd(judgements), "rows": judgements.num_rows},
+    "entity_lifecycle_events": {"b64": write_zstd(lifecycle), "rows": lifecycle.num_rows},
+    "entity_labels": {"b64": write_zstd(labels), "rows": labels.num_rows},
+}))
+`;
+  const proc = spawnSync('python3', ['-B', '-c', script], { encoding: 'utf8' });
+  assert.equal(proc.status, 0, proc.stderr);
+  const raw = JSON.parse(proc.stdout);
+  const tables = {};
+  const urlMap = new Map();
+  for (const [name, entry] of Object.entries(raw)) {
+    const buf = Buffer.from(entry.b64, 'base64');
+    const relPath = `releases/seed-v71/${name}.parquet`;
+    const url = `${ORIGIN}/spicyentities/${relPath}`;
+    urlMap.set(url, buf);
+    tables[name] = {
+      audience: 'publishable',
+      rows: entry.rows,
+      bytes: buf.byteLength,
+      partitionKeys: [],
+      parts: [{ partId: 'single', path: relPath, url, sha256: sha256(buf), bytes: buf.byteLength, rows: entry.rows, partitionValues: {} }],
+    };
+  }
+  const manifest = client.parsePublicationV2(
+    buildValidManifest({ tables, derivedTables: undefined }),
+    MANIFEST_URL,
+  );
+  const dossier = await client.loadEntityDossier(manifest, 'org:target_agency', {
+    fetchImpl: async url => {
+      const body = urlMap.get(String(url));
+      return body ? new Response(body, { status: 200, headers: { 'Content-Length': String(body.byteLength) } }) : new Response('404', { status: 404 });
+    },
+  });
+
+  // Judgements: ONLY positive, unretracted rows kept; grades attached to crosswalk chips
+  assert.equal(dossier.judgements.length, 2);
+  assert.deepEqual(dossier.judgements.map(j => j.evidenceGrade), ['E1', 'E3']);
+  assert.equal(dossier.judgements.some(j => j.rationale?.includes('MUST NOT LEAK')), false);
+  const faraChip = dossier.crosswalk.find(c => c.system === 'fara_reg');
+  assert.equal(faraChip?.evidenceGrade, 'E1');
+  assert.equal(faraChip?.methodVersion, 'anchor:direct@v1');
+  const ofacChip = dossier.crosswalk.find(c => c.system === 'ofac_uid');
+  assert.equal(ofacChip?.evidenceGrade, 'E3');
+
+  // Lifecycle events: sorted chronologically, internal related entity omitted fail-closed
+  assert.equal(dossier.lifecycleEvents.length, 3);
+  assert.equal(dossier.lifecycleEvents[0].eventKind, 'renamed');
+  assert.equal(dossier.lifecycleEvents[0].effectiveOn, '2018-04-01');
+  assert.equal(dossier.lifecycleEvents[1].relatedEntityId, 'org:successor_agency');
+  assert.equal(dossier.lifecycleEvents[1].relatedEntityName, 'Department of Clean Energy');
+  assert.equal(dossier.lifecycleEvents[1].receipt?.sourceTag, 'SEC EDGAR');
+  assert.equal(dossier.lifecycleEvents[2].relatedEntityId, null); // org:hidden_internal blocked!
+
+  // Labels: ALL 10 displayable labels retained (no 8-chip truncation!), matching_alias excluded!
+  assert.equal(dossier.labels.length, 10);
+  assert.equal(dossier.labels.some(l => l.label === 'secret_matching_token'), false);
+  assert.ok(dossier.labels.some(l => l.label === 'Historical Alias 10' && l.validFrom === '2010-01-01'));
+
+  // SSR render check: judgements badges, lifecycle timeline, all 10 labels with dates, and EgoNetworkPanel!
+  const html = renderToStaticMarkup(
+    React.createElement(EntityDossierView, {
+      manifest: null,
+      manifestError: null,
+      entityId: 'org:target_agency',
+      directory: [],
+      initialDossier: dossier,
+      initialEgoNetwork: {
+        found: true,
+        centerEntityId: 'org:target_agency',
+        centerName: 'Bureau of Public Energy',
+        centerKind: 'organization',
+        totalDirectNeighbors: 2,
+        hubCap: 250,
+        hubNeighborsSkippedForShared: 0,
+        mode: 'strict_links',
+        relationshipFamilies: [],
+        elapsedMs: 1.2,
+        clusters: [
+          {
+            family: 'ownership_control',
+            label: 'Ownership & Control',
+            totalCount: 1,
+            neighbors: [
+              {
+                entityId: 'org:successor_agency',
+                canonicalName: 'Department of Clean Energy',
+                entityKind: 'organization',
+                isTier2Ref: false,
+                relationshipTypes: ['parent_of'],
+                families: ['ownership_control'],
+                direction: 'outgoing',
+                degree: 4,
+                assumedOpenOnly: false,
+              },
+            ],
+          },
+        ],
+        sharedPeers: [
+          {
+            entityId: 'org:peer_corp',
+            canonicalName: 'Grid Oversight Corp',
+            entityKind: 'organization',
+            isTier2Ref: false,
+            sharedCount: 2,
+            adamicAdarScore: 1.5,
+            isDirectNeighbor: false,
+            degree: 3,
+            sharedConnectors: [
+              { entityId: 'org:successor_agency', canonicalName: 'Department of Clean Energy', degree: 4 },
+            ],
+            sharedFamilies: ['ownership_control'],
+          },
+        ],
+      },
+      onNavigateEntity: () => {},
+      onOpenSixDegrees: () => {},
+      onOpenSixDegreesPair: () => {},
+    }),
+  );
+  assert.match(html, /se-grade-badge is-e1/);
+  assert.match(html, /anchor:direct@v1/);
+  assert.match(html, /Direct publisher CIK-FARA registration crosswalk/);
+  assert.match(html, /Lifecycle Timeline/);
+  assert.match(html, /2018-04-01/);
+  assert.match(html, /Department of Clean Energy/);
+  assert.match(html, /Historical Alias 10/);
+  assert.match(html, /2010-01-01 – 2018-03-31/);
+  assert.doesNotMatch(html, /secret_matching_token/);
+  assert.match(html, /Ego Network &amp; Shared Neighbors/);
+  assert.match(html, /Grid Oversight Corp/);
+  assert.match(html, /2 shared/);
+
+  // Standalone EgoNetworkPanel smoke render
+  const egoHtml = renderToStaticMarkup(
+    React.createElement(EgoNetworkPanel, {
+      manifest: null,
+      entityId: 'org:target_agency',
+      includeAssumedOpen: false,
+      initialEgoNetwork: null,
+      onNavigateEntity: () => {},
+    }),
+  );
+  assert.equal(egoHtml, '');
+});
+
+test('sharded v2 searchEntities gracefully loads via bounded HTTP Byte-Range reads even when shards exceed maxParquetBytes', async () => {
+  const script = `
+import base64, io, json
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+def write_zstd(t):
+    b = io.BytesIO()
+    pq.write_table(t, b, compression="zstd", compression_level=3, data_page_version="1.0")
+    return base64.b64encode(b.getvalue()).decode("ascii")
+
+org_shard = pa.table({
+    "source_id": pa.array(["organizations"] * 3, type=pa.string()),
+    "entity_id": pa.array(["org:solar_grid", "org:wind_power", "org:internal_skip"], type=pa.string()),
+    "canonical_name": pa.array(["Solar Grid Holdings", "Wind Power Alliance", "Hidden Private Co"], type=pa.string()),
+    "title": pa.array(["Solar Grid Holdings", "Wind Power Alliance", "Hidden Private Co"], type=pa.string()),
+    "entity_kind": pa.array(["organization"] * 3, type=pa.string()),
+    "audience": pa.array(["publishable", "publishable", "internal_evidence_only"], type=pa.string()),
+})
+
+label_shard = pa.table({
+    "source_id": pa.array(["entity_labels"], type=pa.string()),
+    "entity_id": pa.array(["org:solar_grid"], type=pa.string()),
+    "canonical_name": pa.array(["Solar Grid Holdings"], type=pa.string()),
+    "title": pa.array(["Solar Grid Holdings"], type=pa.string()),
+    "label": pa.array(["SunGrid DBA"], type=pa.string()),
+    "source_identifier": pa.array([None], type=pa.string()),
+    "entity_kind": pa.array(["organization"], type=pa.string()),
+    "audience": pa.array(["publishable"], type=pa.string()),
+})
+
+print(json.dumps({
+    "org": {"b64": write_zstd(org_shard), "rows": org_shard.num_rows},
+    "lbl": {"b64": write_zstd(label_shard), "rows": label_shard.num_rows},
+}))
+`;
+  const proc = spawnSync('python3', ['-B', '-c', script], { encoding: 'utf8' });
+  assert.equal(proc.status, 0, proc.stderr);
+  const parsed = JSON.parse(proc.stdout);
+  const orgBuf = Buffer.from(parsed.org.b64, 'base64');
+  const lblBuf = Buffer.from(parsed.lbl.b64, 'base64');
+
+  const orgPath = 'releases/seed-v71/search_entities/source_id=organizations/shard_bucket=00/part-0.parquet';
+  const lblPath = 'releases/seed-v71/search_entities/source_id=entity_labels/shard_bucket=00/part-0.parquet';
+  const orgUrl = `${ORIGIN}/spicyentities/${orgPath}`;
+  const lblUrl = `${ORIGIN}/spicyentities/${lblPath}`;
+
+  const manifest = client.parsePublicationV2(
+    buildValidManifest({
+      searchEntities: {
+        audience: 'publishable',
+        rows: parsed.org.rows + parsed.lbl.rows,
+        bytes: orgBuf.byteLength + lblBuf.byteLength,
+        partitionKeys: ['source_id', 'shard_bucket'],
+        parts: [
+          {
+            partId: 'source_id=organizations/shard_bucket=00',
+            path: orgPath,
+            url: orgUrl,
+            sha256: sha256(orgBuf),
+            bytes: orgBuf.byteLength,
+            rows: parsed.org.rows,
+            partitionValues: { source_id: 'organizations', shard_bucket: '00' },
+          },
+          {
+            partId: 'source_id=entity_labels/shard_bucket=00',
+            path: lblPath,
+            url: lblUrl,
+            sha256: sha256(lblBuf),
+            bytes: lblBuf.byteLength,
+            rows: parsed.lbl.rows,
+            partitionValues: { source_id: 'entity_labels', shard_bucket: '00' },
+          },
+        ],
+      },
+    }),
+    MANIFEST_URL,
+  );
+
+  const rangeBuffers = new Map([
+    [orgUrl, orgBuf],
+    [lblUrl, lblBuf],
+  ]);
+  let rangeCalls = 0;
+  const rangeFetch = async (url, init) => {
+    assert.equal(init.redirect, 'error');
+    const buf = rangeBuffers.get(String(url));
+    if (!buf) return new Response('not found', { status: 404 });
+    const rangeHdr = init.headers?.Range ?? init.headers?.range;
+    if (rangeHdr) {
+      rangeCalls++;
+      const m = /^bytes=(\d+)-(\d+)$/.exec(rangeHdr);
+      assert.ok(m, `Unexpected Range header ${rangeHdr}`);
+      const start = Number(m[1]);
+      const end = Math.min(buf.byteLength - 1, Number(m[2]));
+      const slice = buf.subarray(start, end + 1);
+      return new Response(slice, {
+        status: 206,
+        headers: {
+          'Content-Length': String(slice.byteLength),
+          'Content-Range': `bytes ${start}-${end}/${buf.byteLength}`,
+        },
+      });
+    }
+    return new Response(buf, { status: 200, headers: { 'Content-Length': String(buf.byteLength) } });
+  };
+
+  // Force maxParquetBytes BELOW shard size so BOTH shards exceed the full-download cap!
+  const directory = await client.loadEntityDirectory(manifest, {
+    fetchImpl: rangeFetch,
+    maxParquetBytes: 512,
+  });
+  assert.ok(rangeCalls > 0, 'Expected bounded HTTP Range requests on oversized search_entities shards');
+  assert.deepEqual(
+    directory.map(d => d.entityId),
+    ['org:solar_grid', 'org:wind_power'],
+  );
+  assert.equal(directory.some(d => d.entityId === 'org:internal_skip'), false);
+
+  // On-demand shard search finds alias match across sharded entity_labels even over Range!
+  const hits = await client.searchEntityShards(manifest, 'SunGrid', {
+    fetchImpl: rangeFetch,
+    maxParquetBytes: 512,
+  });
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].entityId, 'org:solar_grid');
+  assert.equal(hits[0].matchedLabel, 'SunGrid DBA');
 });

@@ -45,9 +45,19 @@ class Conditions(unittest.TestCase):
         self.assertIn('--create --file "$RUNNER_TEMP/pages-standard/artifact.tar" .',retained)
 
     def test_active_workflows_read_no_backend_or_secret_env(self):
-        for name in ('deploy-pages.yml','ci.yml'):
+        for name in ('deploy-pages.yml','ci.yml','publish-site.yml'):
             workflow=(ROOT/'.github/workflows'/name).read_text()
             self.assertNotIn('mikewolfd/spicy-regs',workflow);self.assertNotIn('SPICYGOV_',workflow)
+
+    def test_publish_site_coroutes_spicydash_and_entities_atomically(self):
+        workflow=(ROOT/'.github/workflows/publish-site.yml').read_text()
+        self.assertIn('repository: mikewolfd/spicydash',workflow)
+        self.assertIn('npm run build:entities',workflow)
+        self.assertIn('test ! -e spicydash/dist/entities',workflow)
+        self.assertIn('cp -R spicygov/dist-entities/entities spicydash/dist/entities',workflow)
+        self.assertIn('path: spicydash/dist',workflow)
+        self.assertIn('actions/deploy-pages@v4',workflow)
+        self.assertTrue((ROOT/'vite.entities.config.ts').is_file())
 
     def test_every_workflow_test_path_exists(self):
         for workflow in sorted((ROOT/'.github/workflows').glob('*.yml')):

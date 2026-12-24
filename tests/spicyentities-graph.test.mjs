@@ -328,6 +328,21 @@ print(json.dumps({"nodes": encode(nodes), "topo": encode(topo)}))
   assert.equal(acRes.type, 'nodes-result');
   assert.equal(acRes.hits[0].entityId, 'person:bridge');
 
+  const egoRes = await workerMod.handleWorkerRequest({
+    type: 'ego-network',
+    requestId: 'req-ego',
+    shardKey: 'test:all',
+    options: { entityId: 'org:alpha' },
+  });
+  assert.equal(egoRes.type, 'ego-network-result');
+  assert.equal(egoRes.result.found, true);
+  assert.equal(egoRes.result.totalDirectNeighbors, 1);
+  assert.equal(egoRes.result.clusters[0].family, 'boards_leadership');
+  assert.equal(egoRes.result.sharedPeers.length, 1);
+  assert.equal(egoRes.result.sharedPeers[0].entityId, 'org:omega');
+  assert.equal(egoRes.result.sharedPeers[0].sharedCount, 1);
+  assert.equal(egoRes.result.sharedPeers[0].sharedConnectors[0].entityId, 'person:bridge');
+
   // P1-4: unknown and malformed worker requests return structured error responses instead of hanging
   const unknownRes = await workerMod.handleWorkerRequest({
     type: 'unsupported-op',
@@ -352,6 +367,23 @@ test('deploy/entities-graph worker enforces strict path allowlist, bounded Range
   assert.equal(
     resolveAllowlistedKey('/entities-graph/releases/seed-v71/graph_topology_lobbying_fara.parquet')?.key,
     'releases/seed-v71/graph_topology_lobbying_fara.parquet',
+  );
+  // Real publish_public.py v2 nested graph/ family shard layout + judgements & lifecycle tables
+  assert.equal(
+    resolveAllowlistedKey('/entities-graph/releases/seed-v71/graph/graph_topology_ownership_control.parquet')?.key,
+    'releases/seed-v71/graph/graph_topology_ownership_control.parquet',
+  );
+  assert.equal(
+    resolveAllowlistedKey('/entities-graph/releases/seed-v71/entity_judgements.parquet')?.key,
+    'releases/seed-v71/entity_judgements.parquet',
+  );
+  assert.equal(
+    resolveAllowlistedKey('/entities-graph/releases/seed-v71/entity_lifecycle_events.parquet')?.key,
+    'releases/seed-v71/entity_lifecycle_events.parquet',
+  );
+  assert.equal(
+    resolveAllowlistedKey('/entities-graph/releases/seed-v71/witness_appearance_decisions.parquet')?.key,
+    'releases/seed-v71/witness_appearance_decisions.parquet',
   );
   assert.equal(
     resolveAllowlistedKey('/entities-graph/releases/seed-v71/derived_ultimate_controllers.parquet')?.key,
@@ -618,4 +650,55 @@ test('classifyRelationshipFamily pins all 57 canonical RELATIONSHIP_TYPES with 0
   }
 
   assert.equal(graph.classifyRelationshipFamily('unrecognized_custom_edge'), 'other');
+});
+
+test('extractEgoNetwork builds 1-hop family clusters, ranks 2-hop shared neighbors with hub capping, and never traverses conflicts/cycles', () => {
+  const vocab = ['lobbies_for', 'director_of', 'subsidiary_of'];
+  const nodes = [
+    makeNode(0, 'org:center', 'Center Corp', 4, 5),
+    makeNode(1, 'person:conn_a', 'Connector Alice', 3),
+    makeNode(2, 'person:conn_b', 'Connector Bob', 4),
+    makeNode(3, 'org:megahub', 'Megahub Agency', 600),
+    makeNode(4, 'org:top_peer', 'Top Shared Peer', 4),
+    makeNode(5, 'org:hub_only_peer', 'Hub-Only Peer', 2),
+    makeNode(6, 'org:conflict_nb', 'Conflicted Neighbor', 2),
+    makeNode(7, 'org:assumed_nb', 'Assumed Open Neighbor', 1, 2),
+  ];
+  const edges = [
+    // Valid 1-hop edges from center
+    { edge_idx: 0, src_idx: 1, dst_idx: 0, rel_type_id: 1, flags: STRICT }, // Alice director_of Center
+    { edge_idx: 1, src_idx: 2, dst_idx: 0, rel_type_id: 0, flags: STRICT }, // Bob lobbies_for Center
+    { edge_idx: 2, src_idx: 0, dst_idx: 3, rel_type_id: 0, flags: STRICT }, // Center -> Megahub (deg 600)
+    // Shared connections to Top Shared Peer via BOTH Alice and Bob (sharedCount = 2)
+    { edge_idx: 3, src_idx: 1, dst_idx: 4, rel_type_id: 1, flags: STRICT },
+    { edge_idx: 4, src_idx: 2, dst_idx: 4, rel_type_id: 0, flags: STRICT },
+    // Peer reachable ONLY via Megahub (must be skipped at hubCap = 250)
+    { edge_idx: 5, src_idx: 3, dst_idx: 5, rel_type_id: 0, flags: STRICT },
+    // Conflict & assumed_open edges
+    { edge_idx: 6, src_idx: 0, dst_idx: 6, rel_type_id: 2, flags: SOURCE_CONFLICT },
+    { edge_idx: 7, src_idx: 7, dst_idx: 0, rel_type_id: 1, flags: ASSUMED_OPEN },
+  ];
+
+  const csr = graph.buildCsrGraph(nodes, edges, vocab);
+  const strictEgo = graph.extractEgoNetwork(csr, { entityId: 'org:center' });
+
+  assert.equal(strictEgo.found, true);
+  assert.equal(strictEgo.totalDirectNeighbors, 3); // Alice, Bob, Megahub (conflict & assumed_open excluded!)
+  assert.equal(strictEgo.hubNeighborsSkippedForShared, 1); // Megahub skipped for 2-hop shared peers
+  assert.equal(strictEgo.clusters.some(c => c.neighbors.some(n => n.entityId === 'org:conflict_nb')), false);
+  assert.equal(strictEgo.clusters.some(c => c.neighbors.some(n => n.entityId === 'org:assumed_nb')), false);
+
+  assert.equal(strictEgo.sharedPeers.length, 1);
+  assert.equal(strictEgo.sharedPeers[0].entityId, 'org:top_peer');
+  assert.equal(strictEgo.sharedPeers[0].sharedCount, 2);
+  assert.deepEqual(
+    strictEgo.sharedPeers[0].sharedConnectors.map(c => c.entityId),
+    ['person:conn_a', 'person:conn_b'],
+  );
+
+  // Opt-in assumed_open includes org:assumed_nb while still excluding org:conflict_nb!
+  const openEgo = graph.extractEgoNetwork(csr, { entityId: 'org:center', includeAssumedOpen: true });
+  assert.equal(openEgo.totalDirectNeighbors, 4);
+  assert.equal(openEgo.clusters.some(c => c.neighbors.some(n => n.entityId === 'org:assumed_nb' && n.assumedOpenOnly)), true);
+  assert.equal(openEgo.clusters.some(c => c.neighbors.some(n => n.entityId === 'org:conflict_nb')), false);
 });

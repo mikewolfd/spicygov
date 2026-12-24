@@ -14,9 +14,12 @@ import {
 } from './spicyentities-client';
 import {
   buildCsrGraph,
+  extractEgoNetwork,
   findShortestPaths,
   searchCsrNodes,
   type CsrGraphIndex,
+  type EgoNetworkOptions,
+  type EgoNetworkResult,
   type GraphNodeRow,
   type GraphTopologyRow,
   type NodeSearchHit,
@@ -47,6 +50,12 @@ export type EntitiesWorkerRequest =
       options: SixDegreesOptions;
     }
   | {
+      type: 'ego-network';
+      requestId: string;
+      shardKey: string;
+      options: EgoNetworkOptions;
+    }
+  | {
       type: 'search-nodes';
       requestId: string;
       shardKey: string;
@@ -73,6 +82,12 @@ export type EntitiesWorkerResponse =
       requestId: string;
       shardKey: string;
       result: SixDegreesSearchResult;
+    }
+  | {
+      type: 'ego-network-result';
+      requestId: string;
+      shardKey: string;
+      result: EgoNetworkResult;
     }
   | {
       type: 'nodes-result';
@@ -165,6 +180,19 @@ export async function handleWorkerRequest(
         const result = findShortestPaths(graph, request.options);
         return {
           type: 'paths-result',
+          requestId,
+          shardKey: request.shardKey,
+          result,
+        };
+      }
+      case 'ego-network': {
+        const graph = loadedShards.get(request.shardKey);
+        if (!graph) {
+          throw new Error(`Graph shard "${request.shardKey}" is not loaded.`);
+        }
+        const result = extractEgoNetwork(graph, request.options);
+        return {
+          type: 'ego-network-result',
           requestId,
           shardKey: request.shardKey,
           result,

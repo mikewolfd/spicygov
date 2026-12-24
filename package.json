@@ -18,6 +18,7 @@
     "check:catalog": "node scripts/catalog-public-validation.mjs public",
     "coverage:consume": "node scripts/consume-coverage-release.mjs",
     "build:ui": "node scripts/build-ui.mjs",
+    "build:entities": "VITE_ENTITIES_COROUTE=1 vite build --config vite.entities.config.ts",
     "build:assets": "node scripts/build-reader.mjs && tsc --noEmit && vite build && node scripts/prerender-home.mjs"
   },
   "dependencies": {

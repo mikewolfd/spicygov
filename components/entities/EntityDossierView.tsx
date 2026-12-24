@@ -4,25 +4,34 @@ import {
   ArrowRight,
   ArrowUpRight,
   Building2,
+  ChevronDown,
+  ChevronRight,
+  Clock,
   GitBranch,
   Landmark,
   Network,
   Scale,
   Search,
   ShieldAlert,
+  ShieldCheck,
   User,
 } from 'lucide-react';
 import {
+  EVIDENCE_GRADE_META,
   isValidEntityId,
   loadEntityDossier,
+  searchEntityShards,
   type ControlStatus,
   type DirectoryEntityItem,
   type DossierOwnershipEdge,
   type DossierRelationship,
   type EntityDossier,
+  type EvidenceGrade,
   type PublicationV2Manifest,
 } from '../../lib/spicyentities-client';
+import type { EgoNetworkResult } from '../../lib/spicyentities-graph';
 import { EvidenceReceiptList } from './EvidenceReceiptList';
+import { EgoNetworkPanel } from './EgoNetworkPanel';
 
 export interface EntityDossierViewProps {
   manifest: PublicationV2Manifest | null;
@@ -30,8 +39,10 @@ export interface EntityDossierViewProps {
   entityId: string;
   directory: readonly DirectoryEntityItem[];
   initialDossier?: EntityDossier | null;
+  initialEgoNetwork?: EgoNetworkResult | null;
   onNavigateEntity: (entityId: string) => void;
   onOpenSixDegrees: (srcEntityId: string) => void;
+  onOpenSixDegreesPair?: (srcEntityId: string, dstEntityId: string) => void;
 }
 
 const CONTROL_STATUS_LABELS: Record<ControlStatus, { label: string; detail: string }> = {
@@ -62,7 +73,59 @@ function formatRelLabel(relType: string): string {
     .replace(/\bgleif\b/gi, 'GLEIF')
     .replace(/\bofac\b/gi, 'OFAC')
     .replace(/\bsam\b/gi, 'SAM')
+    .replace(/\bepa\b/gi, 'EPA')
     .replace(/^./, c => c.toUpperCase());
+}
+
+function formatEpisodeMetaParts(item: {
+  episodeCount?: number | null;
+  datePrecision?: string | null;
+  dateBasis?: string | null;
+  endKind?: string | null;
+  observedAt?: string | null;
+}): string[] {
+  const parts: string[] = [];
+  if (item.episodeCount != null && item.episodeCount > 0) {
+    parts.push(`${item.episodeCount} ${item.episodeCount === 1 ? 'episode' : 'episodes'}`);
+  }
+  if (item.datePrecision) parts.push(`precision: ${item.datePrecision}`);
+  if (item.dateBasis) parts.push(`basis: ${item.dateBasis.replace(/_/g, ' ')}`);
+  if (item.endKind) parts.push(`end: ${item.endKind.replace(/_/g, ' ')}`);
+  if (item.observedAt) parts.push(`observed ${item.observedAt}`);
+  return parts;
+}
+
+function formatLabelKind(kind: string | null): string {
+  if (!kind) return 'Alias';
+  const low = kind.toLowerCase();
+  if (low === 'dba') return 'DBA';
+  if (low === 'former') return 'Former';
+  if (low === 'short') return 'Short';
+  if (low === 'canonical') return 'Canonical';
+  return low.charAt(0).toUpperCase() + low.slice(1).replace(/_/g, ' ');
+}
+
+function GradeBadge({
+  grade,
+  methodVersion,
+  rationale,
+}: {
+  grade: EvidenceGrade;
+  methodVersion?: string | null;
+  rationale?: string | null;
+}) {
+  const meta = EVIDENCE_GRADE_META[grade];
+  const titleParts = [`${grade} (${meta.shortLabel})`];
+  if (methodVersion) titleParts.push(`Method: ${methodVersion}`);
+  if (rationale) titleParts.push(rationale);
+  return (
+    <span
+      className={`se-grade-badge is-${grade.toLowerCase()}`}
+      title={titleParts.join(' · ')}
+    >
+      {grade}
+    </span>
+  );
 }
 
 function formatDateSpan(from: string | null, through: string | null, isCurrent: boolean): string {
@@ -117,6 +180,7 @@ function OwnershipEdgeCard({
   edge: DossierOwnershipEdge;
   onNavigateEntity: (id: string) => void;
 }) {
+  const epParts = formatEpisodeMetaParts(edge);
   return (
     <li className={`se-edge-card${edge.conflict ? ' is-conflict' : ''}`}>
       <div className="se-edge-top">
@@ -143,6 +207,11 @@ function OwnershipEdgeCard({
         <code>{edge.entityId}</code>
         <span aria-hidden="true">·</span>
         <span>{formatDateSpan(edge.validFrom, edge.validThrough, edge.isCurrent)}</span>
+        {epParts.map(part => (
+          <span key={part} className="se-episode-pill">
+            {part}
+          </span>
+        ))}
       </div>
       <EvidenceReceiptList receipts={edge.receipts} basis="primary" />
     </li>
@@ -231,6 +300,11 @@ function RelationshipSection({
                     <span>Source: {rel.assertedBy}</span>
                   </>
                 )}
+                {formatEpisodeMetaParts(rel).map(part => (
+                  <span key={part} className="se-episode-pill">
+                    {part}
+                  </span>
+                ))}
               </div>
               <EvidenceReceiptList receipts={rel.receipts} basis="primary" />
             </li>
@@ -247,8 +321,10 @@ export function EntityDossierView({
   entityId,
   directory,
   initialDossier = null,
+  initialEgoNetwork = null,
   onNavigateEntity,
   onOpenSixDegrees,
+  onOpenSixDegreesPair,
 }: EntityDossierViewProps) {
   const [searchDraft, setSearchDraft] = useState(entityId);
   const [includeAssumedOpen, setIncludeAssumedOpen] = useState(false);
@@ -256,12 +332,14 @@ export function EntityDossierView({
   const [dossier, setDossier] = useState<EntityDossier | null>(initialDossier);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [shardSuggestions, setShardSuggestions] = useState<DirectoryEntityItem[]>([]);
+  const [judgementsOpen, setJudgementsOpen] = useState(false);
 
   useEffect(() => {
     setSearchDraft(entityId);
   }, [entityId]);
 
-  const suggestions = useMemo(() => {
+  const localSuggestions = useMemo(() => {
     const q = searchDraft.trim().toLowerCase();
     if (!q || q === entityId.toLowerCase()) return [];
     const hits: DirectoryEntityItem[] = [];
@@ -276,6 +354,43 @@ export function EntityDossierView({
     }
     return hits;
   }, [directory, searchDraft, entityId]);
+
+  // Bounded on-demand shard lookup when local directory returns few hits on sharded v2 releases.
+  useEffect(() => {
+    const q = searchDraft.trim();
+    if (!manifest?.searchEntities || q.length < 3 || q.toLowerCase() === entityId.toLowerCase() || localSuggestions.length >= 6) {
+      setShardSuggestions([]);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      searchEntityShards(manifest, q, { signal: controller.signal, limit: 8 })
+        .then(hits => {
+          if (!controller.signal.aborted) setShardSuggestions(hits);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setShardSuggestions([]);
+        });
+    }, 240);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [manifest, searchDraft, entityId, localSuggestions.length]);
+
+  const suggestions = useMemo(() => {
+    if (shardSuggestions.length === 0) return localSuggestions;
+    const seen = new Set(localSuggestions.map(s => s.entityId));
+    const merged = [...localSuggestions];
+    for (const hit of shardSuggestions) {
+      if (!seen.has(hit.entityId)) {
+        seen.add(hit.entityId);
+        merged.push(hit);
+      }
+      if (merged.length >= 10) break;
+    }
+    return merged;
+  }, [localSuggestions, shardSuggestions]);
 
   useEffect(() => {
     if (!entityId) {
@@ -501,14 +616,30 @@ export function EntityDossierView({
               </div>
 
               {dossier.labels.length > 0 && (
-                <div className="se-aka-row">
-                  <span className="se-aka-label">Also known as:</span>
-                  {dossier.labels.slice(0, 8).map(item => (
-                    <span key={item.label} className="se-aka-chip">
-                      {item.label}
-                      {item.kind ? <small> ({item.kind})</small> : null}
-                    </span>
-                  ))}
+                <div className="se-aka-block">
+                  <span className="se-aka-label">
+                    Names, DBAs &amp; Former Names ({dossier.labels.length})
+                  </span>
+                  <ul className="se-aka-list">
+                    {dossier.labels.map((item, idx) => (
+                      <li
+                        key={`${item.kind ?? 'alias'}-${item.label}-${item.tenure ?? idx}-${item.validFrom ?? ''}`}
+                        className="se-aka-chip"
+                      >
+                        <span className="se-aka-kind">{formatLabelKind(item.kind)}</span>
+                        <span className="se-aka-name">{item.label}</span>
+                        {(item.validFrom || item.validThrough) && (
+                          <span className="se-aka-dates">
+                            {item.validFrom && item.validThrough
+                              ? `${item.validFrom} – ${item.validThrough}`
+                              : item.validFrom
+                                ? `${item.validFrom} – present`
+                                : `through ${item.validThrough}`}
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
             </div>
@@ -526,7 +657,9 @@ export function EntityDossierView({
 
             {dossier.crosswalk.length > 0 && (
               <div className="se-crosswalk-wrap">
-                <span className="se-crosswalk-heading">Crosswalk identifiers</span>
+                <span className="se-crosswalk-heading">
+                  Crosswalk identifiers ({dossier.crosswalk.length})
+                </span>
                 <ul className="se-crosswalk-grid">
                   {dossier.crosswalk.map(chip => (
                     <li key={`${chip.system}-${chip.value}`}>
@@ -539,17 +672,75 @@ export function EntityDossierView({
                         >
                           <span className="se-cw-label">{chip.label}</span>
                           <code>{chip.value}</code>
+                          {chip.evidenceGrade && (
+                            <GradeBadge
+                              grade={chip.evidenceGrade}
+                              methodVersion={chip.methodVersion}
+                              rationale={chip.rationale}
+                            />
+                          )}
                           {chip.href.startsWith('http') && <ArrowUpRight size={12} aria-hidden="true" />}
                         </a>
                       ) : (
                         <span className="se-crosswalk-chip">
                           <span className="se-cw-label">{chip.label}</span>
                           <code>{chip.value}</code>
+                          {chip.evidenceGrade && (
+                            <GradeBadge
+                              grade={chip.evidenceGrade}
+                              methodVersion={chip.methodVersion}
+                              rationale={chip.rationale}
+                            />
+                          )}
                         </span>
                       )}
                     </li>
                   ))}
                 </ul>
+
+                {dossier.judgements && dossier.judgements.length > 0 && (
+                  <div className="se-judgements-wrap">
+                    <button
+                      type="button"
+                      className="se-receipts-toggle"
+                      aria-expanded={judgementsOpen}
+                      onClick={() => setJudgementsOpen(v => !v)}
+                    >
+                      {judgementsOpen ? (
+                        <ChevronDown size={14} aria-hidden="true" />
+                      ) : (
+                        <ChevronRight size={14} aria-hidden="true" />
+                      )}
+                      <ShieldCheck size={13} aria-hidden="true" />
+                      <span>
+                        Crosswalk provenance &amp; merge judgements ({dossier.judgements.length})
+                      </span>
+                    </button>
+                    <ul className={`se-judgements-list${judgementsOpen ? '' : ' is-preview'}`}>
+                      {(judgementsOpen ? dossier.judgements : dossier.judgements.slice(0, 3)).map(j => (
+                        <li key={j.judgementId} className="se-judgement-item">
+                          <div className="se-judgement-top">
+                            <GradeBadge
+                              grade={j.evidenceGrade}
+                              methodVersion={j.methodVersion}
+                              rationale={j.rationale}
+                            />
+                            <span className="se-judgement-standing">
+                              {EVIDENCE_GRADE_META[j.evidenceGrade].shortLabel}
+                            </span>
+                            <code className="se-judgement-method">{j.methodVersion}</code>
+                            <span className="se-judgement-pair">
+                              <code>{j.leftSourceSystem}:{j.leftSourceIdentifier}</code>
+                              {' ↔ '}
+                              <code>{j.rightSourceSystem}:{j.rightSourceIdentifier}</code>
+                            </span>
+                          </div>
+                          {j.rationale && <p className="se-judgement-rationale">{j.rationale}</p>}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             )}
           </header>
@@ -809,6 +1000,65 @@ export function EntityDossierView({
               onNavigateEntity={onNavigateEntity}
             />
           )}
+
+          {/* Entity Lifecycle & Succession Timeline (`entity_lifecycle_events` / `government_unit_events`) */}
+          {dossier.lifecycleEvents && dossier.lifecycleEvents.length > 0 && (
+            <section className="se-section" aria-labelledby="se-lifecycle-heading">
+              <header className="se-section-head">
+                <div>
+                  <p className="sg-eyebrow">Succession, Renames &amp; Status History</p>
+                  <h2 id="se-lifecycle-heading">Lifecycle Timeline</h2>
+                </div>
+                <span className="se-count-pill">{dossier.lifecycleEvents.length}</span>
+              </header>
+              <ol className="se-timeline">
+                {dossier.lifecycleEvents.map(ev => (
+                  <li key={ev.eventId} className="se-timeline-item">
+                    <div className="se-timeline-date">
+                      <Clock size={12} aria-hidden="true" />
+                      <span>{ev.effectiveOn ?? 'Date unrecorded'}</span>
+                    </div>
+                    <div className="se-timeline-body">
+                      <div className="se-timeline-top">
+                        <span className="se-lifecycle-pill">{formatRelLabel(ev.eventKind)}</span>
+                        {ev.relatedEntityId && (
+                          <span className="se-timeline-related">
+                            <ArrowRight size={13} aria-hidden="true" />
+                            <a
+                              href={`/entities/?id=${encodeURIComponent(ev.relatedEntityId)}`}
+                              className="se-entity-link"
+                              onClick={e => {
+                                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                                e.preventDefault();
+                                onNavigateEntity(ev.relatedEntityId!);
+                              }}
+                            >
+                              {ev.relatedEntityName ?? ev.relatedEntityId}
+                            </a>
+                            <code>{ev.relatedEntityId}</code>
+                          </span>
+                        )}
+                      </div>
+                      {ev.evidence && !ev.receipt && (
+                        <p className="se-timeline-evidence">{ev.evidence}</p>
+                      )}
+                      {ev.receipt && <EvidenceReceiptList receipts={[ev.receipt]} basis="primary" />}
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+
+          {/* Ego Network & Shared Neighbors Lookup (CSR Web Worker) */}
+          <EgoNetworkPanel
+            manifest={manifest}
+            entityId={dossier.resolvedEntityId}
+            includeAssumedOpen={includeAssumedOpen}
+            initialEgoNetwork={initialEgoNetwork}
+            onNavigateEntity={onNavigateEntity}
+            onOpenSixDegreesPair={onOpenSixDegreesPair}
+          />
 
           {/* Consolidated Primary-Source Citations */}
           <section className="sg-card se-provenance-footer">

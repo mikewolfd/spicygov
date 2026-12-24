@@ -32,10 +32,13 @@ const ALLOWLISTED_PUBLISHABLE_TABLES = new Set([
   "entity_redirects",
   "entity_identifiers",
   "entity_labels",
+  "entity_judgements",
+  "entity_lifecycle_events",
   "organization_crosswalk",
   "person_crosswalk",
   "projected_relationships",
   "relationship_episodes",
+  "witness_appearance_decisions",
   "search_entities",
 ]);
 
@@ -120,6 +123,15 @@ export function resolveAllowlistedKey(rawPath) {
         if (ALLOWLISTED_PUBLISHABLE_TABLES.has(tableName)) {
           return { key, contentType: "application/vnd.apache.parquet" };
         }
+      }
+      return null;
+    }
+
+    // Real publish_public.py v2 family CSR shard layout: releases/<release>/graph/graph_topology_<family>.parquet
+    if (segments.length === 4 && segments[2] === "graph") {
+      const famMatch = /^graph_topology_([a-z_]+)\.parquet$/.exec(segments[3]);
+      if (famMatch && ALLOWLISTED_FAMILIES.has(famMatch[1])) {
+        return { key, contentType: "application/vnd.apache.parquet" };
       }
       return null;
     }

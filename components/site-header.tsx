@@ -21,17 +21,28 @@ const navItems: NavItem[] = [
   { id: 'mcp', label: 'MCP', href: '/mcp/', hint: 'Connect your AI' },
 ];
 
+const corouteNavItems: NavItem[] = [
+  { id: 'explore', label: 'Dashboards', href: '/#/dashboards', hint: 'Civic dashboards' },
+  { id: 'topics', label: 'Topics', href: '/#/topics', hint: 'Policy briefings' },
+  { id: 'sources', label: 'Activity', href: '/#/activity', hint: 'Recent filings & votes' },
+  { id: 'search', label: 'Search', href: '/#/search', hint: 'Members, bills, rules' },
+  { id: 'entities', label: 'Entities', href: '/entities/', hint: 'Dossiers, paths & diffs' },
+];
+
 export function SiteHeader({
   active,
   rightSlot,
   onSamePageClick,
   fullBleed = false,
+  corouteMode = false,
 }: {
   active: NavPageId;
   rightSlot?: ReactNode;
   onSamePageClick?: (id: NavPageId) => void;
   fullBleed?: boolean;
+  corouteMode?: boolean;
 }) {
+  const activeNavItems = corouteMode ? corouteNavItems : navItems;
   const [open, setOpen] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
 
@@ -63,8 +74,9 @@ export function SiteHeader({
     }
   }
 
-  const shortcut =
-    active === 'home'
+  const shortcut = corouteMode
+    ? { label: 'Home', href: '/' }
+    : active === 'home'
       ? { label: 'Search', href: '/search/' }
       : active === 'explore'
         ? undefined
@@ -82,7 +94,7 @@ export function SiteHeader({
         </a>
 
         <nav className="sg-nav" aria-label="Main">
-          {navItems.map(item => (
+          {activeNavItems.map(item => (
             <a
               key={item.id}
               href={item.href}
@@ -92,6 +104,16 @@ export function SiteHeader({
               {item.label}
             </a>
           ))}
+          {corouteMode && (
+            <a
+              href="https://ddk.spicygov.ai/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="sg-ext"
+            >
+              Catalog <ArrowUpRight size={14} aria-hidden="true" />
+            </a>
+          )}
           <a
             href="https://docs.spicygov.ai"
             target="_blank"
@@ -148,7 +170,7 @@ export function SiteHeader({
           </button>
         </div>
         <nav className="sg-menu-links" aria-label="Mobile navigation">
-          {navItems.map(item => (
+          {activeNavItems.map(item => (
             <a
               key={item.id}
               href={item.href}
@@ -160,6 +182,19 @@ export function SiteHeader({
             </a>
           ))}
           <div className="sg-menu-sep" role="separator" />
+          {corouteMode && (
+            <a
+              href="https://ddk.spicygov.ai/"
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setOpen(false)}
+            >
+              <span className="sg-menu-label">
+                Data catalog <ArrowUpRight size={15} aria-hidden="true" />
+              </span>
+              <span className="sg-menu-hint">ddk.spicygov.ai</span>
+            </a>
+          )}
           <a
             href="https://docs.spicygov.ai"
             target="_blank"
@@ -177,12 +212,19 @@ export function SiteHeader({
   );
 }
 
-export function SiteFooter({ fullBleed = false }: { fullBleed?: boolean }) {
+export function SiteFooter({
+  fullBleed = false,
+  corouteMode = false,
+}: {
+  fullBleed?: boolean;
+  corouteMode?: boolean;
+}) {
+  const footerItems = corouteMode ? corouteNavItems : navItems;
   return (
     <footer className={`sg-footer${fullBleed ? ' is-full' : ''}`}>
       <div className="sg-footer-inner">
         <nav className="sg-footer-nav" aria-label="Footer navigation">
-          {navItems.map(item => (
+          {footerItems.map(item => (
             <a key={item.id} href={item.href}>
               {item.label}
             </a>
@@ -190,9 +232,19 @@ export function SiteFooter({ fullBleed = false }: { fullBleed?: boolean }) {
           <a href="https://docs.spicygov.ai" target="_blank" rel="noopener noreferrer">
             Data docs <ArrowUpRight size={13} aria-hidden="true" />
           </a>
-          <a href="/LICENSE.txt">License</a>
-          <a href="/NOTICE.txt">Notice</a>
-          <a href="/third-party-licenses.md">Third-party notices</a>
+          {corouteMode ? (
+            <>
+              <a href="/entities/LICENSE.txt">License</a>
+              <a href="/entities/NOTICE.txt">Notice</a>
+              <a href="/entities/third-party-licenses.md">Third-party notices</a>
+            </>
+          ) : (
+            <>
+              <a href="/LICENSE.txt">License</a>
+              <a href="/NOTICE.txt">Notice</a>
+              <a href="/third-party-licenses.md">Third-party notices</a>
+            </>
+          )}
           <a
             href="https://github.com/mikewolfd/spicygov/blob/main/BRAND.md"
             target="_blank"

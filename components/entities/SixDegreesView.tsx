@@ -12,6 +12,7 @@ import {
   isValidEntityId,
   loadCsrGraphShard,
   loadEdgeReceipts,
+  searchEntityShards,
   type DirectoryEntityItem,
   type EvidenceReceipt,
   type PublicationV2Manifest,
@@ -58,6 +59,7 @@ function EntityPicker({
   value,
   placeholder,
   directory,
+  manifest,
   onChange,
 }: {
   id: string;
@@ -65,11 +67,13 @@ function EntityPicker({
   value: string;
   placeholder: string;
   directory: readonly DirectoryEntityItem[];
+  manifest: PublicationV2Manifest | null;
   onChange: (next: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [shardHits, setShardHits] = useState<DirectoryEntityItem[]>([]);
 
-  const hits = useMemo(() => {
+  const localHits = useMemo(() => {
     const q = value.trim().toLowerCase();
     if (!q) return directory.slice(0, 6);
     const out: DirectoryEntityItem[] = [];
@@ -84,6 +88,42 @@ function EntityPicker({
     }
     return out;
   }, [directory, value]);
+
+  useEffect(() => {
+    const q = value.trim();
+    if (!open || !manifest?.searchEntities || q.length < 3 || localHits.length >= 6) {
+      setShardHits([]);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      searchEntityShards(manifest, q, { signal: controller.signal, limit: 8 })
+        .then(res => {
+          if (!controller.signal.aborted) setShardHits(res);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setShardHits([]);
+        });
+    }, 240);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [open, manifest, value, localHits.length]);
+
+  const hits = useMemo(() => {
+    if (shardHits.length === 0) return localHits;
+    const seen = new Set(localHits.map(h => h.entityId));
+    const merged = [...localHits];
+    for (const h of shardHits) {
+      if (!seen.has(h.entityId)) {
+        seen.add(h.entityId);
+        merged.push(h);
+      }
+      if (merged.length >= 10) break;
+    }
+    return merged;
+  }, [localHits, shardHits]);
 
   return (
     <div className="se-picker">
@@ -485,6 +525,7 @@ export function SixDegreesView({
             value={srcInput}
             placeholder="Start typing a name or paste org:..., person:..."
             directory={directory}
+            manifest={manifest}
             onChange={setSrcInput}
           />
           <button
@@ -501,6 +542,7 @@ export function SixDegreesView({
             value={dstInput}
             placeholder="Start typing a name or paste org:..., person:..."
             directory={directory}
+            manifest={manifest}
             onChange={setDstInput}
           />
         </div>

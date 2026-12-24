@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-entities/
 public/parquet-worker.js
 *.tsbuildinfo
 .env
