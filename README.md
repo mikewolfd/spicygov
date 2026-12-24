@@ -354,3 +354,11 @@ stored size/mtime custody for every reused original, and rehashes only the liste
 cohort. The report separately counts reread and inherited objects. Missing or
 changed custody requires a renewed audit. Literal publisher dates retain their
 actual year, including dates before 1994.
+
+## License
+
+The original viewer code is licensed under [Apache 2.0](LICENSE).
+See [the brand policy](BRAND.md) for the SpicyGov name and logo. The bundled
+[shadcn stylesheet](vendor/shadcn-tailwind-4.13.0.css) retains its
+[MIT notice](vendor/shadcn-tailwind-4.13.0.LICENSE.md). Published records,
+datasets and third-party assets retain their own terms.

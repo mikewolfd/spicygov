@@ -5,6 +5,7 @@ import {
 } from './catalog';
 import {forwardLinks, validConnection, type Connection, type Navigation} from './navigation';
 import {matchesFilters, validateFilterValue} from './filter-values';
+import {organizationSections, organizations} from './organization-profiles';
 import {profileRoute, type ProfileRoute} from './profile-keys';
 import type {ProfileSection} from './profile-types';
 import {bindLookupMembers} from './record-lookup';
@@ -37,6 +38,13 @@ const reverseLabels: Record<string,string> = {
   law_section_parent: 'Sections under this section',
 };
 const previewFields: Record<string,string[]> = {
+  spicyentities_relationships: ['relationship_type','subject_system','subject_identifier','object_entity_id','role_detail','valid_from','valid_through'],
+  spicyentities_labels: ['entity_kind','label_kind','label','valid_from','valid_through','tenure'],
+  spicyentities_redirects: ['superseded_id','entity_kind','current_id','reason','since'],
+  spicyentities_identifiers: ['entity_kind','source_system','source_identifier','is_primary','valid_from','valid_through'],
+  usaspending_transactions: ['award_key','recipient_name','recipient_uei','action_date','federal_action_obligation'],
+  irs990_filings: ['organization_name','tax_period','return_type'],
+  irs990_grants: ['ein','recipient_ein','recipient_name','purpose'],
   agenda_item_proceedings: ['rin','evidence_date','evidence_id'],
   lifecycle_events: ['stage','event_date','document_id'],
   rule_targets: ['docket_id','cfr_ref','cfr_title','cfr_part','rin','evidence_id'],
@@ -108,6 +116,7 @@ export function profileSections(collection: Collection, route: ProfileRoute, row
   }
   if (!row || profileRoute(source, route.filters).kind !== 'profile' ||
       !matchesFilters(row, route.filters, source.columns)) return [];
+  if (source.id === organizations) return organizationSections(byId, row);
   const sections: Section[] = [];
   // Join order determines field pairing. The entire declared key must participate.
   const key = new Set(route.filters.map(f => f.column));

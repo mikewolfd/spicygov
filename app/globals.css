@@ -333,6 +333,7 @@ h1 {
 }
 .table-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 20px;
   color: #5d6b5f;
