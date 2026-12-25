@@ -25,8 +25,26 @@ export const FLAG_IS_LINK = 32; // bit 5 (bit 0 & !bit 4)
 export const FLAG_IS_STRICT_LINK = 64; // bit 6 (bit 5 & !bit 1)
 export const FLAG_RESERVED_BIT7 = 128; // bit 7 — forbidden/invalid
 
+export const CONFLICT_MASK =
+  FLAG_SOURCE_CONFLICT | FLAG_CYCLE_QUARANTINED | FLAG_CONFLICT;
+
 export const HARD_NEVER_TRAVERSE_MASK =
   FLAG_SOURCE_CONFLICT | FLAG_CYCLE_QUARANTINED | FLAG_CONFLICT | FLAG_RESERVED_BIT7;
+
+export const HUB_CLASSES = [
+  'none',
+  'daf_conduit',
+  'gov_chamber',
+  'registered_agent',
+  'fund_custodian',
+] as const;
+
+export const CONDUIT_HUB_CLASSES = [
+  'daf_conduit',
+  'gov_chamber',
+  'registered_agent',
+  'fund_custodian',
+] as const;
 
 export const MAX_GRAPH_RAM_BYTES = 20 * 1024 * 1024; // 20 MiB browser shard RAM ceiling
 export const DEFAULT_TIER1_HUB_CAP = 250;
@@ -66,7 +84,7 @@ export const RELATIONSHIP_FAMILIES: readonly RelationshipFamilyMeta[] = [
     id: 'ownership_control',
     label: 'Ownership & Control',
     shortLabel: 'Ownership',
-    description: 'Direct parents, subsidiaries, Exhibit 21 holdings, bank/telecom/broadcast/nuclear parents & licensees, CMS/ADV owners, and GLEIF hierarchies.',
+    description: 'Direct parents, subsidiaries, Exhibit 21 holdings, bank/telecom holding subsidiaries, broadcast/nuclear licensees, CMS/ADV owners, and GLEIF hierarchies.',
   },
   {
     id: 'grants_payments',
@@ -181,8 +199,8 @@ export const RELATIONSHIP_FAMILY_PREDICATES: Readonly<Record<RelationshipFamily,
     'sec_adv_indirect_owner_of',
     'epa_tri_parent_of',
     'state_charter_merged_into',
-    'bank_holding_parent_of',
-    'telecom_holding_parent_of',
+    'bank_holding_subsidiary_of',
+    'telecom_holding_subsidiary_of',
     'broadcast_licensee_of',
     'nuclear_licensee_of',
   ]),

@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { build } from 'esbuild';
 import React from 'react';
@@ -38,6 +40,7 @@ async function loadTsxModule(entryPoint) {
 }
 
 const client = await loadTsModule('lib/spicyentities-client.ts');
+const graph = await loadTsModule('lib/spicyentities-graph.ts');
 const { EvidenceReceiptList } = await loadTsxModule('components/entities/EvidenceReceiptList.tsx');
 const { EntityDossierView } = await loadTsxModule('components/entities/EntityDossierView.tsx');
 const { EgoNetworkPanel } = await loadTsxModule('components/entities/EgoNetworkPanel.tsx');
@@ -1018,7 +1021,7 @@ test('parseEvidenceLocator and EvidenceReceiptList distinguish primary vs derive
   assert.match(diffHtml, /Weekly Power-Diff/);
 });
 
-test('OWNERSHIP_PARENT_TO_CHILD (5) and OWNERSHIP_CHILD_TO_PARENT (11) match canonical spicyentities edge directions including epa_tri_parent_of and cms_ma_parent_of', async () => {
+test('OWNERSHIP_PARENT_TO_CHILD (5) and OWNERSHIP_CHILD_TO_PARENT (14) match canonical spicyentities edge directions including v73 holding subsidiaries', async () => {
   const expectedParentToChild5 = [
     'parent_of',
     'cms_direct_owner_of',
@@ -1026,26 +1029,33 @@ test('OWNERSHIP_PARENT_TO_CHILD (5) and OWNERSHIP_CHILD_TO_PARENT (11) match can
     'sec_adv_direct_owner_of',
     'sec_adv_indirect_owner_of',
   ];
-  const expectedChildToParent11 = [
+  const expectedChildToParent14 = [
     'ultimate_parent',
     'subsidiary_of',
     'owned_by',
     'majority_owned_by',
     'gleif_direct_parent',
     'gleif_ultimate_parent',
+    'gleif_subfund_of',
     'ror_parent_of',
     'pudl_ex21_subsidiary_of',
     'controlled_by_exempt_org',
     'cms_ma_parent_of',
     'epa_tri_parent_of',
+    'bank_holding_subsidiary_of',
+    'telecom_holding_subsidiary_of',
   ];
   assert.equal(client.OWNERSHIP_PARENT_TO_CHILD.size, 5);
   for (const pred of expectedParentToChild5) {
     assert.equal(client.OWNERSHIP_PARENT_TO_CHILD.has(pred), true, `Missing parent->child predicate ${pred}`);
   }
-  assert.equal(client.OWNERSHIP_CHILD_TO_PARENT.size, 11);
-  for (const pred of expectedChildToParent11) {
+  assert.equal(client.OWNERSHIP_CHILD_TO_PARENT.size, 14);
+  for (const pred of expectedChildToParent14) {
     assert.equal(client.OWNERSHIP_CHILD_TO_PARENT.has(pred), true, `Missing child->parent predicate ${pred}`);
+  }
+  for (const excluded of ['bank_holding_parent_of', 'telecom_holding_parent_of', 'cms_managing_control_of']) {
+    assert.equal(client.OWNERSHIP_CHILD_TO_PARENT.has(excluded), false, `${excluded} must stay out of child->parent`);
+    assert.equal(client.OWNERSHIP_PARENT_TO_CHILD.has(excluded), false, `${excluded} must stay out of parent->child`);
   }
 
   const script = `
@@ -1961,4 +1971,108 @@ print(json.dumps({
     }),
     /Reserved bit 7/,
   );
+});
+
+test('schema_contract.v1.json offline drift gate (and live sibling parity when available)', () => {
+  assert.deepEqual(
+    graph.RELATIONSHIP_FAMILIES.map(f => f.id),
+    [
+      'lobbying_fara',
+      'boards_leadership',
+      'ownership_control',
+      'grants_payments',
+      'sanctions_exclusions',
+      'revolving_door_hearings',
+    ],
+  );
+  assert.equal(graph.CONFLICT_MASK, 28);
+  assert.equal(graph.FLAG_RESERVED_BIT7, 128);
+  assert.equal(graph.HARD_NEVER_TRAVERSE_MASK, 156);
+  assert.deepEqual([...graph.HUB_CLASSES], ['none', 'daf_conduit', 'gov_chamber', 'registered_agent', 'fund_custodian']);
+  assert.deepEqual([...graph.CONDUIT_HUB_CLASSES], ['daf_conduit', 'gov_chamber', 'registered_agent', 'fund_custodian']);
+  assert.equal(client.FORBIDDEN_INTERNAL_TABLES.size, 26);
+  assert.deepEqual([...client.FORBIDDEN_TABLE_PREFIXES], ['quarantine']);
+  assert.deepEqual([...client.OWNERSHIP_PREDECESSOR_TO_SUCCESSOR].sort(), ['ror_successor_of', 'state_charter_merged_into']);
+  assert.deepEqual([...client.OWNERSHIP_SUCCESSOR_TO_PREDECESSOR].sort(), ['cms_chow_successor_of']);
+
+  for (const retired of ['bank_holding_parent_of', 'telecom_holding_parent_of']) {
+    for (const [fam, set] of Object.entries(graph.RELATIONSHIP_FAMILY_PREDICATES)) {
+      assert.equal(set.has(retired), false, `Retired predicate ${retired} leaked into ${fam}`);
+    }
+    assert.equal(client.OWNERSHIP_CHILD_TO_PARENT.has(retired), false);
+    assert.equal(client.OWNERSHIP_PARENT_TO_CHILD.has(retired), false);
+  }
+  assert.equal(client.OWNERSHIP_PARENT_TO_CHILD.has('cms_managing_control_of'), false);
+  assert.equal(client.OWNERSHIP_CHILD_TO_PARENT.has('cms_managing_control_of'), false);
+
+  const canonicalChildToParent = [
+    'bank_holding_subsidiary_of',
+    'cms_ma_parent_of',
+    'controlled_by_exempt_org',
+    'epa_tri_parent_of',
+    'gleif_direct_parent',
+    'gleif_subfund_of',
+    'gleif_ultimate_parent',
+    'pudl_ex21_subsidiary_of',
+    'ror_parent_of',
+    'telecom_holding_subsidiary_of',
+    'ultimate_parent',
+  ];
+  const canonicalParentToChild = [
+    'cms_direct_owner_of',
+    'cms_indirect_owner_of',
+    'sec_adv_direct_owner_of',
+    'sec_adv_indirect_owner_of',
+  ];
+  for (const p of canonicalChildToParent) assert.equal(client.OWNERSHIP_CHILD_TO_PARENT.has(p), true, p);
+  for (const p of canonicalParentToChild) assert.equal(client.OWNERSHIP_PARENT_TO_CHILD.has(p), true, p);
+
+  const candidatePaths = [
+    path.resolve(process.cwd(), '../../spicyentities/src/spicyentities/data/schema_contract.v1.json'),
+    path.resolve(process.cwd(), '../../../spicyentities/src/spicyentities/data/schema_contract.v1.json'),
+  ];
+  const contractPath = candidatePaths.find(candidate => existsSync(candidate));
+  if (contractPath) {
+    const contract = JSON.parse(readFileSync(contractPath, 'utf8'));
+    assert.equal(contract.schemaVersion, 'spicyentities.schema_contract.v1');
+    assert.deepEqual(graph.RELATIONSHIP_FAMILIES.map(f => f.id), Object.keys(contract.relationshipFamilies));
+    assert.equal(Object.keys(contract.predicates).length, 99);
+    const livePredToSucc = [];
+    const liveSuccToPred = [];
+    for (const [pred, meta] of Object.entries(contract.predicates)) {
+      assert.equal(
+        graph.RELATIONSHIP_FAMILY_PREDICATES[meta.family].has(pred),
+        true,
+        `Live contract drift: ${pred} missing from ${meta.family}`,
+      );
+      for (const alias of meta.deprecatedAliases ?? []) {
+        for (const set of Object.values(graph.RELATIONSHIP_FAMILY_PREDICATES)) {
+          assert.equal(set.has(alias), false);
+        }
+        assert.equal(client.OWNERSHIP_CHILD_TO_PARENT.has(alias), false);
+        assert.equal(client.OWNERSHIP_PARENT_TO_CHILD.has(alias), false);
+      }
+      if (meta.ownershipOrientation === 'child_to_parent') {
+        assert.equal(client.OWNERSHIP_CHILD_TO_PARENT.has(pred), true, pred);
+      } else {
+        assert.equal(client.OWNERSHIP_CHILD_TO_PARENT.has(pred), false, pred);
+      }
+      if (meta.ownershipOrientation === 'parent_to_child') {
+        assert.equal(client.OWNERSHIP_PARENT_TO_CHILD.has(pred), true, pred);
+      } else {
+        assert.equal(client.OWNERSHIP_PARENT_TO_CHILD.has(pred), false, pred);
+      }
+      if (meta.ownershipOrientation === 'predecessor_to_successor') livePredToSucc.push(pred);
+      if (meta.ownershipOrientation === 'successor_to_predecessor') liveSuccToPred.push(pred);
+    }
+    assert.deepEqual([...client.OWNERSHIP_PREDECESSOR_TO_SUCCESSOR].sort(), livePredToSucc.sort());
+    assert.deepEqual([...client.OWNERSHIP_SUCCESSOR_TO_PREDECESSOR].sort(), liveSuccToPred.sort());
+    assert.deepEqual([...graph.HUB_CLASSES], contract.hubClasses);
+    assert.deepEqual([...graph.CONDUIT_HUB_CLASSES], contract.conduitHubClasses);
+    assert.equal(graph.CONFLICT_MASK, contract.edgeFlags.conflictMask);
+    assert.equal(graph.FLAG_RESERVED_BIT7, contract.edgeFlags.reservedBit7Mask);
+    assert.equal(graph.HARD_NEVER_TRAVERSE_MASK, contract.edgeFlags.hardNeverTraverseMask);
+    assert.deepEqual([...client.FORBIDDEN_INTERNAL_TABLES].sort(), [...contract.forbiddenInternalTables].sort());
+    assert.deepEqual([...client.FORBIDDEN_TABLE_PREFIXES], contract.forbiddenTablePrefixes);
+  }
 });

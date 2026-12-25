@@ -1815,11 +1815,14 @@ export const OWNERSHIP_CHILD_TO_PARENT: ReadonlySet<string> = new Set([
   'majority_owned_by',
   'gleif_direct_parent',
   'gleif_ultimate_parent',
+  'gleif_subfund_of',
   'ror_parent_of',
   'pudl_ex21_subsidiary_of',
   'controlled_by_exempt_org',
   'cms_ma_parent_of',
   'epa_tri_parent_of',
+  'bank_holding_subsidiary_of',
+  'telecom_holding_subsidiary_of',
 ]);
 
 export const OWNERSHIP_PARENT_TO_CHILD: ReadonlySet<string> = new Set([
@@ -1828,6 +1831,15 @@ export const OWNERSHIP_PARENT_TO_CHILD: ReadonlySet<string> = new Set([
   'cms_indirect_owner_of',
   'sec_adv_direct_owner_of',
   'sec_adv_indirect_owner_of',
+]);
+
+export const OWNERSHIP_PREDECESSOR_TO_SUCCESSOR: ReadonlySet<string> = new Set([
+  'ror_successor_of',
+  'state_charter_merged_into',
+]);
+
+export const OWNERSHIP_SUCCESSOR_TO_PREDECESSOR: ReadonlySet<string> = new Set([
+  'cms_chow_successor_of',
 ]);
 
 const ORG_CROSSWALK_COLUMN_SYSTEMS: Readonly<Record<string, string>> = {

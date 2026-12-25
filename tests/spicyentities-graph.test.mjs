@@ -430,7 +430,7 @@ test('classifyRelationshipFamily pins all 6 families and canonical seed-v73 pred
 
     // ownership_control (30)
     affiliated_exempt_org: 'ownership_control',
-    bank_holding_parent_of: 'ownership_control',
+    bank_holding_subsidiary_of: 'ownership_control',
     beneficial_owner_of: 'ownership_control',
     broadcast_licensee_of: 'ownership_control',
     cms_chow_successor_of: 'ownership_control',
@@ -456,7 +456,7 @@ test('classifyRelationshipFamily pins all 6 families and canonical seed-v73 pred
     sec_adv_indirect_owner_of: 'ownership_control',
     state_charter_merged_into: 'ownership_control',
     subsidiary_of: 'ownership_control',
-    telecom_holding_parent_of: 'ownership_control',
+    telecom_holding_subsidiary_of: 'ownership_control',
     ten_percent_owner_of: 'ownership_control',
     ultimate_parent: 'ownership_control',
 
@@ -544,6 +544,12 @@ test('classifyRelationshipFamily pins all 6 families and canonical seed-v73 pred
     }
   }
   assert.equal(seen.size, predicates.length);
+  assert.equal(graph.HARD_NEVER_TRAVERSE_MASK, 156);
+  for (const retired of ['bank_holding_parent_of', 'telecom_holding_parent_of']) {
+    for (const set of Object.values(graph.RELATIONSHIP_FAMILY_PREDICATES)) {
+      assert.equal(set.has(retired), false, `retired predicate ${retired} must not exist`);
+    }
+  }
 
   assert.equal(graph.classifyRelationshipFamily('unrecognized_custom_edge'), 'other');
 });
@@ -623,7 +629,7 @@ topo_active = pa.table({
     "rel_type_id": pa.array([0], type=pa.int16()),
     "flags": pa.array([97], type=pa.uint8()),
 }).replace_schema_metadata({
-    b"spicyentities.rel_type_vocab": json.dumps(["bank_holding_parent_of"]).encode("utf-8"),
+    b"spicyentities.rel_type_vocab": json.dumps(["bank_holding_subsidiary_of"]).encode("utf-8"),
 })
 
 def encode(tbl):
