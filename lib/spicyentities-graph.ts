@@ -39,7 +39,8 @@ export type RelationshipFamily =
   | 'boards_leadership'
   | 'ownership_control'
   | 'sanctions_exclusions'
-  | 'revolving_door_hearings';
+  | 'revolving_door_hearings'
+  | 'grants_payments';
 
 export interface RelationshipFamilyMeta {
   id: RelationshipFamily;
@@ -53,31 +54,37 @@ export const RELATIONSHIP_FAMILIES: readonly RelationshipFamilyMeta[] = [
     id: 'lobbying_fara',
     label: 'Lobbying & FARA',
     shortLabel: 'Lobbying & FARA',
-    description: 'LDA client registrations, lobbying firms, affiliated orgs, and DOJ FARA foreign principals.',
+    description: 'LDA client registrations, lobbying firms, affiliated orgs, union persuaders, and DOJ FARA foreign principals.',
   },
   {
     id: 'boards_leadership',
     label: 'Boards & Leadership',
     shortLabel: 'Boards',
-    description: 'Corporate officers, directors, trustees, executives, and corporate managers.',
+    description: 'Corporate officers, directors, trustees, utility/Fed interlocks, auditors, plan service providers, and executives.',
   },
   {
     id: 'ownership_control',
     label: 'Ownership & Control',
     shortLabel: 'Ownership',
-    description: 'Direct parents, subsidiaries, Exhibit 21 holdings, CMS/ADV owners, and GLEIF hierarchies.',
+    description: 'Direct parents, subsidiaries, Exhibit 21 holdings, bank/telecom/broadcast/nuclear parents & licensees, CMS/ADV owners, and GLEIF hierarchies.',
+  },
+  {
+    id: 'grants_payments',
+    label: 'Grants & Payments',
+    shortLabel: 'Grants & Payments',
+    description: 'Nonprofit grants, campaign and committee vendor disbursements, election vendors, and CMS Open Payments.',
   },
   {
     id: 'sanctions_exclusions',
     label: 'Sanctions & Exclusions',
     shortLabel: 'Sanctions',
-    description: 'OFAC SDN designations, blocked entities, and SAM federal debarments/exclusions.',
+    description: 'OFAC SDN designations, blocked entities, enforcement actions, and SAM federal debarments/exclusions.',
   },
   {
     id: 'revolving_door_hearings',
     label: 'Revolving Door & Hearings',
     shortLabel: 'Revolving Door',
-    description: 'Former officials, presidential appointments, congressional committees, judges, and witnesses.',
+    description: 'Former officials, presidential appointments, congressional & FACA committees, judges, and witnesses.',
   },
 ] as const;
 
@@ -99,6 +106,19 @@ export const RELATIONSHIP_FAMILY_PREDICATES: Readonly<Record<RelationshipFamily,
     'fara_registered_for',
     'represents_foreign_principal',
     'oira_meeting_with',
+    'lobbied_agency',
+    'lobbyist_conviction_recorded',
+    'commented_on_agency',
+    'represented_commenter',
+    'filed_at_fcc',
+    'represented_before_fcc',
+    'lobbyist_connected_pac',
+    'state_lobbies_for',
+    'state_lobbyist_at',
+    'state_lobbied_bill',
+    'lobbied_bill_sponsored_by',
+    'sponsored_official_travel',
+    'union_persuader_for',
   ]),
   boards_leadership: new Set([
     'director_of',
@@ -125,11 +145,21 @@ export const RELATIONSHIP_FAMILY_PREDICATES: Readonly<Record<RelationshipFamily,
     'linked_candidate_committee',
     'connected_organization',
     'affiliated_committee',
+    'supports_candidate',
+    'opposes_candidate',
+    'electioneering_about_candidate',
+    'utility_interlock_director_of',
+    'fed_reserve_director_of',
+    'university_president_of',
+    'audited_by',
+    'plan_service_provider_for',
   ]),
   ownership_control: new Set([
     'ultimate_parent',
     'gleif_direct_parent',
     'gleif_ultimate_parent',
+    'gleif_fund_managed_by',
+    'gleif_subfund_of',
     'pudl_ex21_subsidiary_of',
     'ror_parent_of',
     'ror_successor_of',
@@ -150,6 +180,18 @@ export const RELATIONSHIP_FAMILY_PREDICATES: Readonly<Record<RelationshipFamily,
     'sec_adv_direct_owner_of',
     'sec_adv_indirect_owner_of',
     'epa_tri_parent_of',
+    'state_charter_merged_into',
+    'bank_holding_parent_of',
+    'telecom_holding_parent_of',
+    'broadcast_licensee_of',
+    'nuclear_licensee_of',
+  ]),
+  grants_payments: new Set([
+    'granted_to',
+    'paid_vendor',
+    'pharma_payment_to_hospital',
+    'manufactures_covered_drug',
+    'election_vendor_paid_by',
   ]),
   sanctions_exclusions: new Set([
     'ofac_related_to',
@@ -161,6 +203,9 @@ export const RELATIONSHIP_FAMILY_PREDICATES: Readonly<Record<RelationshipFamily,
     'sam_exclusion',
     'blocked_by',
     'designated_by',
+    'fec_enforcement_respondent',
+    'protested_procurement_at',
+    'enforcement_action_against',
   ]),
   revolving_door_hearings: new Set([
     'former_official_of',
@@ -173,6 +218,12 @@ export const RELATIONSHIP_FAMILY_PREDICATES: Readonly<Record<RelationshipFamily,
     'state_legislator_in',
     'state_chamber_of',
     'leases_facility_from',
+    'educated_at',
+    'panel_colleague_of',
+    'litigated_in_court',
+    'law_firm_appeared_in_court',
+    'state_official_dual_employment',
+    'faca_committee_member_of',
     // Legacy web-label aliases preserved for backwards compatibility
     'testified_before',
     'witness_at',
@@ -195,6 +246,9 @@ export function classifyRelationshipFamily(relType: string): RelationshipFamily 
     norm.includes('ofac')
   ) {
     return 'sanctions_exclusions';
+  }
+  if (norm.includes('grant') || norm.includes('payment')) {
+    return 'grants_payments';
   }
   if (
     norm.includes('owner') ||
@@ -275,6 +329,7 @@ export function isEdgeTraversable(flags: number, includeAssumedOpen: boolean): b
 
 export interface GraphNodeRow {
   node_idx: number;
+  node?: string;
   entity_id: string;
   entity_kind: number;
   canonical_name: string;
@@ -283,6 +338,7 @@ export interface GraphNodeRow {
   out_offset?: number;
   out_degree?: number;
   in_degree?: number;
+  hub_class?: string | number | null;
 }
 
 export interface GraphTopologyRow {
@@ -310,6 +366,7 @@ export interface CsrGraphIndex {
   readonly entityKinds: Int8Array;
   readonly entityIds: readonly string[];
   readonly canonicalNames: readonly string[];
+  readonly hubClasses?: readonly (string | number | null)[];
   readonly entityToIdx: ReadonlyMap<string, number>;
   readonly relTypeVocab: readonly string[];
   readonly estimatedBytes: number;
@@ -336,6 +393,24 @@ function asNonNegInt(value: unknown, label: string): number {
   return value;
 }
 
+function normalizeOptionalHubClass(
+  value: unknown,
+  label: string,
+): string | number | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value === 'string') return value;
+  if (typeof value === 'bigint') {
+    const num = Number(value);
+    if (!Number.isSafeInteger(num)) {
+      throw new GraphValidationError(`${label}: out-of-range integer ${value}`);
+    }
+    return num;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  throw new GraphValidationError(`${label}: expected string, finite number, or null, got ${typeof value}`);
+}
+
 /**
  * Build a compact typed-array undirected CSR index from decoded `graph_nodes` and `graph_topology` rows.
  * Enforces bitmask invariants and browser RAM bounds (`<= 20 MiB` by default).
@@ -356,6 +431,7 @@ export function buildCsrGraph(
   const strictDegree = new Int32Array(numNodes);
   const linkDegree = new Int32Array(numNodes);
   const entityToIdx = new Map<string, number>();
+  let hubClasses: (string | number | null)[] | undefined;
 
   let stringBytes = 0;
   for (let i = 0; i < numNodes; i++) {
@@ -377,6 +453,17 @@ export function buildCsrGraph(
     entityKinds[i] = Number(row.entity_kind ?? 1);
     strictDegree[i] = asNonNegInt(row.strict_degree, `nodes[${i}].strict_degree`);
     linkDegree[i] = asNonNegInt(row.link_degree, `nodes[${i}].link_degree`);
+    const hc = normalizeOptionalHubClass(row.hub_class, `nodes[${i}].hub_class`);
+    if (hc !== undefined) {
+      if (!hubClasses) {
+        hubClasses = new Array<string | number | null>(numNodes).fill(null);
+        stringBytes += numNodes * 8;
+      }
+      hubClasses[i] = hc;
+      if (typeof hc === 'string') {
+        stringBytes += hc.length * 2 + 16;
+      }
+    }
     entityToIdx.set(eid, i);
     stringBytes += (eid.length + cname.length) * 2 + 64;
   }
@@ -526,6 +613,7 @@ export function buildCsrGraph(
     entityKinds,
     entityIds,
     canonicalNames,
+    ...(hubClasses ? { hubClasses } : {}),
     entityToIdx,
     relTypeVocab: [...relTypeVocab],
     estimatedBytes,
@@ -1543,6 +1631,7 @@ export interface NodeSearchHit {
   isTier2Ref: boolean;
   strictDegree: number;
   linkDegree: number;
+  hubClass?: string | number | null;
 }
 
 export function entityKindFromCode(code: number, entityId: string): 'person' | 'organization' | 'government_unit' {
@@ -1607,6 +1696,7 @@ export function searchCsrNodes(
       isTier2Ref: entityId.startsWith('ref_org:') || entityId.startsWith('ref_person:'),
       strictDegree: graph.strictDegree[idx],
       linkDegree: graph.linkDegree[idx],
+      ...(graph.hubClasses ? { hubClass: graph.hubClasses[idx] } : {}),
     };
   });
 }
@@ -1680,6 +1770,7 @@ const FAMILY_LABELS: Readonly<Record<RelationshipFamily | 'other', string>> = {
   lobbying_fara: 'Lobbying & FARA',
   boards_leadership: 'Boards & Leadership',
   ownership_control: 'Ownership & Control',
+  grants_payments: 'Grants & Payments',
   sanctions_exclusions: 'Sanctions & Exclusions',
   revolving_door_hearings: 'Revolving Door & Hearings',
   other: 'Other Connections',
@@ -1689,6 +1780,7 @@ const FAMILY_ORDER: readonly (RelationshipFamily | 'other')[] = [
   'ownership_control',
   'boards_leadership',
   'lobbying_fara',
+  'grants_payments',
   'sanctions_exclusions',
   'revolving_door_hearings',
   'other',

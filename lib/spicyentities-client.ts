@@ -327,10 +327,17 @@ export interface FamilyCsrShardPin {
   nodes?: PublicationArtifactPin;
 }
 
+export interface ActiveCsrArtifactsPin {
+  audience: 'publishable';
+  topology: PublicationArtifactPin;
+  nodes: PublicationArtifactPin;
+}
+
 export interface PublicationGraphArtifacts {
   audience: 'publishable';
   topology: PublicationArtifactPin;
   nodes: PublicationArtifactPin;
+  active?: ActiveCsrArtifactsPin;
   familyShards: Partial<Record<RelationshipFamily, FamilyCsrShardPin>>;
 }
 
@@ -600,6 +607,40 @@ export function parsePublicationV2(
       allowLocalHttp,
     );
 
+    let active: ActiveCsrArtifactsPin | undefined;
+    if (raw.graphArtifacts.active !== undefined) {
+      if (!isPlainObject(raw.graphArtifacts.active)) {
+        throw new SpicyEntitiesClientError('graphArtifacts.active must be an object');
+      }
+      if (
+        raw.graphArtifacts.active.audience !== undefined &&
+        raw.graphArtifacts.active.audience !== 'publishable'
+      ) {
+        throw new SpicyEntitiesClientError(
+          `Fail-closed privacy refusal: graphArtifacts.active.audience=${String(raw.graphArtifacts.active.audience)}`,
+        );
+      }
+      const activeTopology = parseArtifactPin(
+        raw.graphArtifacts.active.topology,
+        'graphArtifacts.active.topology',
+        baseUrl,
+        origin,
+        allowLocalHttp,
+      );
+      const activeNodes = parseArtifactPin(
+        raw.graphArtifacts.active.nodes,
+        'graphArtifacts.active.nodes',
+        baseUrl,
+        origin,
+        allowLocalHttp,
+      );
+      active = {
+        audience: 'publishable',
+        topology: activeTopology,
+        nodes: activeNodes,
+      };
+    }
+
     const familyShards: Partial<Record<RelationshipFamily, FamilyCsrShardPin>> = {};
     if (raw.graphArtifacts.familyShards !== undefined) {
       if (!isPlainObject(raw.graphArtifacts.familyShards)) {
@@ -634,6 +675,7 @@ export function parsePublicationV2(
       audience: 'publishable',
       topology,
       nodes,
+      ...(active ? { active } : {}),
       familyShards,
     };
   }
@@ -2686,24 +2728,38 @@ export function parseRelTypeVocab(keyValueMetadata: Record<string, string>): str
 }
 
 /**
- * Load a browser-safe CSR graph shard (either a specific family shard or the full topology if <= 20 MB).
+ * Load a browser-safe CSR graph shard (a specific family shard, the optional active CSR
+ * graph under `graphArtifacts.active`, or the full topology if `<= 20 MiB`).
  */
 export async function loadCsrGraphShard(
   manifest: PublicationV2Manifest,
-  family: RelationshipFamily | 'all',
-  options: ClientRequestOptions = {},
+  family: RelationshipFamily | 'all' | 'active',
+  options: ClientRequestOptions & { preferActive?: boolean } = {},
 ): Promise<CsrGraphIndex> {
   const ga = manifest.graphArtifacts;
   if (!ga) {
     throw new SpicyEntitiesClientError('This publication does not include CSR graphArtifacts.');
   }
 
+  const maxBytes = Math.min(options.maxParquetBytes ?? MAX_PARQUET_BYTES, MAX_PARQUET_BYTES);
   let topoPin: PublicationArtifactPin;
   let nodesPin: PublicationArtifactPin;
-  if (family !== 'all' && ga.familyShards[family]) {
+  if (family === 'active') {
+    if (!ga.active) {
+      throw new SpicyEntitiesClientError('This publication does not include active CSR graphArtifacts.');
+    }
+    topoPin = ga.active.topology;
+    nodesPin = ga.active.nodes;
+  } else if (family !== 'all' && ga.familyShards[family]) {
     const shard = ga.familyShards[family]!;
     topoPin = shard.topology;
     nodesPin = shard.nodes ?? ga.nodes;
+  } else if (
+    ga.active &&
+    (options.preferActive === true || ga.topology.bytes > maxBytes || ga.nodes.bytes > maxBytes)
+  ) {
+    topoPin = ga.active.topology;
+    nodesPin = ga.active.nodes;
   } else {
     topoPin = ga.topology;
     nodesPin = ga.nodes;
@@ -2712,7 +2768,7 @@ export async function loadCsrGraphShard(
   const [nodesDecoded, topoDecoded] = await Promise.all([
     readVerifiedParquet(nodesPin, manifest.origin, {
       ...options,
-      columns: ['node_idx', 'entity_id', 'entity_kind', 'canonical_name', 'strict_degree', 'link_degree'],
+      columns: ['node_idx', 'entity_id', 'entity_kind', 'canonical_name', 'strict_degree', 'link_degree', 'hub_class'],
       label: `graph_nodes(${family})`,
     }),
     readVerifiedParquet(topoPin, manifest.origin, {

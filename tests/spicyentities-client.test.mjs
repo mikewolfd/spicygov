@@ -962,7 +962,7 @@ test('parseEvidenceLocator and EvidenceReceiptList distinguish primary vs derive
   );
   assert.match(derivedHtml, /Supporting primary filings/);
 
-  // Verify SixDegreesView renders all 5 family chips and defaults assumed_open unchecked
+  // Verify SixDegreesView renders all 6 family chips and defaults assumed_open unchecked
   const sixHtml = renderToStaticMarkup(
     React.createElement(SixDegreesView, {
       manifest: null,
@@ -978,6 +978,7 @@ test('parseEvidenceLocator and EvidenceReceiptList distinguish primary vs derive
     'Lobbying &amp; FARA',
     'Boards &amp; Leadership',
     'Ownership &amp; Control',
+    'Grants &amp; Payments',
     'Sanctions &amp; Exclusions',
     'Revolving Door &amp; Hearings',
   ]) {
@@ -1701,4 +1702,263 @@ print(json.dumps({
   assert.equal(r1.status, 'fulfilled');
   assert.equal(r2.status, 'rejected');
   assert.match(String(r2.reason), /budget/);
+});
+
+test('parsePublicationV2 & loadCsrGraphShard support 6 families (including grants_payments + sanctions_exclusions), optional graphArtifacts.active, hub_class without node, and bit-7 refusal', async () => {
+  const script = `
+import base64, io, json
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+def enc(tbl):
+    b = io.BytesIO()
+    pq.write_table(tbl, b, compression="zstd", compression_level=3, data_page_version="1.0")
+    return base64.b64encode(b.getvalue()).decode("ascii")
+
+# Legacy graph_nodes with redundant node column and no hub_class
+full_nodes = pa.table({
+    "node_idx": pa.array([0, 1], type=pa.int32()),
+    "node": pa.array(["org:donor", "org:grantee"], type=pa.string()),
+    "entity_id": pa.array(["org:donor", "org:grantee"], type=pa.string()),
+    "entity_kind": pa.array([1, 1], type=pa.int8()),
+    "canonical_name": pa.array(["Civic Donor", "Public Grantee"], type=pa.string()),
+    "strict_degree": pa.array([1, 1], type=pa.int32()),
+    "link_degree": pa.array([1, 1], type=pa.int32()),
+})
+full_topo = pa.table({
+    "edge_idx": pa.array([0], type=pa.int32()),
+    "src_idx": pa.array([0], type=pa.int32()),
+    "dst_idx": pa.array([1], type=pa.int32()),
+    "rel_type_id": pa.array([0], type=pa.int16()),
+    "flags": pa.array([97], type=pa.uint8()),
+}).replace_schema_metadata({
+    b"spicyentities.rel_type_vocab": json.dumps(["granted_to"]).encode("utf-8"),
+})
+
+# Active graph_nodes_active omits redundant node column and carries hub_class
+active_nodes = pa.table({
+    "node_idx": pa.array([0, 1], type=pa.int32()),
+    "entity_id": pa.array(["org:donor", "org:grantee"], type=pa.string()),
+    "entity_kind": pa.array([1, 1], type=pa.int8()),
+    "canonical_name": pa.array(["Civic Donor", "Public Grantee"], type=pa.string()),
+    "strict_degree": pa.array([1, 1], type=pa.int32()),
+    "link_degree": pa.array([1, 1], type=pa.int32()),
+    "hub_class": pa.array(["normal", "tier1_hub"], type=pa.string()),
+})
+active_topo = pa.table({
+    "edge_idx": pa.array([0], type=pa.int32()),
+    "src_idx": pa.array([0], type=pa.int32()),
+    "dst_idx": pa.array([1], type=pa.int32()),
+    "rel_type_id": pa.array([0], type=pa.int16()),
+    "flags": pa.array([97], type=pa.uint8()),
+}).replace_schema_metadata({
+    b"spicyentities.rel_type_vocab": json.dumps(["granted_to"]).encode("utf-8"),
+})
+
+# Malicious topology with reserved bit 7 (128 | 97 = 225)
+bad_bit7_topo = pa.table({
+    "edge_idx": pa.array([0], type=pa.int32()),
+    "src_idx": pa.array([0], type=pa.int32()),
+    "dst_idx": pa.array([1], type=pa.int32()),
+    "rel_type_id": pa.array([0], type=pa.int16()),
+    "flags": pa.array([225], type=pa.uint8()),
+}).replace_schema_metadata({
+    b"spicyentities.rel_type_vocab": json.dumps(["granted_to"]).encode("utf-8"),
+})
+
+print(json.dumps({
+    "full_nodes": {"b64": enc(full_nodes), "rows": full_nodes.num_rows},
+    "full_topo": {"b64": enc(full_topo), "rows": full_topo.num_rows},
+    "active_nodes": {"b64": enc(active_nodes), "rows": active_nodes.num_rows},
+    "active_topo": {"b64": enc(active_topo), "rows": active_topo.num_rows},
+    "bad_bit7_topo": {"b64": enc(bad_bit7_topo), "rows": bad_bit7_topo.num_rows},
+}))
+`;
+  const proc = spawnSync('python3', ['-B', '-c', script], { encoding: 'utf8' });
+  assert.equal(proc.status, 0, proc.stderr);
+  const raw = JSON.parse(proc.stdout);
+  const makePin = (entry, relPath) => {
+    const buf = Buffer.from(entry.b64, 'base64');
+    return {
+      buf,
+      pin: {
+        path: relPath,
+        url: `${ORIGIN}/spicyentities/${relPath}`,
+        sha256: sha256(buf),
+        bytes: buf.byteLength,
+        rows: entry.rows,
+      },
+    };
+  };
+
+  const fullNodes = makePin(raw.full_nodes, 'releases/seed-v73/graph_nodes.parquet');
+  const fullTopo = makePin(raw.full_topo, 'releases/seed-v73/graph_topology.parquet');
+  const activeNodes = makePin(raw.active_nodes, 'releases/seed-v73/graph_nodes_active.parquet');
+  const activeTopo = makePin(raw.active_topo, 'releases/seed-v73/graph_topology_active.parquet');
+  const grantsShard = makePin(raw.full_topo, 'releases/seed-v73/graph/graph_topology_grants_payments.parquet');
+  const sanctionsShard = makePin(raw.full_topo, 'releases/seed-v73/graph/graph_topology_sanctions_exclusions.parquet');
+  const badBit7 = makePin(raw.bad_bit7_topo, 'releases/seed-v73/graph_topology_active.parquet');
+
+  // 1. Legacy seed-v71/v72 manifest omitting graphArtifacts.active still parses cleanly
+  const legacyManifest = client.parsePublicationV2(
+    buildValidManifest({
+      releaseId: 'seed-v72',
+      graphArtifacts: {
+        audience: 'publishable',
+        topology: fullTopo.pin,
+        nodes: fullNodes.pin,
+        familyShards: {
+          sanctions_exclusions: { audience: 'publishable', ...sanctionsShard.pin },
+        },
+      },
+    }),
+    MANIFEST_URL,
+  );
+  assert.equal(legacyManifest.graphArtifacts.active, undefined);
+  assert.ok(legacyManifest.graphArtifacts.familyShards.sanctions_exclusions);
+  await assert.rejects(
+    client.loadCsrGraphShard(legacyManifest, 'active'),
+    /does not include active CSR graphArtifacts/,
+  );
+
+  // 2. seed-v73 manifest with all 6 familyShards (including grants_payments + sanctions_exclusions) + graphArtifacts.active
+  const v73Manifest = client.parsePublicationV2(
+    buildValidManifest({
+      releaseId: 'seed-v73',
+      graphArtifacts: {
+        audience: 'publishable',
+        topology: fullTopo.pin,
+        nodes: fullNodes.pin,
+        active: {
+          audience: 'publishable',
+          topology: activeTopo.pin,
+          nodes: activeNodes.pin,
+        },
+        familyShards: {
+          lobbying_fara: { audience: 'publishable', ...grantsShard.pin },
+          boards_leadership: { audience: 'publishable', ...grantsShard.pin },
+          ownership_control: { audience: 'publishable', ...grantsShard.pin },
+          grants_payments: { audience: 'publishable', ...grantsShard.pin },
+          sanctions_exclusions: { audience: 'publishable', ...sanctionsShard.pin },
+          revolving_door_hearings: { audience: 'publishable', ...grantsShard.pin },
+        },
+      },
+    }),
+    MANIFEST_URL,
+  );
+  assert.equal(Object.keys(v73Manifest.graphArtifacts.familyShards).length, 6);
+  assert.equal(v73Manifest.graphArtifacts.active.topology.path, 'releases/seed-v73/graph_topology_active.parquet');
+  assert.equal(v73Manifest.graphArtifacts.active.nodes.path, 'releases/seed-v73/graph_nodes_active.parquet');
+
+  // Active without explicit audience inherits publishable from parent graphArtifacts
+  const inheritedAudManifest = client.parsePublicationV2(
+    buildValidManifest({
+      releaseId: 'seed-v73',
+      graphArtifacts: {
+        audience: 'publishable',
+        topology: fullTopo.pin,
+        nodes: fullNodes.pin,
+        active: {
+          topology: activeTopo.pin,
+          nodes: activeNodes.pin,
+        },
+      },
+    }),
+    MANIFEST_URL,
+  );
+  assert.equal(inheritedAudManifest.graphArtifacts.active.audience, 'publishable');
+
+  // 3. Fail-closed rejections on malformed graphArtifacts.active & unknown familyShards
+  for (const [label, mutator, expectedErr] of [
+    ['null active', g => { g.active = null; }, /graphArtifacts\.active must be an object/],
+    ['bad active audience', g => { g.active.audience = 'internal_evidence_only'; }, /privacy refusal/],
+    ['missing active nodes', g => { delete g.active.nodes; }, /graphArtifacts\.active\.nodes/],
+    ['cross-origin active topology', g => { g.active.topology.url = 'https://evil.example/graph_topology_active.parquet'; }, /cross-origin/],
+    ['traversal in active nodes path', g => { g.active.nodes.path = 'releases/../secret.parquet'; }, /invalid path segment/],
+    ['unknown family shard key', g => { g.familyShards.bogus_family = { ...grantsShard.pin }; }, /Unknown relationship family shard/],
+  ]) {
+    const bad = buildValidManifest({
+      releaseId: 'seed-v73',
+      graphArtifacts: {
+        audience: 'publishable',
+        topology: structuredClone(fullTopo.pin),
+        nodes: structuredClone(fullNodes.pin),
+        active: {
+          audience: 'publishable',
+          topology: structuredClone(activeTopo.pin),
+          nodes: structuredClone(activeNodes.pin),
+        },
+        familyShards: {
+          grants_payments: { audience: 'publishable', ...structuredClone(grantsShard.pin) },
+        },
+      },
+    });
+    mutator(bad.graphArtifacts);
+    assert.throws(() => client.parsePublicationV2(bad, MANIFEST_URL), expectedErr, label);
+  }
+
+  // 4. End-to-end loadCsrGraphShard over active CSR (hub_class present, no node col) & grants_payments shard
+  const urlMap = new Map([
+    [fullNodes.pin.url, fullNodes.buf],
+    [fullTopo.pin.url, fullTopo.buf],
+    [activeNodes.pin.url, activeNodes.buf],
+    [activeTopo.pin.url, activeTopo.buf],
+    [grantsShard.pin.url, grantsShard.buf],
+  ]);
+  const mockFetch = async url => {
+    const body = urlMap.get(String(url));
+    return body
+      ? new Response(body, { status: 200, headers: { 'Content-Length': String(body.byteLength) } })
+      : new Response('not found', { status: 404 });
+  };
+
+  const activeCsr = await client.loadCsrGraphShard(v73Manifest, 'active', { fetchImpl: mockFetch });
+  assert.equal(activeCsr.numNodes, 2);
+  assert.deepEqual(activeCsr.hubClasses, ['normal', 'tier1_hub']);
+
+  const grantsCsr = await client.loadCsrGraphShard(v73Manifest, 'grants_payments', { fetchImpl: mockFetch });
+  assert.equal(grantsCsr.numNodes, 2);
+  assert.equal(grantsCsr.hubClasses, undefined);
+
+  // Oversized full topology automatically falls back to graphArtifacts.active when family === 'all'
+  const oversizedFullManifest = {
+    ...v73Manifest,
+    graphArtifacts: {
+      ...v73Manifest.graphArtifacts,
+      topology: { ...v73Manifest.graphArtifacts.topology, bytes: client.MAX_PARQUET_BYTES + 1024 },
+    },
+  };
+  const fallbackActiveCsr = await client.loadCsrGraphShard(oversizedFullManifest, 'all', { fetchImpl: mockFetch });
+  assert.deepEqual(fallbackActiveCsr.hubClasses, ['normal', 'tier1_hub']);
+
+  // Reserved bit 7 in active topology fails closed on loadCsrGraphShard
+  const badBit7Manifest = client.parsePublicationV2(
+    buildValidManifest({
+      releaseId: 'seed-v73',
+      graphArtifacts: {
+        audience: 'publishable',
+        topology: fullTopo.pin,
+        nodes: fullNodes.pin,
+        active: {
+          audience: 'publishable',
+          topology: badBit7.pin,
+          nodes: activeNodes.pin,
+        },
+      },
+    }),
+    MANIFEST_URL,
+  );
+  const badUrlMap = new Map(urlMap);
+  badUrlMap.set(badBit7.pin.url, badBit7.buf);
+  await assert.rejects(
+    client.loadCsrGraphShard(badBit7Manifest, 'active', {
+      fetchImpl: async url => {
+        const body = badUrlMap.get(String(url));
+        return body
+          ? new Response(body, { status: 200, headers: { 'Content-Length': String(body.byteLength) } })
+          : new Response('not found', { status: 404 });
+      },
+    }),
+    /Reserved bit 7/,
+  );
 });

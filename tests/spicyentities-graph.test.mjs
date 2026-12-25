@@ -407,18 +407,64 @@ test('deploy/entities-graph worker enforces strict path allowlist, bounded Range
     'releases/seed-v71/search_entities/shard_bucket=0/part-0.parquet',
   );
 
+  // Active CSR & 6th family (grants_payments) + optional per-family nodes allowlist checks
+  assert.equal(
+    resolveAllowlistedKey('/entities-graph/releases/seed-v73/graph_topology_active.parquet')?.key,
+    'releases/seed-v73/graph_topology_active.parquet',
+  );
+  assert.equal(
+    resolveAllowlistedKey('/entities-graph/releases/seed-v73/graph_nodes_active.parquet')?.key,
+    'releases/seed-v73/graph_nodes_active.parquet',
+  );
+  assert.equal(
+    resolveAllowlistedKey('/entities-graph/releases/seed-v73/graph/graph_topology_active.parquet')?.key,
+    'releases/seed-v73/graph/graph_topology_active.parquet',
+  );
+  assert.equal(
+    resolveAllowlistedKey('/entities-graph/releases/seed-v73/graph/graph_nodes_active.parquet')?.key,
+    'releases/seed-v73/graph/graph_nodes_active.parquet',
+  );
+  assert.equal(
+    resolveAllowlistedKey('/entities-graph/releases/seed-v73/graph/graph_topology_grants_payments.parquet')?.key,
+    'releases/seed-v73/graph/graph_topology_grants_payments.parquet',
+  );
+  assert.equal(
+    resolveAllowlistedKey('/entities-graph/releases/seed-v73/graph/graph_nodes_grants_payments.parquet')?.key,
+    'releases/seed-v73/graph/graph_nodes_grants_payments.parquet',
+  );
+  assert.equal(
+    resolveAllowlistedKey('/entities-graph/releases/seed-v73/graph_topology_grants_payments.parquet')?.key,
+    'releases/seed-v73/graph_topology_grants_payments.parquet',
+  );
+  assert.equal(
+    resolveAllowlistedKey('/entities-graph/releases/seed-v73/graph_nodes_grants_payments.parquet')?.key,
+    'releases/seed-v73/graph_nodes_grants_payments.parquet',
+  );
+  assert.equal(
+    resolveAllowlistedKey('/entities-graph/releases/seed-v73/graph/graph_topology_sanctions_exclusions.parquet')?.key,
+    'releases/seed-v73/graph/graph_topology_sanctions_exclusions.parquet',
+  );
+
   // Forbidden paths rejected before upstream
   for (const badPath of [
     '/entities-graph/../secret.json',
     '/entities-graph/%2e%2e/secret.json',
+    '/entities-graph/releases/../seed-v73/graph_topology_active.parquet',
+    '/entities-graph/releases/seed-v73/%2e%2e/graph_nodes_active.parquet',
+    '/entities-graph/releases/bad slug/graph_nodes_active.parquet',
     '/entities-graph/releases/seed-v71/review_queue.parquet',
     '/entities-graph/releases/seed-v71/review_queue/part-0.parquet',
     '/entities-graph/releases/seed-v71/tables/review_queue/part-0.parquet',
     '/entities-graph/releases/seed-v71/tables/entity_relationships/part-0.parquet',
     '/entities-graph/releases/seed-v71/graph_topology_unknown_family.parquet',
+    '/entities-graph/releases/seed-v73/graph_nodes_unknown_family.parquet',
     '/entities-graph/releases/seed-v71/graph/graph_topology_unknown.parquet',
+    '/entities-graph/releases/seed-v73/graph/graph_nodes_unknown.parquet',
+    '/entities-graph/releases/seed-v73/graph/graph_topology_active_evil.parquet',
+    '/entities-graph/releases/seed-v73/graph_nodes_active.json',
     '/entities-graph/releases/seed-v71/graph/evil.parquet',
     '/entities-graph/releases/seed-v71/graph/sub/graph_topology_lobbying_fara.parquet',
+    '/entities-graph/releases/seed-v73/graph/sub/graph_topology_grants_payments.parquet',
     '/other-prefix/publication.v2.json',
   ]) {
     assert.equal(resolveAllowlistedKey(badPath), null, badPath);
@@ -540,9 +586,46 @@ test('deploy/entities-graph worker enforces strict path allowlist, bounded Range
   );
   assert.equal(okSuffixRange.status, 206);
 
+  // Verify 200 full-object proxy on active CSR + grants_payments family shards and 404 on unknown/traversal
+  for (const relKey of [
+    'releases/seed-v73/graph_topology_active.parquet',
+    'releases/seed-v73/graph_nodes_active.parquet',
+    'releases/seed-v73/graph/graph_topology_grants_payments.parquet',
+    'releases/seed-v73/graph/graph_nodes_grants_payments.parquet',
+  ]) {
+    const res200 = await serveEntitiesGraph(
+      new Request(`https://worker.example/entities-graph/${relKey}`),
+      { UPSTREAM_BASE: 'https://data.spicygov.ai/spicyentities/' },
+      async (url, opts) => {
+        assert.equal(url.href, `https://data.spicygov.ai/spicyentities/${relKey}`);
+        assert.equal(opts.redirect, 'manual');
+        return new Response('PAR1', {
+          status: 200,
+          headers: {
+            ETag: '"v73etag"',
+            'Content-Length': '4',
+          },
+        });
+      },
+    );
+    assert.equal(res200.status, 200, relKey);
+    assert.equal(res200.headers.get('Content-Type'), 'application/vnd.apache.parquet');
+    assert.equal(res200.headers.get('X-SpicyEntities-Object'), relKey);
+    assert.equal(res200.headers.get('Access-Control-Allow-Origin'), '*');
+    assert.equal(await res200.text(), 'PAR1');
+  }
+
   const unexpected = () => assert.fail('must not call upstream');
   assert.equal(
     (await serveEntitiesGraph(new Request('https://worker.example/entities-graph/releases/seed-v71/tables/review_queue/part-0.parquet'), {}, unexpected)).status,
+    404,
+  );
+  assert.equal(
+    (await serveEntitiesGraph(new Request('https://worker.example/entities-graph/releases/seed-v73/graph/graph_nodes_unknown.parquet'), {}, unexpected)).status,
+    404,
+  );
+  assert.equal(
+    (await serveEntitiesGraph(new Request('https://worker.example/entities-graph/releases/%2e%2e/graph_nodes_active.parquet'), {}, unexpected)).status,
     404,
   );
   assert.equal((await serveEntitiesGraph(new Request(reqUrl, { method: 'POST' }), {}, unexpected)).status, 405);
@@ -552,43 +635,87 @@ test('deploy/entities-graph worker enforces strict path allowlist, bounded Range
   );
 });
 
-test('classifyRelationshipFamily pins all 57 canonical RELATIONSHIP_TYPES with 0 other fallthroughs and exact spicy-regs parity', () => {
-  // Complete 57-predicate canonical table from SpicyEntities guards.RELATIONSHIP_TYPES,
-  // pinned 1:1 against spicy-regs RELATIONSHIP_FAMILY_PREDICATES.
-  const expected57 = {
-    // lobbying_fara (8)
+test('classifyRelationshipFamily pins all 6 families and canonical seed-v73 predicate map with 0 other fallthroughs', () => {
+  assert.deepEqual(
+    Array.from(graph.RELATIONSHIP_FAMILY_IDS).sort(),
+    [
+      'boards_leadership',
+      'grants_payments',
+      'lobbying_fara',
+      'ownership_control',
+      'revolving_door_hearings',
+      'sanctions_exclusions',
+    ],
+  );
+
+  // Complete canonical seed-v73 predicate map (99 canonical + 25 legacy aliases = 124 entries across 6 families).
+  const expectedAll = {
+    // lobbying_fara (25)
     affiliated_organization: 'lobbying_fara',
+    commented_on_agency: 'lobbying_fara',
     fara_agent_at: 'lobbying_fara',
+    fara_agent_for: 'lobbying_fara',
+    fara_foreign_principal: 'lobbying_fara',
+    fara_registered_for: 'lobbying_fara',
     fara_represents_principal: 'lobbying_fara',
+    filed_at_fcc: 'lobbying_fara',
     foreign_entity_interest: 'lobbying_fara',
+    lobbied_agency: 'lobbying_fara',
+    lobbied_bill_sponsored_by: 'lobbying_fara',
     lobbied_for: 'lobbying_fara',
     lobbies_for: 'lobbying_fara',
     lobbyist_at: 'lobbying_fara',
+    lobbyist_connected_pac: 'lobbying_fara',
+    lobbyist_conviction_recorded: 'lobbying_fara',
     oira_meeting_with: 'lobbying_fara',
+    represented_before_fcc: 'lobbying_fara',
+    represented_commenter: 'lobbying_fara',
+    represents_foreign_principal: 'lobbying_fara',
+    sponsored_official_travel: 'lobbying_fara',
+    state_lobbied_bill: 'lobbying_fara',
+    state_lobbies_for: 'lobbying_fara',
+    state_lobbyist_at: 'lobbying_fara',
+    union_persuader_for: 'lobbying_fara',
 
-    // boards_leadership (19)
+    // boards_leadership (32)
     affiliated_committee: 'boards_leadership',
+    audited_by: 'boards_leadership',
     authorized_committee: 'boards_leadership',
+    board_member_of: 'boards_leadership',
+    chair_of: 'boards_leadership',
     cms_managing_control_of: 'boards_leadership',
     connected_organization: 'boards_leadership',
     director_of: 'boards_leadership',
+    electioneering_about_candidate: 'boards_leadership',
     employed_by: 'boards_leadership',
+    executive_of: 'boards_leadership',
+    fed_reserve_director_of: 'boards_leadership',
     fiduciary_of: 'boards_leadership',
     former_insider_role_of: 'boards_leadership',
     insider_other_role_of: 'boards_leadership',
     joint_fundraising_participant: 'boards_leadership',
     leadership_pac_sponsor: 'boards_leadership',
     linked_candidate_committee: 'boards_leadership',
+    member_of: 'boards_leadership',
     nonprofit_officer_or_director_of: 'boards_leadership',
     officer_of: 'boards_leadership',
+    opposes_candidate: 'boards_leadership',
+    plan_service_provider_for: 'boards_leadership',
     political_org_director_of: 'boards_leadership',
     principal_campaign_committee: 'boards_leadership',
     sec_13f_manager_of: 'boards_leadership',
     sec_ncen_adviser_of: 'boards_leadership',
     state_corporate_manager_of: 'boards_leadership',
+    supports_candidate: 'boards_leadership',
+    trustee_of: 'boards_leadership',
+    university_president_of: 'boards_leadership',
+    utility_interlock_director_of: 'boards_leadership',
 
-    // ownership_control (18)
+    // ownership_control (30)
     affiliated_exempt_org: 'ownership_control',
+    bank_holding_parent_of: 'ownership_control',
+    beneficial_owner_of: 'ownership_control',
+    broadcast_licensee_of: 'ownership_control',
     cms_chow_successor_of: 'ownership_control',
     cms_direct_owner_of: 'ownership_control',
     cms_indirect_owner_of: 'ownership_control',
@@ -597,37 +724,73 @@ test('classifyRelationshipFamily pins all 57 canonical RELATIONSHIP_TYPES with 0
     epa_tri_parent_of: 'ownership_control',
     fiscally_sponsored_by: 'ownership_control',
     gleif_direct_parent: 'ownership_control',
+    gleif_fund_managed_by: 'ownership_control',
+    gleif_subfund_of: 'ownership_control',
     gleif_ultimate_parent: 'ownership_control',
+    majority_owned_by: 'ownership_control',
+    nuclear_licensee_of: 'ownership_control',
+    owned_by: 'ownership_control',
+    parent_of: 'ownership_control',
     pudl_ex21_subsidiary_of: 'ownership_control',
     related_taxable_org: 'ownership_control',
     ror_parent_of: 'ownership_control',
     ror_successor_of: 'ownership_control',
     sec_adv_direct_owner_of: 'ownership_control',
     sec_adv_indirect_owner_of: 'ownership_control',
+    state_charter_merged_into: 'ownership_control',
+    subsidiary_of: 'ownership_control',
+    telecom_holding_parent_of: 'ownership_control',
     ten_percent_owner_of: 'ownership_control',
     ultimate_parent: 'ownership_control',
 
-    // sanctions_exclusions (2)
-    excluded_by_agency: 'sanctions_exclusions',
-    ofac_related_to: 'sanctions_exclusions',
+    // grants_payments (5)
+    election_vendor_paid_by: 'grants_payments',
+    granted_to: 'grants_payments',
+    manufactures_covered_drug: 'grants_payments',
+    paid_vendor: 'grants_payments',
+    pharma_payment_to_hospital: 'grants_payments',
 
-    // revolving_door_hearings (10)
+    // sanctions_exclusions (12)
+    blocked_by: 'sanctions_exclusions',
+    debarred_by: 'sanctions_exclusions',
+    designated_by: 'sanctions_exclusions',
+    enforcement_action_against: 'sanctions_exclusions',
+    excluded_by: 'sanctions_exclusions',
+    excluded_by_agency: 'sanctions_exclusions',
+    fec_enforcement_respondent: 'sanctions_exclusions',
+    ofac_related_to: 'sanctions_exclusions',
+    ofac_sdn: 'sanctions_exclusions',
+    protested_procurement_at: 'sanctions_exclusions',
+    sam_exclusion: 'sanctions_exclusions',
+    sanctioned_by: 'sanctions_exclusions',
+
+    // revolving_door_hearings (20)
     appointed_by: 'revolving_door_hearings',
     appointed_to: 'revolving_door_hearings',
     committee_member: 'revolving_door_hearings',
+    educated_at: 'revolving_door_hearings',
+    employed_by_government_unit: 'revolving_door_hearings',
+    faca_committee_member_of: 'revolving_door_hearings',
     former_official_of: 'revolving_door_hearings',
     judge_of: 'revolving_door_hearings',
+    law_firm_appeared_in_court: 'revolving_door_hearings',
     leases_facility_from: 'revolving_door_hearings',
     listed_affiliation_at_hearing: 'revolving_door_hearings',
+    litigated_in_court: 'revolving_door_hearings',
+    panel_colleague_of: 'revolving_door_hearings',
+    represented_at_hearing: 'revolving_door_hearings',
     state_chamber_of: 'revolving_door_hearings',
     state_legislator_in: 'revolving_door_hearings',
+    state_official_dual_employment: 'revolving_door_hearings',
+    testified_before: 'revolving_door_hearings',
     testified_representing: 'revolving_door_hearings',
+    witness_at: 'revolving_door_hearings',
   };
 
-  const predicates = Object.keys(expected57);
-  assert.equal(predicates.length, 57);
+  const predicates = Object.keys(expectedAll);
+  assert.equal(predicates.length, 124);
 
-  for (const [predicate, expectedFamily] of Object.entries(expected57)) {
+  for (const [predicate, expectedFamily] of Object.entries(expectedAll)) {
     const actual = graph.classifyRelationshipFamily(predicate);
     assert.notEqual(actual, 'other', `${predicate} must not fall through to 'other'`);
     assert.equal(actual, expectedFamily, `${predicate}: expected ${expectedFamily}, got ${actual}`);
@@ -643,7 +806,19 @@ test('classifyRelationshipFamily pins all 57 canonical RELATIONSHIP_TYPES with 0
     );
   }
 
-  // Ensure the 5 explicit family sets are pairwise disjoint
+  // Verify the 5 moved grants_payments predicates are no longer in ownership_control
+  for (const moved of [
+    'granted_to',
+    'paid_vendor',
+    'pharma_payment_to_hospital',
+    'manufactures_covered_drug',
+    'election_vendor_paid_by',
+  ]) {
+    assert.equal(graph.RELATIONSHIP_FAMILY_PREDICATES.ownership_control.has(moved), false, moved);
+    assert.equal(graph.RELATIONSHIP_FAMILY_PREDICATES.grants_payments.has(moved), true, moved);
+  }
+
+  // Ensure all 6 explicit family sets are pairwise disjoint and cover exact expectedAll
   const seen = new Map();
   for (const [family, set] of Object.entries(graph.RELATIONSHIP_FAMILY_PREDICATES)) {
     for (const pred of set) {
@@ -651,8 +826,118 @@ test('classifyRelationshipFamily pins all 57 canonical RELATIONSHIP_TYPES with 0
       seen.set(pred, family);
     }
   }
+  assert.equal(seen.size, predicates.length);
 
   assert.equal(graph.classifyRelationshipFamily('unrecognized_custom_edge'), 'other');
+});
+
+test('graph_nodes_active supports optional hub_class without redundant node column and strictly refuses bit 7', async () => {
+  // Active node rows omit `node` and carry optional `hub_class` (string, numeric, or null)
+  const nodes = [
+    { ...makeNode(0, 'org:grantor', 'Civic Foundation', 2), hub_class: 'normal' },
+    { ...makeNode(1, 'org:recipient', 'Community Clinic', 3), hub_class: 'tier1_hub' },
+    { ...makeNode(2, 'org:vendor', 'Ballot Systems Inc', 1), hub_class: null },
+  ];
+  const edges = [
+    { edge_idx: 0, src_idx: 0, dst_idx: 1, rel_type_id: 0, flags: STRICT },
+    { edge_idx: 1, src_idx: 1, dst_idx: 2, rel_type_id: 1, flags: STRICT },
+  ];
+  const vocab = ['granted_to', 'paid_vendor'];
+
+  const csr = graph.buildCsrGraph(nodes, edges, vocab);
+  assert.deepEqual(csr.hubClasses, ['normal', 'tier1_hub', null]);
+
+  const hits = graph.searchCsrNodes(csr, 'Community');
+  assert.equal(hits[0].entityId, 'org:recipient');
+  assert.equal(hits[0].hubClass, 'tier1_hub');
+
+  const pathRes = graph.findShortestPaths(csr, {
+    srcEntityId: 'org:grantor',
+    dstEntityId: 'org:vendor',
+    relationshipFamilies: ['grants_payments'],
+  });
+  assert.equal(pathRes.found, true);
+  assert.deepEqual(pathRes.paths[0].entityIds, ['org:grantor', 'org:recipient', 'org:vendor']);
+  assert.equal(pathRes.paths[0].hopsDetail[0].family, 'grants_payments');
+
+  // Legacy nodes without hub_class keep hubClasses undefined
+  const legacyCsr = graph.buildCsrGraph([makeNode(0, 'org:a', 'A', 1), makeNode(1, 'org:b', 'B', 1)], [
+    { edge_idx: 0, src_idx: 0, dst_idx: 1, rel_type_id: 0, flags: STRICT },
+  ], ['granted_to']);
+  assert.equal(legacyCsr.hubClasses, undefined);
+
+  // Invalid hub_class type fails closed
+  assert.throws(
+    () => graph.buildCsrGraph([{ ...makeNode(0, 'org:a', 'A', 0), hub_class: true }], [], vocab),
+    /hub_class/,
+  );
+
+  // Reserved bit 7 is rejected in buildCsrGraph even with strictValidation: false
+  assert.throws(
+    () =>
+      graph.buildCsrGraph(
+        nodes,
+        [{ edge_idx: 0, src_idx: 0, dst_idx: 1, rel_type_id: 0, flags: graph.FLAG_RESERVED_BIT7 | STRICT }],
+        vocab,
+        { strictValidation: false },
+      ),
+    /Reserved bit 7/,
+  );
+
+  // Real ZSTD Parquet decode in Web Worker handler with hub_class and NO redundant `node` column
+  const script = `
+import base64, io, json
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+nodes_active = pa.table({
+    "node_idx": pa.array([0, 1], type=pa.int32()),
+    "entity_id": pa.array(["org:bank_parent", "org:bank_sub"], type=pa.string()),
+    "entity_kind": pa.array([1, 1], type=pa.int8()),
+    "canonical_name": pa.array(["Apex Bank Holding", "Apex Regional Bank"], type=pa.string()),
+    "strict_degree": pa.array([1, 1], type=pa.int32()),
+    "link_degree": pa.array([1, 1], type=pa.int32()),
+    "hub_class": pa.array(["tier1_hub", "normal"], type=pa.string()),
+})
+topo_active = pa.table({
+    "edge_idx": pa.array([0], type=pa.int32()),
+    "src_idx": pa.array([0], type=pa.int32()),
+    "dst_idx": pa.array([1], type=pa.int32()),
+    "rel_type_id": pa.array([0], type=pa.int16()),
+    "flags": pa.array([97], type=pa.uint8()),
+}).replace_schema_metadata({
+    b"spicyentities.rel_type_vocab": json.dumps(["bank_holding_parent_of"]).encode("utf-8"),
+})
+
+def encode(tbl):
+    b = io.BytesIO()
+    pq.write_table(tbl, b, compression="zstd", compression_level=3, data_page_version="1.0")
+    return base64.b64encode(b.getvalue()).decode("ascii")
+
+print(json.dumps({"nodes": encode(nodes_active), "topo": encode(topo_active)}))
+`;
+  const proc = spawnSync('python3', ['-B', '-c', script], { encoding: 'utf8' });
+  assert.equal(proc.status, 0, proc.stderr);
+  const { nodes: nodesB64, topo: topoB64 } = JSON.parse(proc.stdout);
+  const nodesBuf = Buffer.from(nodesB64, 'base64');
+  const topoBuf = Buffer.from(topoB64, 'base64');
+
+  const ready = await workerMod.handleWorkerRequest({
+    type: 'load-buffers',
+    requestId: 'req-active-1',
+    shardKey: 'test:active',
+    nodesBuffer: nodesBuf.buffer.slice(nodesBuf.byteOffset, nodesBuf.byteOffset + nodesBuf.byteLength),
+    topologyBuffer: topoBuf.buffer.slice(topoBuf.byteOffset, topoBuf.byteOffset + topoBuf.byteLength),
+  });
+  assert.equal(ready.type, 'shard-ready');
+  const nodeSearch = await workerMod.handleWorkerRequest({
+    type: 'search-nodes',
+    requestId: 'req-active-2',
+    shardKey: 'test:active',
+    query: 'Apex Bank Holding',
+  });
+  assert.equal(nodeSearch.type, 'nodes-result');
+  assert.equal(nodeSearch.hits[0].hubClass, 'tier1_hub');
 });
 
 test('extractEgoNetwork builds 1-hop family clusters, ranks 2-hop shared neighbors with hub capping, and never traverses conflicts/cycles', () => {
