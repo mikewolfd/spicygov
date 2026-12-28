@@ -49,21 +49,21 @@ class Conditions(unittest.TestCase):
             workflow=(ROOT/'.github/workflows'/name).read_text()
             self.assertNotIn('mikewolfd/spicy-regs',workflow);self.assertNotIn('SPICYGOV_',workflow)
 
-    def test_publish_site_coroutes_spicydash_and_entities_atomically(self):
+    def test_publish_site_delegates_to_spicydash_reusable_workflow(self):
         workflow=(ROOT/'.github/workflows/publish-site.yml').read_text()
-        self.assertIn('repository: mikewolfd/spicydash',workflow)
-        self.assertIn('npm run build:entities',workflow)
-        self.assertIn('test ! -e spicydash/dist/entities',workflow)
-        self.assertIn('cp -R spicygov/dist-entities/entities spicydash/dist/entities',workflow)
-        self.assertIn('path: spicydash/dist',workflow)
-        self.assertIn('actions/deploy-pages@v4',workflow)
-        self.assertIn('lib/explorer-location.ts',workflow)
-        self.assertIn('vendor/shadcn-tailwind-*',workflow)
-        # Least-privilege permissions: pages: write & id-token: write stay scoped to deploy job only.
-        before_jobs=workflow.split('jobs:',1)[0]
-        self.assertNotIn('pages: write',before_jobs)
-        self.assertNotIn('id-token: write',before_jobs)
-        self.assertTrue((ROOT/'vite.entities.config.ts').is_file())
+        self.assertIn('uses: mikewolfd/spicydash/.github/workflows/site.yml@main',workflow)
+        self.assertIn('group: github-pages',workflow)
+        self.assertIn('cancel-in-progress: false',workflow)
+        self.assertIn('workflow_dispatch:',workflow)
+        self.assertIn('schedule:',workflow)
+        self.assertIn('paths: [.github/workflows/publish-site.yml]',workflow)
+        # Reusable Pages workflow requires read contents + pages/id-token OIDC permissions and never writes repo contents.
+        self.assertIn('contents: read',workflow)
+        self.assertIn('pages: write',workflow)
+        self.assertIn('id-token: write',workflow)
+        self.assertNotIn('contents: write',workflow)
+        self.assertNotIn('packages: write',workflow)
+        self.assertNotIn('secrets:',workflow)
 
     def test_every_workflow_test_path_exists(self):
         for workflow in sorted((ROOT/'.github/workflows').glob('*.yml')):
