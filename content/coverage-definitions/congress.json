@@ -15834,7 +15834,7 @@
         ]
       ],
       "classification": "source-scope-and-observed-records",
-      "note": "Retained Senate eFD Periodic Transaction Report listings and filing observations for declared calendar filing year 2025 (167 reports: 146 parsed electronic PTRs and 21 explicit unsupported_paper observations). Original and amended reports remain separate without replacement semantics, and annual reports are outside this selection.",
+      "note": "Retained Senate eFD Periodic Transaction Report listings and filing observations for declared calendar filing years 2025 and 2026 (325 reports: 167 in 2025 [146 parsed, 21 unsupported_paper] and 158 in 2026 [149 parsed, 9 unsupported_paper]). Original and amended reports remain separate without replacement semantics, and annual reports and earlier years are outside this selection. Under 5 U.S.C. 13107(c), Senate disclosure data may not be used for unlawful purposes, fundraising, credit ratings, or commercial use except news media informing the public.",
       "dimensions": [
         {
           "id": "filing-year",
@@ -15850,7 +15850,7 @@
           "id": "report-dates",
           "kind": "date",
           "label": "Report dates",
-          "meaning": "Report dates recorded on Senate eFD Periodic Transaction Report listings (2024-01 through 2025-12).",
+          "meaning": "Report dates recorded on Senate eFD Periodic Transaction Report listings (2024-01 through 2026-12).",
           "fields": [
             "report_date"
           ],
@@ -15897,7 +15897,7 @@
           "id": "amendment-link-status",
           "kind": "category",
           "label": "Amendment link status",
-          "meaning": "Resolution status of literal name/date candidate parent matching for amendments (not_applicable, unresolved, or ambiguous).",
+          "meaning": "Resolution status of literal name/date candidate parent matching for amendments (not_applicable, unique_candidate, unresolved, or ambiguous).",
           "fields": [
             "amendment_link_status"
           ]
@@ -16001,7 +16001,7 @@
         ]
       ],
       "classification": "source-scope-and-observed-records",
-      "note": "Transactions parsed from retained electronic Senate eFD Periodic Transaction Reports (975 rows across 146 parsed 2025 electronic filings; 21 unsupported paper reports contribute no transaction rows). Statutory dollar ranges are preserved with explicit bounds, and amended filings remain separate observations.",
+      "note": "Transactions parsed from retained electronic Senate eFD Periodic Transaction Reports for filing years 2025 and 2026 (2,876 rows across 295 parsed electronic filings: 975 in 2025 and 1,901 in 2026; 30 unsupported paper reports contribute no transaction rows). Statutory dollar ranges are preserved with explicit bounds, and amended filings remain separate observations. Under 5 U.S.C. 13107(c), Senate disclosure data may not be used for unlawful purposes, fundraising, credit ratings, or commercial use except news media informing the public.",
       "dimensions": [
         {
           "id": "filing-year",
@@ -16063,7 +16063,7 @@
           "id": "asset-type",
           "kind": "category",
           "label": "Asset type",
-          "meaning": "Reported asset category (Stock, Municipal Security, Corporate Bond, Non-Public Stock, Cryptocurrency, Other).",
+          "meaning": "Reported asset category (Stock, Stock Option, Municipal Security, Corporate Bond, Non-Public Stock, Cryptocurrency, Other).",
           "fields": [
             "asset_type"
           ]
@@ -16081,7 +16081,7 @@
           "id": "amount-parse-status",
           "kind": "category",
           "label": "Amount parse status",
-          "meaning": "Parsing status of the reported statutory dollar bracket (closed_range).",
+          "meaning": "Parsing status of the reported statutory dollar bracket (closed_range, open_upper).",
           "fields": [
             "amount_parse_status"
           ]
