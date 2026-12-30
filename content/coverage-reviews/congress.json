@@ -64224,12 +64224,12 @@
         ]
       ],
       "publication": {
-        "artifactUrl": "https://data.spicygov.ai/generations/senate-disclosures/7c636dca6dbaa3c8dcf86c8209d6143618faa12d0b5742270102d4ad34f971a0/artifact.json",
-        "artifactDigest": "sha256:7c636dca6dbaa3c8dcf86c8209d6143618faa12d0b5742270102d4ad34f971a0",
-        "sha256": "sha256:abca8038ee76895d2c871e520410a3039c76b0104baa1a67137f60c702f781e2",
+        "artifactUrl": "https://data.spicygov.ai/generations/senate-disclosures/ceb73f3a991f56b3dede3a92fe139c9f9f23092870de7901ab6e8622f587acdf/artifact.json",
+        "artifactDigest": "sha256:ceb73f3a991f56b3dede3a92fe139c9f9f23092870de7901ab6e8622f587acdf",
+        "sha256": "sha256:8183913bd67a32191ade9df65da8c1dddadd91dab775d2d82ded69f7003dd5a5",
         "members": [],
-        "rows": 167,
-        "byteSize": 52122,
+        "rows": 325,
+        "byteSize": 91751,
         "memberCount": 1
       },
       "recommendedDimensions": [
@@ -64247,7 +64247,7 @@
           "id": "report-dates",
           "kind": "date",
           "label": "Report dates",
-          "meaning": "Report dates recorded on Senate eFD Periodic Transaction Report listings (2024-01 through 2025-12).",
+          "meaning": "Report dates recorded on Senate eFD Periodic Transaction Report listings (2024-01 through 2026-12).",
           "fields": [
             "report_date"
           ],
@@ -64294,7 +64294,7 @@
           "id": "amendment-link-status",
           "kind": "category",
           "label": "Amendment link status",
-          "meaning": "Resolution status of literal name/date candidate parent matching for amendments (not_applicable, unresolved, or ambiguous).",
+          "meaning": "Resolution status of literal name/date candidate parent matching for amendments (not_applicable, unique_candidate, unresolved, or ambiguous).",
           "fields": [
             "amendment_link_status"
           ]
@@ -64310,7 +64310,7 @@
         "amendment-status",
         "amendment-link-status"
       ],
-      "reviewNote": "2026-11-28 (ss-iw09): Added coverage definition and review against live senate-disclosures generation sha256:7c636dca (167 reports: 146 electronic/parsed, 21 paper/unsupported_paper)."
+      "reviewNote": "2026-12-30 (spicy-regs#618): Refreshed coverage definition and review against live senate-disclosures generation sha256:ceb73f3a (325 reports across filing years 2025–2026: 167 in 2025 [146 parsed, 21 unsupported_paper] and 158 in 2026 [149 parsed, 9 unsupported_paper]; report dates 2024-01 to 2026-12, submitted dates 2025-01 to 2026-12). Subject to 5 U.S.C. 13107(c) use restrictions (no unlawful use, fundraising, credit ratings, or commercial use except news media informing the public)."
     },
     {
       "tableId": "senate_disclosure_transactions",
@@ -64410,12 +64410,12 @@
         ]
       ],
       "publication": {
-        "artifactUrl": "https://data.spicygov.ai/generations/senate-disclosures/7c636dca6dbaa3c8dcf86c8209d6143618faa12d0b5742270102d4ad34f971a0/artifact.json",
-        "artifactDigest": "sha256:7c636dca6dbaa3c8dcf86c8209d6143618faa12d0b5742270102d4ad34f971a0",
-        "sha256": "sha256:b1a58b012ebfe6d25cfe373beaed55378c65fe83264429123f09fd3fd36c060f",
+        "artifactUrl": "https://data.spicygov.ai/generations/senate-disclosures/ceb73f3a991f56b3dede3a92fe139c9f9f23092870de7901ab6e8622f587acdf/artifact.json",
+        "artifactDigest": "sha256:ceb73f3a991f56b3dede3a92fe139c9f9f23092870de7901ab6e8622f587acdf",
+        "sha256": "sha256:8b275b3f303f277bfe8b7390cdec34a950888d5dd2cb6492284ef0f7bc2568e4",
         "members": [],
-        "rows": 975,
-        "byteSize": 89552,
+        "rows": 2876,
+        "byteSize": 271784,
         "memberCount": 1
       },
       "recommendedDimensions": [
@@ -64479,7 +64479,7 @@
           "id": "asset-type",
           "kind": "category",
           "label": "Asset type",
-          "meaning": "Reported asset category (Stock, Municipal Security, Corporate Bond, Non-Public Stock, Cryptocurrency, Other).",
+          "meaning": "Reported asset category (Stock, Stock Option, Municipal Security, Corporate Bond, Non-Public Stock, Cryptocurrency, Other).",
           "fields": [
             "asset_type"
           ]
@@ -64497,7 +64497,7 @@
           "id": "amount-parse-status",
           "kind": "category",
           "label": "Amount parse status",
-          "meaning": "Parsing status of the reported statutory dollar bracket (closed_range).",
+          "meaning": "Parsing status of the reported statutory dollar bracket (closed_range, open_upper).",
           "fields": [
             "amount_parse_status"
           ]
@@ -64513,7 +64513,7 @@
         "owner",
         "amount-parse-status"
       ],
-      "reviewNote": "2026-11-28 (ss-iw09): Added coverage definition and review against live senate-disclosures generation sha256:7c636dca (975 electronic transactions across 2023-01 to 2025-12)."
+      "reviewNote": "2026-12-30 (spicy-regs#618): Refreshed coverage definition and review against live senate-disclosures generation sha256:ceb73f3a (2,876 electronic transactions across filing years 2025–2026: 975 in 2025 and 1,901 in 2026; transaction dates 2023-01 to 2026-12). Subject to 5 U.S.C. 13107(c) use restrictions (no unlawful use, fundraising, credit ratings, or commercial use except news media informing the public)."
     },
     {
       "tableId": "crs_report_files",
