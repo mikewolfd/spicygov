@@ -64,6 +64,13 @@ class Conditions(unittest.TestCase):
         self.assertNotIn('contents: write',workflow)
         self.assertNotIn('packages: write',workflow)
         self.assertNotIn('secrets:',workflow)
+        # Post-deploy Cloudflare edge purge runs after Pages deploy, fails closed on API error,
+        # and degrades cleanly when the cache-purge token or zone list is unset (e.g. forks).
+        self.assertIn('purge-cdn:',workflow)
+        self.assertIn('needs: site',workflow)
+        self.assertIn('secrets.CLOUDFLARE_CACHE_PURGE_TOKEN',workflow)
+        self.assertIn('vars.CLOUDFLARE_ZONE_IDS',workflow)
+        self.assertIn('purge_cache',workflow)
 
     def test_every_workflow_test_path_exists(self):
         for workflow in sorted((ROOT/'.github/workflows').glob('*.yml')):
