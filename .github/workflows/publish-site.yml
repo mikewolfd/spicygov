@@ -48,17 +48,34 @@ jobs:
             echo "::notice::Skipping Cloudflare CDN cache purge (CLOUDFLARE_CACHE_PURGE_TOKEN or CLOUDFLARE_ZONE_IDS unset)."
             exit 0
           fi
-          IFS=',' read -ra ZONES <<< "$CF_ZONE_IDS"
+          normalized="$(printf '%s' "$CF_ZONE_IDS" | tr '\n' ',')"
+          IFS=',' read -ra ZONES <<< "$normalized"
+          purged=0
           for raw_zone in "${ZONES[@]}"; do
-            zone="$(echo "$raw_zone" | tr -d '[:space:]')"
+            zone="$(printf '%s' "$raw_zone" | tr -d '[:space:]')"
             [[ -z "$zone" ]] && continue
-            resp="$(curl -fsS -X POST "https://api.cloudflare.com/client/v4/zones/${zone}/purge_cache" \
-              -H "Authorization: Bearer ${CF_TOKEN}" \
+            if [[ ! "$zone" =~ ^[0-9a-fA-F]{32}$ ]]; then
+              echo "::error::Invalid Cloudflare zone ID format: ${zone}"
+              exit 1
+            fi
+            raw_out="$(curl -sS --connect-timeout 15 --max-time 60 -w $'\n%{http_code}' \
+              -X POST "https://api.cloudflare.com/client/v4/zones/${zone}/purge_cache" \
+              -K - \
               -H "Content-Type: application/json" \
-              --data '{"purge_everything":true}')"
-            if ! echo "$resp" | jq -e '.success == true' >/dev/null; then
-              echo "::error::Cloudflare cache purge failed for zone ${zone}: ${resp}"
+              --data '{"purge_everything":true}' <<EOF
+          header = "Authorization: Bearer ${CF_TOKEN}"
+          EOF
+            )"
+            http_code="${raw_out##*$'\n'}"
+            resp="${raw_out%$'\n'*}"
+            if [[ "$http_code" != "200" ]] || ! printf '%s' "$resp" | jq -e '.success == true' >/dev/null 2>&1; then
+              echo "::error::Cloudflare cache purge failed for zone ${zone} (HTTP ${http_code}): ${resp}"
               exit 1
             fi
             echo "Purged Cloudflare edge cache for zone ${zone}."
+            purged=$((purged + 1))
           done
+          if (( purged == 0 )); then
+            echo "::error::CLOUDFLARE_ZONE_IDS was set but contained no valid zone IDs."
+            exit 1
+          fi

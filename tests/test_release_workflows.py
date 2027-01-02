@@ -68,9 +68,12 @@ class Conditions(unittest.TestCase):
         # and degrades cleanly when the cache-purge token or zone list is unset (e.g. forks).
         self.assertIn('purge-cdn:',workflow)
         self.assertIn('needs: site',workflow)
+        self.assertIn("if: github.repository == 'mikewolfd/spicygov'",workflow)
         self.assertIn('secrets.CLOUDFLARE_CACHE_PURGE_TOKEN',workflow)
         self.assertIn('vars.CLOUDFLARE_ZONE_IDS',workflow)
         self.assertIn('purge_cache',workflow)
+        self.assertIn('--connect-timeout',workflow)
+        self.assertIn('-K -',workflow)
 
     def test_every_workflow_test_path_exists(self):
         for workflow in sorted((ROOT/'.github/workflows').glob('*.yml')):
